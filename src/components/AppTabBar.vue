@@ -4,10 +4,10 @@ import { useUnreadStore } from '@/stores/unread'
 const unread = useUnreadStore()
 import { mainNavigation, switchMainTab } from '@/utils/navigation'
 import type { MainTab } from '@/utils/navigation'
-defineProps<{ active: MainTab }>()
+defineProps<{ active: MainTab; compact?: boolean }>()
 </script>
 <template>
-  <view class="app-tabbar">
+  <view class="app-tabbar" :class="{ 'learning-tabbar': compact }">
     <button
       v-for="item in mainNavigation"
       :key="item.key"
@@ -22,7 +22,7 @@ defineProps<{ active: MainTab }>()
       "
     >
       <view class="tab-icon"
-        ><AppIcon :name="item.icon" :active="active === item.key" :size="44" /><text
+        ><AppIcon :name="item.icon" :active="active === item.key" :size="compact ? 32 : 44" /><text
           v-if="item.key === 'mine' && unread.label"
           class="unread-badge"
           :aria-label="`${unread.count}条未读通知`"

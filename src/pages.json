@@ -222,8 +222,42 @@
     {
       "path": "pages/resources/index",
       "style": {
-        "navigationBarTitleText": "资料广场",
-        "navigationStyle": "custom",
+        "navigationBarTitleText": "资料",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/teachers",
+      "style": {
+        "navigationBarTitleText": "教师名录",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/teacher",
+      "style": {
+        "navigationBarTitleText": "教师详情",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/course",
+      "style": {
+        "navigationBarTitleText": "课程详情",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/topic",
+      "style": {
+        "navigationBarTitleText": "学习专题",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/results",
+      "style": {
+        "navigationBarTitleText": "资料检索",
         "enablePullDownRefresh": true
       }
     },

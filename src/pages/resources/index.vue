@@ -1,365 +1,403 @@
 <script setup lang="ts">
-import { useLoginRefresh } from '@/composables/use-login'
-import { dictionaryLabel } from '@/features/dictionaries/catalog'
-const resourceFeedbackChoices = computed(() =>
-  resourceFeedbackCodes.map((kind) => ({
-    kind,
-    label: dictionaryLabel('resource_feedback', kind),
-  })),
-)
-import { onPullDownRefresh } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
-import FeedPageHero from '@/components/FeedPageHero.vue'
-import AppIcon from '@/components/AppIcon.vue'
-import ContentStats from '@/components/ContentStats.vue'
+import LearningHero from '@/components/LearningHero.vue'
+import LearningRow from '@/components/LearningRow.vue'
+import LearningPageStatus from '@/components/LearningPageStatus.vue'
+import LearningSearch from '@/components/LearningSearch.vue'
+import LearningMaterials from '@/components/LearningMaterials.vue'
+import LearningPicker from '@/components/LearningPicker.vue'
 import ResourceContribution from '@/components/ResourceContribution.vue'
+import { listCourses, listEntries, getCourse } from '@/api/learning'
 import { listResourceCategories, listResources } from '@/api/resources'
-import { useResourcePage, resourceFailure } from '@/composables/use-resource-page'
-import { mergeResourcePage, resourceFeedbackCodes } from '@/utils/resources'
+import { useLearningScreen } from '@/composables/use-learning-screen'
+import { useLearningList } from '@/composables/use-learning-list'
+import { courseTypes, materialKinds, topicNames } from '@/types/learning'
+import type { Course, CourseType, LearningEntry, Offering, MaterialKind } from '@/types/learning'
+import type { ResourceCategory } from '@/types/resource'
+import { collectLearningPages, learningLink } from '@/utils/learning'
 import { normalizeResourceText } from '@/utils/resource-schema'
-import type { ResourceCategory, ResourceSummary } from '@/types/resource'
-const items = ref<ResourceSummary[]>([])
-const categories = ref<ResourceCategory[]>([])
-const category = ref('')
-const keyword = ref('')
-const submittedKeyword = ref('')
-const cursor = ref<string | null>(null)
-const contribution = ref(false)
-const seen = new Set<string>()
-let queryGeneration = 0
-function clear() {
-  queryGeneration++
-  items.value = []
-  categories.value = []
-  cursor.value = null
-  category.value = ''
-  keyword.value = ''
-  submittedKeyword.value = ''
-  contribution.value = false
-  seen.clear()
-}
-const page = useResourcePage(clear)
+import { RequestError } from '@/utils/request'
+const tab = ref<'learn' | 'plaza'>('learn')
+const courseType = ref<CourseType | ''>(''),
+  courseDraft = ref(''),
+  courseQuery = ref('')
+const keyword = ref(''),
+  submittedKeyword = ref(''),
+  category = ref(''),
+  zone = ref(''),
+  courseID = ref(''),
+  scope = ref(''),
+  kind = ref<MaterialKind | ''>('')
+const entries = ref<LearningEntry[]>([]),
+  categories = ref<ResourceCategory[]>([]),
+  allCourses = ref<Course[]>([]),
+  offerings = ref<Offering[]>([]),
+  contribution = ref(false)
+const courses = useLearningList((cursor) =>
+  listCourses({
+    limit: 20,
+    cursor,
+    type: courseType.value || undefined,
+    q: courseQuery.value || undefined,
+  }),
+)
+const results = useLearningList((cursor) =>
+  listResources({
+    limit: 20,
+    cursor,
+    q: submittedKeyword.value || undefined,
+    category_id: category.value || undefined,
+    entry_id: zone.value || undefined,
+    course_id: courseID.value || undefined,
+    scope: scope.value === 'common' ? 'common' : undefined,
+    offering_id: scope.value && scope.value !== 'common' ? scope.value : undefined,
+    kind: kind.value || undefined,
+  }),
+)
+const page = useLearningScreen(read, clear, forget)
 const { ready, busy, error, gate, notice, user } = page
 const visible = computed(() => ready.value && user.validated)
-const categoryNames = computed(() => ['全部分类', ...categories.value.map((c) => c.name)])
-const selectedIndex = computed(() => categories.value.findIndex((c) => c.id === category.value) + 1)
-async function load() {
-  await page.enter(async (active) => {
-    let next: string | undefined
-    let catalog: ResourceCategory[] = []
-    const catalogSeen = new Set<string>()
-    do {
-      const result = await listResourceCategories({ limit: 100, ...(next ? { cursor: next } : {}) })
-      if (!active()) return
-      catalog = mergeResourcePage(catalog, result, next, catalogSeen)
-      next = result.next_cursor ?? undefined
-    } while (next)
-    const result = await listResources({
-      limit: 20,
-      ...(category.value ? { category_id: category.value } : {}),
-      ...(submittedKeyword.value ? { q: submittedKeyword.value } : {}),
-    })
-    if (!active()) return
-    seen.clear()
-    categories.value = catalog
-    items.value = mergeResourcePage([], result, undefined, seen)
-    cursor.value = result.next_cursor
-  })
+const quickEntries = computed(() => entries.value.filter((e) => e.entry_type === 'quick'))
+const groups = computed(() =>
+  Object.entries(topicNames)
+    .filter(([group]) => entries.value.some((e) => e.group === group))
+    .map(([key, name]) => ({ key, name })),
+)
+const permittedCategories = computed(() => {
+  const mapping = quickEntries.value.find((e) => e.id === zone.value)
+  return mapping
+    ? categories.value.filter((c) => mapping.category_ids.includes(c.id))
+    : categories.value
+})
+const isCourse = computed(
+  () => categories.value.find((c) => c.id === category.value)?.is_course === true,
+)
+const courseOptions = computed(() => [
+  { value: '', name: '全部课程' },
+  ...allCourses.value.map((c) => ({ value: c.id, name: c.name })),
+])
+const scopeOptions = computed(() => [
+  { value: '', name: '全部归属' },
+  { value: 'common', name: '仅课程通用' },
+  ...offerings.value.map((o) => ({ value: o.id, name: `${o.teacher_name} · ${o.college_name}` })),
+])
+const kindOptions = [
+  { value: '', name: '全部用途' },
+  ...Object.entries(materialKinds).map(([value, name]) => ({ value, name })),
+]
+function clear() {
+  entries.value = []
+  categories.value = []
+  allCourses.value = []
+  offerings.value = []
+  contribution.value = false
+  courses.clear()
+  results.clear()
 }
-async function search(more = false) {
-  if (!visible.value || (more && (busy.value || !cursor.value))) return
-  let q: string
-  try {
-    q = more ? submittedKeyword.value : normalizeResourceText('q', keyword.value) || ''
-  } catch (failure) {
-    error.value = resourceFailure(failure)
+function clearCourse() {
+  courseID.value = ''
+  scope.value = ''
+  kind.value = ''
+}
+function forget() {
+  tab.value = 'learn'
+  courseType.value = ''
+  courseQuery.value = ''
+  courseDraft.value = ''
+  keyword.value = ''
+  submittedKeyword.value = ''
+  category.value = ''
+  zone.value = ''
+  clearCourse()
+  courses.reset()
+  results.reset()
+}
+async function read(active: () => boolean) {
+  const catalog = await collectLearningPages((cursor) => listEntries({ cursor, limit: 50 }), active)
+  if (!active()) return
+  entries.value = catalog
+  if (tab.value === 'learn') {
+    await courses.read(active)
     return
   }
-  const current = ++queryGeneration
-  const active = page.ticket()
-  const previous = more ? (cursor.value ?? undefined) : undefined
-  if (!more) {
-    items.value = []
-    cursor.value = null
-    seen.clear()
-    submittedKeyword.value = q
+  const cats = await collectLearningPages(
+    (cursor) => listResourceCategories({ cursor, limit: 100 }),
+    active,
+  )
+  if (!active()) return
+  categories.value = cats
+  if (zone.value && !quickEntries.value.some((e) => e.id === zone.value)) {
+    zone.value = ''
+    results.reset()
   }
-  busy.value = true
-  error.value = ''
-  notice.value = ''
+  if (category.value && !permittedCategories.value.some((c) => c.id === category.value)) {
+    category.value = ''
+    clearCourse()
+    results.reset()
+  }
+  if (isCourse.value) {
+    const options = await collectLearningPages(
+      (cursor) => listCourses({ cursor, limit: 50 }),
+      active,
+    )
+    if (!active()) return
+    allCourses.value = options
+    if (courseID.value && !options.some((c) => c.id === courseID.value)) {
+      clearCourse()
+      results.reset()
+    }
+    if (courseID.value) {
+      const course = await getCourse(courseID.value)
+      if (!active()) return
+      offerings.value = course.offerings
+      if (
+        scope.value &&
+        scope.value !== 'common' &&
+        !course.offerings.some((o) => o.id === scope.value)
+      ) {
+        scope.value = ''
+        results.reset()
+      }
+    } else offerings.value = []
+  }
+  await results.read(active)
+}
+function switchTab(value: 'learn' | 'plaza') {
+  if (tab.value === value) return
+  tab.value = value
+  contribution.value = false
+  return page.reload(true)
+}
+function changeType(value: CourseType | '') {
+  courseType.value = value
+  return searchCourse()
+}
+function searchCourse() {
+  courseQuery.value = courseDraft.value.trim()
+  courses.reset()
+  return page.reload(true)
+}
+function clearFilters() {
+  category.value = ''
+  zone.value = ''
+  keyword.value = ''
+  clearCourse()
+  return search()
+}
+async function search() {
   try {
-    const result = await listResources({
-      limit: 20,
-      ...(q ? { q } : {}),
-      ...(category.value ? { category_id: category.value } : {}),
-      ...(previous ? { cursor: previous } : {}),
-    })
-    if (!active() || current !== queryGeneration) return
-    items.value = mergeResourcePage(more ? items.value : [], result, previous, seen)
-    cursor.value = result.next_cursor
+    submittedKeyword.value = normalizeResourceText('q', keyword.value) || ''
   } catch (failure) {
-    if (active() && current === queryGeneration) {
-      items.value = []
-      cursor.value = null
-      seen.clear()
-      page.fail(failure)
+    page.fail(failure)
+    return
+  }
+  results.reset()
+  return page.reload(true)
+}
+function changeCategory(value: string) {
+  category.value = value
+  clearCourse()
+  return search()
+}
+function changeZone(value: string) {
+  zone.value = zone.value === value ? '' : value
+  category.value = ''
+  clearCourse()
+  return search()
+}
+function changeCourse(value: string) {
+  courseID.value = value
+  scope.value = ''
+  return search()
+}
+function changeScope(value: string) {
+  scope.value = value
+  return search()
+}
+function changeKind(value: string) {
+  kind.value = value as MaterialKind | ''
+  return search()
+}
+async function more() {
+  if (busy.value || !visible.value) return
+  const active = page.ticket()
+  busy.value = true
+  try {
+    await (tab.value === 'learn' ? courses : results).more(active)
+  } catch (failure) {
+    if (active()) {
+      if (failure instanceof RequestError && failure.statusCode === 400) {
+        ;(tab.value === 'learn' ? courses : results).reset()
+        await page.reload(true)
+      } else page.fail(failure)
     }
   } finally {
-    if (active() && current === queryGeneration) busy.value = false
+    if (active()) busy.value = false
   }
-}
-function changeCategory(event: { detail: { value: string | number } }) {
-  const index = Number(event.detail.value)
-  if (!Number.isInteger(index) || index < 0 || index > categories.value.length) return
-  category.value = categories.value[index - 1]?.id || ''
-  return search()
-}
-function resetSearch() {
-  keyword.value = ''
-  category.value = ''
-  return search()
 }
 function openContribution() {
-  if (visible.value) contribution.value = true
+  if (visible.value && tab.value === 'plaza') contribution.value = true
 }
-onShow(() => {
-  void load()
-})
-onPullDownRefresh(async () => {
-  try {
-    await load()
-  } finally {
-    uni.stopPullDownRefresh()
-  }
-})
-useLoginRefresh(() => load())
 </script>
 <template>
-  <AppPage tab="resources" title="资料共享" responsive-padding>
-    <FeedPageHero
-      title="资料广场"
-      illustration="pavilion"
-      description="少一点独自摸索，多一份同行的力量。"
+  <AppPage learning tab="resources" title="资料" responsive-padding>
+    <view v-if="!gate" class="learning-tabs"
+      ><button
+        :class="{ 'is-active': tab === 'learn' }"
+        :aria-pressed="tab === 'learn'"
+        :loading="isPageActionPending('learning-tab')"
+        @click="runPageAction(() => switchTab('learn'), 'learning-tab')"
+      >
+        学习平台</button
+      ><button
+        :class="{ 'is-active': tab === 'plaza' }"
+        :aria-pressed="tab === 'plaza'"
+        :loading="isPageActionPending('resource-tab')"
+        @click="runPageAction(() => switchTab('plaza'), 'resource-tab')"
+      >
+        资料广场
+      </button></view
+    >
+    <LearningHero
+      v-if="!gate"
+      :title="tab === 'learn' ? '学习平台' : '资料广场'"
+      :description="
+        tab === 'learn'
+          ? '查课程、看开课老师，按学习目标找资料。'
+          : '搜索标题或简介，也可以从常用分区开始。'
+      "
     />
-    <view class="ce-layout">
-      <view v-if="gate" class="ui-section ce-panel ui-stack">
-        <text class="ui-section-title">关于资料广场</text>
-        <text class="ui-copy">资料广场提供学习资料检索、文件下载和资料状态反馈。</text>
-        <text class="ui-copy">{{ gate }}</text>
-        <LoginLink v-if="!user.isLoggedIn" class="ui-button ui-button-primary">微信登录</LoginLink>
-        <navigator
-          v-else-if="user.user?.verification !== 'verified'"
-          class="ui-link"
-          url="/pages/verification/index"
-          >查看学生认证</navigator
+    <LearningPageStatus
+      :busy="busy"
+      :error="error"
+      :gate="gate"
+      :notice="notice"
+      @retry="page.reload()"
+    />
+    <view v-if="visible" class="learning-stack">
+      <template v-if="tab === 'learn'">
+        <view class="learning-grid learning-topic-grid"
+          ><navigator
+            v-for="group in groups"
+            :key="group.key"
+            :url="learningLink('topic', { group: group.key })"
+            ><text>{{ group.name }}</text
+            ><text class="learning-arrow" aria-hidden="true">›</text></navigator
+          ></view
         >
-      </view>
-      <AppNotice :message="error" kind="error" /><AppNotice :message="notice" kind="info" />
-      <text v-if="busy" class="ui-state">正在加载资料…</text>
-      <template v-if="visible">
-        <view class="resource-filters">
-          <view class="resource-search">
-            <input
-              v-model="keyword"
-              class="ui-input"
-              :maxlength="-1"
-              placeholder="搜索资料标题或简介"
-              aria-label="搜索资料标题或简介"
-              confirm-type="search"
-              @confirm="runPageAction(() => search())"
-            />
-            <button
-              class="ui-button"
-              :loading="isPageActionPending('pages-resources-index-button-3')"
-              @click="runPageAction(() => search(), 'pages-resources-index-button-3')"
-            >
-              搜索
-            </button>
-          </view>
-          <scroll-view class="resource-categories" scroll-x :show-scrollbar="false">
-            <button
-              v-for="(name, index) in categoryNames"
-              :key="index"
-              class="category-chip"
-              :class="{ selected: selectedIndex === index }"
-              :aria-pressed="selectedIndex === index"
-              :loading="isPageActionPending('resource-category:' + index)"
-              @click="
-                runPageAction(
-                  () => changeCategory({ detail: { value: index } }),
-                  'resource-category:' + index,
-                )
-              "
-            >
-              {{ name }}
-            </button>
-          </scroll-view>
-          <view v-if="keyword || category" class="resource-reset">
-            <button
-              class="ui-button"
-              :loading="isPageActionPending('pages-resources-index-button-4')"
-              @click="runPageAction(() => resetSearch(), 'pages-resources-index-button-4')"
-            >
-              清空筛选
-            </button>
-          </view>
-        </view>
-        <text v-if="!busy && !error && !items.length" class="ui-state"
-          >暂无符合条件的资料，换个关键词或看看其他分类。</text
-        >
-        <view v-if="items.length" class="resource-list">
-          <navigator
-            v-for="item in items"
-            :key="item.id"
-            :url="'/pages/resources/detail?id=' + item.id"
-            class="ui-section resource-row"
+        <view class="learning-rows learning-teacher-link"
+          ><LearningRow :url="learningLink('teachers')" title="教师名录"
+        /></view>
+        <LearningSearch v-model="courseDraft" label="搜索课程或教师" @search="searchCourse" />
+        <view class="learning-chips"
+          ><button
+            :class="{ 'is-active': !courseType }"
+            :loading="isPageActionPending('learning-all-types')"
+            @click="runPageAction(() => changeType(''), 'learning-all-types')"
           >
-            <view class="resource-file"><AppIcon name="book" :size="48" /></view>
-            <view class="resource-copy">
-              <text class="ui-meta">{{ item.category.name }}</text>
-              <text class="ui-section-title">{{ item.title }}</text>
-              <text class="ui-copy resource-excerpt">{{
-                item.description_excerpt || '暂无简介'
-              }}</text>
-              <view v-if="item.feedback_summary" class="feedback-summary"
-                ><text
-                  v-for="feedback in resourceFeedbackChoices"
-                  :key="feedback.kind"
-                  class="ui-meta"
-                  >{{ feedback.label }} {{ item.feedback_summary[feedback.kind] }}</text
-                ></view
-              >
-              <ContentStats :views="item.view_count" /><text class="ui-link"
-                >查看介绍与下载信息 ›</text
-              >
-            </view>
-          </navigator>
-        </view>
-        <button
-          v-if="cursor"
+            全部</button
+          ><button
+            v-for="(name, code) in courseTypes"
+            :key="code"
+            :class="{ 'is-active': courseType === code }"
+            :loading="isPageActionPending('learning-type:' + code)"
+            @click="runPageAction(() => changeType(code), 'learning-type:' + code)"
+          >
+            {{ name }}
+          </button></view
+        >
+        <view v-if="courses.rows.value.length" class="learning-rows"
+          ><LearningRow
+            v-for="c in courses.rows.value"
+            :key="c.id"
+            :url="learningLink('course', { id: c.id })"
+            :title="c.name"
+            :tag="courseTypes[c.type]"
+        /></view>
+        <text v-if="!busy && !error && !courses.rows.value.length" class="ui-state"
+          >未找到课程，可更换关键词或课程类型。</text
+        ><button
+          v-if="courses.cursor.value"
           class="ui-button"
           :disabled="busy"
-          :loading="isPageActionPending('pages-resources-index-button-5')"
-          @click="runPageAction(() => search(true), 'pages-resources-index-button-5')"
+          :loading="isPageActionPending('learning-courses-more')"
+          @click="runPageAction(more, 'learning-courses-more')"
         >
           加载更多
         </button>
-        <ResourceContribution :open="contribution" @close="contribution = false" />
+      </template>
+      <template v-else>
+        <view class="learning-grid"
+          ><button
+            v-for="e in quickEntries"
+            :key="e.id"
+            :aria-pressed="zone === e.id"
+            :class="{ 'is-active': zone === e.id }"
+            :loading="isPageActionPending('learning-zone:' + e.id)"
+            @click="runPageAction(() => changeZone(e.id), 'learning-zone:' + e.id)"
+          >
+            <text>{{ e.name }}</text
+            ><text class="learning-arrow" aria-hidden="true">›</text>
+          </button></view
+        >
+        <LearningSearch v-model="keyword" label="搜索资料标题或简介" @search="search" />
+        <view class="learning-chips"
+          ><button
+            :class="{ 'is-active': !category }"
+            :loading="isPageActionPending('learning-all-categories')"
+            @click="runPageAction(() => changeCategory(''), 'learning-all-categories')"
+          >
+            {{ zone ? '分区内全部' : '全部分类' }}</button
+          ><button
+            v-for="c in permittedCategories"
+            :key="c.id"
+            :class="{ 'is-active': category === c.id }"
+            :loading="isPageActionPending('learning-category:' + c.id)"
+            @click="runPageAction(() => changeCategory(c.id), 'learning-category:' + c.id)"
+          >
+            {{ c.name }}
+          </button></view
+        >
+        <view v-if="isCourse" class="learning-filters"
+          ><LearningPicker
+            label="课程"
+            :value="courseID"
+            :options="courseOptions"
+            @change="changeCourse" /><LearningPicker
+            label="资料归属"
+            :value="scope"
+            :options="scopeOptions"
+            @change="changeScope" /><LearningPicker
+            label="用途"
+            :value="kind"
+            :options="kindOptions"
+            @change="changeKind"
+        /></view>
+        <button
+          v-if="zone || category || keyword || submittedKeyword"
+          class="learning-reset"
+          :loading="isPageActionPending('learning-clear-materials')"
+          @click="runPageAction(clearFilters, 'learning-clear-materials')"
+        >
+          重置筛选
+        </button>
+        <LearningMaterials
+          :items="results.rows.value"
+          :more="!!results.cursor.value"
+          :busy="busy"
+          :error="error"
+          @next="more"
+        />
+        <view class="learning-fab-space" aria-hidden="true" /><button
+          aria-label="资料投稿"
+          class="floating-compose learning-fab"
+          :loading="isPageActionPending('learning-contribute')"
+          @click="runPageAction(openContribution, 'learning-contribute')"
+        >
+          +</button
+        ><ResourceContribution :open="contribution" @close="contribution = false" />
       </template>
     </view>
-    <view v-if="visible" class="compose-space" aria-hidden="true" />
-    <button
-      v-if="visible"
-      class="floating-compose resource-compose"
-      :loading="isPageActionPending('pages-resources-index-button-2')"
-      @click="runPageAction(() => openContribution(), 'pages-resources-index-button-2')"
-    >
-      ＋ 贡献资料
-    </button>
   </AppPage>
 </template>
-<style scoped>
-.resource-compose.resource-compose {
-  left: auto;
-  right: 28rpx;
-}
-.compose-space {
-  height: 88rpx;
-}
-
-.ce-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 24rpx;
-}
-.ce-panel {
-  margin-bottom: 0;
-}
-.resource-list {
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-}
-.resource-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 24rpx;
-  margin: 0;
-  color: var(--theme-ink);
-}
-.resource-file {
-  flex: 0 0 80rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 96rpx;
-  border-radius: 18rpx;
-  background: var(--theme-mint);
-}
-.resource-copy {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12rpx;
-}
-.resource-search {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-.resource-search .ui-input {
-  min-width: 0;
-  flex: 1;
-  margin: 0;
-}
-.resource-search .ui-button {
-  flex: 0 0 auto;
-  margin: 0;
-  width: auto;
-}
-.resource-categories {
-  width: 100%;
-  white-space: nowrap;
-  margin-top: 24rpx;
-}
-.resource-categories .category-chip {
-  display: inline-flex;
-  width: auto;
-  margin: 0 12rpx 0 0;
-  padding: 12rpx 24rpx;
-  min-height: 64rpx;
-  border: 0;
-  border-radius: 16rpx;
-  background: var(--theme-surface);
-  color: var(--theme-muted);
-  font-size: 24rpx;
-}
-.resource-categories .selected {
-  background: var(--theme-brand);
-  color: var(--theme-on-brand);
-}
-.resource-reset {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16rpx;
-}
-.resource-reset .ui-button {
-  width: auto;
-  margin: 0;
-  font-size: 24rpx;
-}
-.feedback-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16rpx;
-}
-.resource-excerpt {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-</style>

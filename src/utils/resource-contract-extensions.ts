@@ -44,3 +44,71 @@ for (const name of ['DownloadInfo', 'ResourceDetail', 'ResourceSummary']) {
     },
   }
 }
+
+// 学习分类与资料归属是资料目录的稳定键，页面不使用分类名称判断课程资料。
+const nullableId: ResourceSchema = { oneOf: [{ type: 'string', format: 'uuid' }, { type: 'null' }] }
+const nullableText: ResourceSchema = { type: ['string', 'null'] }
+const version: ResourceSchema = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+const summaryRef: ResourceSchema = { $ref: '#/components/schemas/FeedbackSummary' }
+const publicCategory = resourceSchemas.PublicCategory!
+resourceSchemas.PublicCategory = {
+  ...publicCategory,
+  required: [...publicCategory.required!, 'is_course'],
+  properties: { ...publicCategory.properties, is_course: { type: 'boolean' } },
+}
+for (const name of ['ResourceSummary', 'ResourceDetail']) {
+  const base = resourceSchemas[name]!
+  resourceSchemas[name] = {
+    ...base,
+    required: [
+      ...base.required!,
+      'course_id',
+      'offering_id',
+      'kind',
+      'course_name',
+      'teacher_name',
+      'college_name',
+      'feedback_summary',
+      ...(name === 'ResourceDetail' ? ['my_feedback_version'] : []),
+    ],
+    properties: {
+      ...base.properties,
+      course_id: nullableId,
+      offering_id: nullableId,
+      kind: { enum: ['courseware', 'notes', 'midterm_exam', 'final_exam', 'other', null] },
+      course_name: nullableText,
+      teacher_name: nullableText,
+      college_name: nullableText,
+      ...(name === 'ResourceDetail' ? { my_feedback_version: version } : {}),
+    },
+  }
+}
+const put = resourceSchemas.PutFeedback!
+resourceSchemas.PutFeedback = {
+  ...put,
+  properties: { ...put.properties, kind: { oneOf: [put.properties!.kind!, { type: 'null' }] } },
+}
+const feedback = resourceSchemas.Feedback!
+resourceSchemas.FeedbackReceipt = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    resource_id: feedback.properties!.resource_id!,
+    content_version: feedback.properties!.content_version!,
+    my_feedback: { oneOf: [{ $ref: '#/components/schemas/Feedback' }, { type: 'null' }] },
+    my_feedback_version: version,
+    feedback_summary: summaryRef,
+  },
+  required: [
+    'resource_id',
+    'content_version',
+    'my_feedback',
+    'my_feedback_version',
+    'feedback_summary',
+  ],
+}
+const envelope = resourceSchemas.FeedbackEnvelope!
+resourceSchemas.FeedbackEnvelope = {
+  ...envelope,
+  properties: { ...envelope.properties, data: { $ref: '#/components/schemas/FeedbackReceipt' } },
+}

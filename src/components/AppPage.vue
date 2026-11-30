@@ -12,6 +12,7 @@ defineProps<{
   hideEntryPrompts?: boolean
   hideEntryGuide?: boolean
   responsivePadding?: boolean
+  learning?: boolean
 }>()
 const emit = defineEmits<{ loginCancel: [] }>()
 const theme = useThemeStore()
@@ -33,22 +34,27 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
 <template>
   <view
     class="page"
-    :class="{ 'has-tabs': tab, 'responsive-padding': responsivePadding }"
+    :class="{
+      'has-tabs': tab,
+      'responsive-padding': responsivePadding,
+      'learning-surface': learning,
+      'learning-dark': learning && theme.mode === 'dark',
+    }"
     :style="`${theme.variables};--status-bar-height:${statusBarHeight}px;--navigation-height:${navigationHeight}px;--navigation-right:${navigationRight}px`"
   >
     <AppNoticeHost
       :items="notifications.items.value"
-      :with-app-header="!!tab"
+      :with-app-header="!!tab && !learning"
       @dismiss="notifications.dismiss"
     />
-    <view v-if="tab" class="app-header">
+    <view v-if="tab && !learning" class="app-header">
       <view class="app-header-inner">
         <image src="/static/illustrations/brand-koi.png" class="brand-koi" mode="aspectFit" />
         <text class="brand-title">鲤愿池</text>
       </view>
     </view>
     <view class="page-content"><slot /></view>
-    <AppTabBar v-if="tab" :active="tab" />
+    <AppTabBar v-if="tab" :active="tab" :compact="learning" />
     <EntryPrompts
       v-if="isPageVisible && !hideEntryPrompts"
       :hide-guide="hideEntryGuide"
@@ -97,5 +103,17 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
 }
 .has-tabs .page-content {
   padding-top: 8rpx;
+}
+.page.learning-surface.responsive-padding {
+  min-height: calc(100vh - var(--window-top, 0px));
+  padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+  background: var(--learn-paper);
+  color: var(--learn-ink);
+}
+.page.learning-surface.has-tabs.responsive-padding {
+  padding-bottom: calc(68px + env(safe-area-inset-bottom));
+}
+.learning-surface.has-tabs .page-content {
+  padding-top: 0;
 }
 </style>

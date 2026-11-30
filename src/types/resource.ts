@@ -1,7 +1,9 @@
+import type { MaterialKind } from './learning'
 export type ResourceFeedbackKind = 'valid' | 'link_invalid' | 'outdated' | 'incomplete'
 export interface ResourceCategory {
   id: string
   name: string
+  is_course: boolean
 }
 export interface ResourceFeedback {
   resource_id: string
@@ -25,9 +27,15 @@ export interface ResourceFeedbackSummary {
   total: number
 }
 export interface ResourceSummary {
+  course_id: string | null
+  offering_id: string | null
+  kind: MaterialKind | null
+  course_name: string | null
+  teacher_name: string | null
+  college_name: string | null
   view_count?: number
   favorited?: boolean
-  feedback_summary?: ResourceFeedbackSummary
+  feedback_summary: ResourceFeedbackSummary
   file?: ResourceFile | null
 
   id: string
@@ -44,6 +52,7 @@ export interface ResourceDetail extends Omit<ResourceSummary, 'description_excer
   download_url: string
   extraction_code: string | null
   content_version: number
+  my_feedback_version: number
   my_feedback: ResourceFeedback | null
   allowed_actions: ('copy_download' | 'submit_feedback')[]
 }
@@ -60,13 +69,25 @@ export interface ResourcePage<T> {
   next_cursor: string | null
 }
 export interface ResourceQuery {
+  entry_id?: string
+  course_id?: string
+  offering_id?: string
+  scope?: 'common'
+  kind?: MaterialKind
   category_id?: string
   q?: string
   cursor?: string
   limit?: number
 }
+export interface ResourceFeedbackReceipt {
+  resource_id: string
+  content_version: number
+  my_feedback: ResourceFeedback | null
+  my_feedback_version: number
+  feedback_summary: ResourceFeedbackSummary
+}
 export interface ResourceFeedbackInput {
-  kind: ResourceFeedbackKind
+  kind: ResourceFeedbackKind | null
   expected_content_version: number
   expected_feedback_version: number
 }

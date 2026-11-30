@@ -1,16 +1,14 @@
-import {
-  dictionaryLabel,
-  dictionaryItems,
-  replaceDictionaries,
-} from '../../src/features/dictionaries/catalog.ts'
 import { pageTicket } from '../../src/utils/page-scope.ts'
 import { readFileSync } from 'node:fs'
 import { reactive } from 'vue'
+import { createPinia, defineStore } from 'pinia'
 import { session } from '../../src/utils/session.ts'
 import { resourceOperations } from '../../src/utils/resource-contract.ts'
 import { resourceSchemas } from '../../src/utils/resource-contract-extensions.ts'
 import * as schema from '../../src/utils/resource-schema.ts'
 import * as helpers from '../../src/utils/resources.ts'
+import * as learningTypes from '../../src/types/learning.ts'
+import * as learningUtils from '../../src/utils/learning.ts'
 import { beijingTime } from '../../src/utils/capsules.ts'
 import { loadRuntime, pageScript, settle } from './page-runtime.ts'
 import type { UserInfo } from '../../src/types/api.ts'
@@ -27,9 +25,62 @@ export const fixture = JSON.parse(
 export const resourceId = 'ac230000-0000-4000-8000-000000000001'
 export const categoryId = 'ac230000-0000-4000-8000-000000000002'
 export function sample(operation: string) {
-  return structuredClone(
+  const wire = structuredClone(
     fixture.exchanges.find((e: { operation_id: string }) => e.operation_id === operation).body.data,
   )
+  const binding = {
+    course_id: null,
+    offering_id: null,
+    kind: null,
+    course_name: null,
+    teacher_name: null,
+    college_name: null,
+  }
+  const summary = {
+    content_version: 2,
+    total: 0,
+    valid: 0,
+    link_invalid: 0,
+    outdated: 0,
+    incomplete: 0,
+  }
+  if (operation === 'resourceCategoriesList')
+    wire.items = wire.items.map((c: object) => ({ ...c, is_course: false }))
+  if (operation === 'resourcesList')
+    wire.items = wire.items.map((r: { category: object }) => ({
+      ...r,
+      ...binding,
+      category: { ...r.category, is_course: false },
+      feedback_summary: summary,
+    }))
+  if (operation === 'resourceDetail')
+    return {
+      ...wire,
+      ...binding,
+      category: { ...wire.category, is_course: false },
+      my_feedback_version: wire.my_feedback?.version ?? 0,
+      feedback_summary: { ...summary, valid: 1, total: 1 },
+    }
+  return wire
+}
+export function feedbackReceipt(kind: string | null, version = 1) {
+  const original = sample('resourceFeedbackPut')
+  const summary = {
+    valid: 0,
+    link_invalid: 0,
+    outdated: 0,
+    incomplete: 0,
+    total: kind ? 1 : 0,
+    content_version: original.content_version,
+    ...(kind ? { [kind]: 1 } : {}),
+  }
+  return {
+    resource_id: original.resource_id,
+    content_version: original.content_version,
+    my_feedback: kind ? { ...original, kind, version } : null,
+    my_feedback_version: version,
+    feedback_summary: summary,
+  }
 }
 export function envelope(data: unknown, statusCode = 200) {
   return {
@@ -74,22 +125,17 @@ export async function resourcesRuntime(transport: (input: Input) => Promise<Requ
       ...schema,
     },
   )
-  return { ...api, ...runtime, calls }
+  const learning = await loadRuntime(
+    readFileSync(new URL('../../src/api/learning.ts', import.meta.url), 'utf8'),
+    { ...runtime, session, ...schema, ...learningTypes },
+  )
+  return { ...api, ...learning, ...runtime, calls }
 }
 export async function setupResourcePage(
-  name: 'index' | 'detail',
+  name: 'index' | 'detail' | 'course' | 'results',
   verification: UserInfo['verification'] | 'guest' = 'verified',
+  query = { id: resourceId } as Record<string, string>,
 ) {
-  replaceDictionaries({
-    version: 1,
-    items: helpers.resourceFeedbackCodes.map((code) => ({
-      type: 'resource_feedback',
-      code,
-      label: code,
-      sort_order: 0,
-      enabled: true,
-    })),
-  })
   session.clear()
   if (verification !== 'guest') session.setToken('synthetic-resource-session')
   const user = reactive({
@@ -108,19 +154,24 @@ export async function setupResourcePage(
       this.validated = true
     },
   })
-  let detail = { ...sample('resourceDetail'), my_feedback: null }
+  let detail = { ...sample('resourceDetail'), my_feedback: null, my_feedback_version: 0 }
   let transport: (input: Input) => Promise<RequestResponse> = async (input) => {
     const path = input.url.split('/api/v1')[1]!
+    if (path.startsWith('/learning/')) return envelope({ items: [], next_cursor: null })
     if (path.startsWith('/resource-categories')) return envelope(sample('resourceCategoriesList'))
     if (path.startsWith('/resources?')) return envelope(sample('resourcesList'))
     if (path.includes('/download-info')) return envelope(sample('resourceDownloadInfo'))
     if (input.method === 'PUT') {
-      const feedback = {
-        ...sample('resourceFeedbackPut'),
-        kind: input.data?.kind,
-        version: Number(input.data?.expected_feedback_version) + 1,
+      const feedback = feedbackReceipt(
+        input.data?.kind as string | null,
+        Number(input.data?.expected_feedback_version) + 1,
+      )
+      detail = {
+        ...detail,
+        my_feedback: feedback.my_feedback,
+        my_feedback_version: feedback.my_feedback_version,
+        feedback_summary: feedback.feedback_summary,
       }
-      detail = { ...detail, my_feedback: feedback }
       return envelope(feedback)
     }
     return envelope(detail)
@@ -130,12 +181,14 @@ export async function setupResourcePage(
     show: [] as (() => void)[],
     hide: [] as (() => void)[],
     unload: [] as (() => void)[],
+    pullDown: [] as (() => void | Promise<void>)[],
   }
   const events = {
     onShow: (fn: () => void) => hooks.show.push(fn),
     onHide: (fn: () => void) => hooks.hide.push(fn),
     onUnload: (fn: () => void) => hooks.unload.push(fn),
-    onLoad: (fn: (q: Record<string, string>) => void) => fn({ id: resourceId }),
+    onLoad: (fn: (q: Record<string, string>) => void) => fn(query),
+    onPullDownRefresh: (fn: () => void | Promise<void>) => hooks.pullDown.push(fn),
   }
   const composable = await loadRuntime(
     readFileSync(new URL('../../src/composables/use-resource-page.ts', import.meta.url), 'utf8'),
@@ -144,34 +197,65 @@ export async function setupResourcePage(
       config: { useMock: false },
       session,
       RequestError: api.RequestError,
+      ResourceEntryUnavailable: api.ResourceEntryUnavailable,
       pageTicket,
       useUserStore: () => user,
       ...helpers,
-      dictionaryLabel,
-      dictionaryItems,
     },
   )
+  const list = await loadRuntime(
+    readFileSync(new URL('../../src/composables/use-learning-list.ts', import.meta.url), 'utf8'),
+    { ...helpers, RequestError: api.RequestError },
+  )
+  const screen = await loadRuntime(
+    readFileSync(new URL('../../src/composables/use-learning-screen.ts', import.meta.url), 'utf8'),
+    {
+      ...events,
+      ...composable,
+      onPageScroll: () => {},
+      uni: { pageScrollTo() {}, stopPullDownRefresh() {} },
+    },
+  )
+  const vote = await loadRuntime(
+    readFileSync(new URL('../../src/stores/learning-votes.ts', import.meta.url), 'utf8'),
+    { defineStore, session, useUserStore: () => user },
+  )
+  const voteStore = vote.useLearningVotes(createPinia())
   let clipboard = ''
   let rejectClipboard = false
   let clipboardCallback: (() => void) | undefined
   let delayClipboard = false
   const runtime = await loadRuntime(
     pageScript(new URL(`../../src/pages/resources/${name}.vue`, import.meta.url)) +
-      '\nexport { page, load, ' +
+      '\nexport { page, ' +
       (name === 'index'
-        ? 'items, categories, category, keyword, cursor, search, changeCategory, contribution, openContribution'
-        : 'detail, choice, pending, writing, copy, select, submit, resourceFeedbackChoices') +
+        ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone'
+        : name === 'course'
+          ? 'course,offering,selected,choose,vote,pending'
+          : name === 'results'
+            ? 'list, entry, more'
+            : 'load, detail, pending, writing, copy, submit, downloadFile, downloaded') +
       ' }',
     {
       ...events,
       ...api,
       ...composable,
+      ...list,
+      ...screen,
+      ...learningTypes,
+      ...learningUtils,
+      useLearningVotes: () => voteStore,
       ...helpers,
-      dictionaryLabel,
-      dictionaryItems,
       ...schema,
       beijingTime,
+      findSavedResourceFile: async () => null,
+      saveResourceFile: async () => '/synthetic/saved.pdf',
+      downloadResourceFile: () => ({
+        promise: Promise.resolve('/synthetic/download.pdf'),
+        cancel() {},
+      }),
       uni: {
+        stopPullDownRefresh() {},
         setClipboardData(options: { data: string; success: () => void; fail: () => void }) {
           clipboard = options.data
           clipboardCallback = rejectClipboard ? options.fail : options.success
@@ -194,6 +278,7 @@ export async function setupResourcePage(
     api,
     show,
     hide,
+    pullDown: async () => Promise.all(hooks.pullDown.map((fn) => fn())),
     detail: () => detail,
     setDetail: (v: unknown) => {
       detail = v

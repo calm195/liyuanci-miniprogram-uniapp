@@ -13,7 +13,7 @@ import type {
   ResourceCategory,
   ResourceDetail,
   ResourceDownload,
-  ResourceFeedback,
+  ResourceFeedbackReceipt,
   ResourceFeedbackInput,
   ResourcePage,
   ResourceQuery,
@@ -21,6 +21,17 @@ import type {
 } from '@/types/resource'
 
 type Operation = keyof typeof resourceOperations
+export class ResourceEntryUnavailable extends RequestError {
+  constructor(failure: RequestError) {
+    super(
+      '资料入口已停用或不可访问，请选择其他入口。',
+      failure.code,
+      failure.error_code,
+      failure.request_id,
+      failure.statusCode,
+    )
+  }
+}
 const valid = (name: string, data: unknown) =>
   !!resourceSchemas[name] && matchesResourceSchema(resourceSchemas[name]!, data, resourceSchemas)
 function invalid(): never {
@@ -51,7 +62,11 @@ function pageQuery(query: { cursor?: string; limit?: number }, maximum: number) 
   )
     invalid()
 }
-export function validResourceResponse(operation: Operation, response: RequestResponse): boolean {
+export function validResourceResponse(
+  operation: Operation,
+  response: RequestResponse,
+  entryScoped = false,
+): boolean {
   const spec = resourceOperations[operation]
   const cache = Object.entries(response.header ?? {}).filter(
     ([k]) => k.toLowerCase() === 'cache-control',
@@ -75,14 +90,19 @@ export function validResourceResponse(operation: Operation, response: RequestRes
     typeof body === 'object' &&
     !Array.isArray(body) &&
     valid(`Error${response.statusCode}`, body) &&
-    !!errors[response.statusCode]?.includes(String((body as Record<string, unknown>).error_code))
+    // 只有带专题或快捷分区参数的资料列表新增入口不存在的响应。
+    ((operation === 'resourcesList' && entryScoped && response.statusCode === 404) ||
+      !!errors[response.statusCode]?.includes(String((body as Record<string, unknown>).error_code)))
   )
 }
 async function call<T>(
   operation: Operation,
   url: string,
-  data?: ResourceFeedbackInput,
-  key?: string,
+  {
+    data,
+    key,
+    entryScoped,
+  }: { data?: ResourceFeedbackInput; key?: string; entryScoped?: boolean } = {},
 ): Promise<T> {
   if (!session.getToken()) throw new RequestError('请先登录', 401, 'UNAUTHENTICATED', '', 401)
   const epoch = session.getEpoch()
@@ -92,7 +112,7 @@ async function call<T>(
     data,
     header: key ? { 'Idempotency-Key': key } : undefined,
     silent: true,
-    validateResponse: (response) => validResourceResponse(operation, response),
+    validateResponse: (response) => validResourceResponse(operation, response, entryScoped),
   })
   if (epoch !== session.getEpoch()) throw new RequestError('会话已变化，请重新操作', -1)
   const schema = resourceSchemas[resourceOperations[operation].output]?.properties?.data
@@ -107,14 +127,46 @@ export function listResourceCategories(
   const qs = queryString(query)
   return call('resourceCategoriesList', '/resource-categories' + (qs ? '?' + qs : ''))
 }
-export function listResources(query: ResourceQuery = {}): Promise<ResourcePage<ResourceSummary>> {
-  if (Object.keys(query).some((k) => !['cursor', 'limit', 'category_id', 'q'].includes(k)))
+export async function listResources(
+  query: ResourceQuery = {},
+): Promise<ResourcePage<ResourceSummary>> {
+  if (
+    Object.keys(query).some(
+      (k) =>
+        ![
+          'cursor',
+          'limit',
+          'category_id',
+          'q',
+          'entry_id',
+          'course_id',
+          'offering_id',
+          'scope',
+          'kind',
+        ].includes(k),
+    )
+  )
     invalid()
   pageQuery(query, 50)
-  if (query.category_id !== undefined && !resourceId(query.category_id)) invalid()
+  for (const id of [query.category_id, query.entry_id, query.course_id, query.offering_id])
+    if (id !== undefined && !resourceId(id)) invalid()
+  if (query.scope !== undefined && (query.scope !== 'common' || query.offering_id)) invalid()
+  if (
+    query.kind !== undefined &&
+    !['courseware', 'notes', 'midterm_exam', 'final_exam', 'other'].includes(query.kind)
+  )
+    invalid()
   const q = query.q === undefined ? undefined : normalizeResourceText('q', query.q) || undefined
   const qs = queryString({ ...query, category_id: query.category_id?.toLowerCase(), q })
-  return call('resourcesList', '/resources' + (qs ? '?' + qs : ''))
+  try {
+    return await call('resourcesList', '/resources' + (qs ? '?' + qs : ''), {
+      entryScoped: Boolean(query.entry_id),
+    })
+  } catch (failure) {
+    if (query.entry_id && failure instanceof RequestError && failure.statusCode === 404)
+      throw new ResourceEntryUnavailable(failure)
+    throw failure
+  }
 }
 export async function getResource(id: string): Promise<ResourceDetail> {
   const value = await call<ResourceDetail>('resourceDetail', `/resources/${idPath(id)}`)
@@ -134,19 +186,23 @@ export async function putResourceFeedback(
   id: string,
   input: ResourceFeedbackInput,
   key: string,
-): Promise<ResourceFeedback> {
+): Promise<ResourceFeedbackReceipt> {
   if (!valid('PutFeedback', input) || !/^[!-~]{1,128}$/.test(key)) invalid()
   const snapshot = { ...input }
-  const value = await call<ResourceFeedback>(
+  const value = await call<ResourceFeedbackReceipt>(
     'resourceFeedbackPut',
     `/resources/${idPath(id)}/feedback`,
-    snapshot,
-    key,
+    { data: snapshot, key },
   )
   if (
     value.resource_id !== id.toLowerCase() ||
     value.content_version !== snapshot.expected_content_version ||
-    value.version < Math.max(1, snapshot.expected_feedback_version)
+    value.my_feedback_version < snapshot.expected_feedback_version ||
+    (value.my_feedback !== null &&
+      (value.my_feedback.resource_id !== value.resource_id ||
+        value.my_feedback.content_version !== value.content_version ||
+        value.my_feedback.version !== value.my_feedback_version)) ||
+    value.feedback_summary.content_version !== value.content_version
   )
     invalid()
   return value

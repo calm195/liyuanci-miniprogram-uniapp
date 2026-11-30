@@ -11,6 +11,7 @@ import {
   resourcesRuntime,
   setupResourcePage,
   envelope,
+  feedbackReceipt,
   resourceId,
   categoryId,
 } from './support/resources-runtime.ts'
@@ -109,12 +110,12 @@ test('REQ-023：五接口完整路径、200封装、错误码配对、no-store�
       ),
   }
   for (const exchange of fixture.exchanges) {
-    response = {
-      statusCode: exchange.http_status,
-      data: exchange.body,
-      header: { 'Cache-Control': 'no-store' },
-    }
-    assert.deepEqual(await methods[exchange.operation_id]!(), exchange.body.data)
+    response = envelope(
+      exchange.operation_id === 'resourceFeedbackPut'
+        ? feedbackReceipt('valid')
+        : sample(exchange.operation_id),
+    )
+    assert.deepEqual(await methods[exchange.operation_id]!(), response.data.data)
     const sent = api.calls.at(-1)!
     const spec = resourceOperations[exchange.operation_id as keyof typeof resourceOperations]
     assert.equal(sent.method, spec.method)
@@ -219,8 +220,7 @@ test('REQ-023：游客及四种认证，禁言仍可读取但无反馈动作', a
   const s = await setupResourcePage('detail')
   s.setDetail({ ...s.detail(), allowed_actions: ['copy_download'] })
   await s.runtime.load()
-  s.runtime.select('valid')
-  await s.runtime.submit()
+  await s.runtime.submit('valid')
   assert.equal(s.api.calls.filter((x: Input) => x.method === 'PUT').length, 0)
   await s.runtime.copy(false)
   assert.equal(s.clipboard(), sample('resourceDownloadInfo').copy_text)
@@ -229,14 +229,19 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
   const s = await setupResourcePage('index')
   let categoryCalls = 0
   s.transport(async (input) => {
-    if (input.url.includes('resource-categories'))
+    if (input.url.includes('/learning/entries')) return envelope({ items: [], next_cursor: null })
+    if (input.url.includes('resource-categories')) {
+      categoryCalls++
+      const after = input.url.includes('cursor=')
       return envelope({
-        items: [{ id: categoryCalls++ ? resourceId : categoryId, name: '合成分类' }],
-        next_cursor: categoryCalls === 1 ? 'next-category' : null,
+        items: [{ id: after ? resourceId : categoryId, name: '合成分类', is_course: false }],
+        next_cursor: after ? null : 'next-category',
       })
+    }
     return envelope(sample('resourcesList'))
   })
-  await s.runtime.load()
+  await s.runtime.switchTab('plaza')
+  assert.equal(categoryCalls, 2)
   assert.equal(s.runtime.categories.value.length, 2)
   s.runtime.category.value = categoryId
   s.runtime.keyword.value = '  数学  '
@@ -259,11 +264,15 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
   await s.runtime.search()
   done(envelope(sample('resourcesList')))
   await old
-  assert.equal(s.runtime.items.value.length, 0)
-  s.transport(async () => envelope({ ...sample('resourcesList'), next_cursor: 'loop' }))
+  assert.equal(s.runtime.results.rows.value.length, 0)
+  s.transport(async (input) =>
+    input.url.includes('/resources?')
+      ? envelope({ ...sample('resourcesList'), next_cursor: 'loop' })
+      : envelope({ items: [], next_cursor: null }),
+  )
   await s.runtime.search()
-  await s.runtime.search(true)
-  assert.equal(s.runtime.items.value.length, 0)
+  await s.runtime.more()
+  assert.equal(s.runtime.results.rows.value.length, 1)
   assert.match(s.runtime.page.error.value, /分页/)
 })
 test('REQ-023：每次复制重新取链，剪贴板失败/409刷新不兜底；隐藏或换会话拒绝晚到结果', async () => {
@@ -313,28 +322,24 @@ test('REQ-023：每次复制重新取链，剪贴板失败/409刷新不兜底；
 })
 test('REQ-023：反馈初次0/改选版本、网络未知同键同体重试，409不自动重投', async () => {
   const s = await setupResourcePage('detail')
-  s.runtime.select('valid')
-  await s.runtime.submit()
+  await s.runtime.submit('valid')
   const first = s.api.calls.find((x: Input) => x.method === 'PUT')!
   assert.equal(first.data?.expected_feedback_version, 0)
   assert.equal(s.runtime.detail.value.my_feedback.kind, 'valid')
-  s.runtime.select('outdated')
-  await s.runtime.submit()
+  await s.runtime.submit('outdated')
   assert.equal(s.api.calls.at(-1)!.data?.expected_feedback_version, 1)
   let fail = true
   s.transport(async (input) => {
     if (fail) throw new Error('合成网络超时')
-    return envelope({ ...sample('resourceFeedbackPut'), kind: input.data?.kind, version: 3 })
+    return envelope(feedbackReceipt(input.data?.kind as string | null, 3))
   })
-  s.runtime.select('incomplete')
-  await s.runtime.submit()
+  await s.runtime.submit('incomplete')
   assert.ok(s.runtime.pending.value)
   const original = s.api.calls.at(-1)!
-  s.runtime.select('valid')
-  await s.runtime.submit()
+  await s.runtime.submit('valid')
   assert.equal(s.api.calls.at(-1), original)
   fail = false
-  await s.runtime.submit(true)
+  await s.runtime.submit()
   assert.deepEqual(s.api.calls.at(-1), original)
   assert.equal(s.runtime.detail.value.my_feedback.kind, 'incomplete')
   const writes = s.api.calls.filter((x: Input) => x.method === 'PUT').length
@@ -347,11 +352,10 @@ test('REQ-023：反馈初次0/改选版本、网络未知同键同体重试，40
         }
       : envelope({ ...sample('resourceDetail'), my_feedback: null }),
   )
-  s.runtime.select('valid')
-  await s.runtime.submit()
+  await s.runtime.submit('valid')
   assert.equal(s.api.calls.filter((x: Input) => x.method === 'PUT').length, writes + 1)
   assert.equal(s.runtime.pending.value, null)
-  assert.equal(s.runtime.choice.value, '')
+  assert.equal(s.runtime.detail.value.my_feedback, null)
 })
 test('资料反馈遭限流后保留原始请求并在重试时复用', async () => {
   const s = await setupResourcePage('detail')
@@ -369,12 +373,11 @@ test('资料反馈遭限流后保留原始请求并在重试时复用', async ()
         header: { 'Cache-Control': 'no-store' },
       }
     }
-    return envelope({ ...sample('resourceFeedbackPut'), kind: input.data?.kind, version: 1 })
+    return envelope(feedbackReceipt(input.data?.kind as string | null, 1))
   })
-  s.runtime.select('valid')
-  await s.runtime.submit()
+  await s.runtime.submit('valid')
   assert.ok(s.runtime.pending.value)
-  await s.runtime.submit(true)
+  await s.runtime.submit()
   const writes = s.api.calls.filter((input: Input) => input.method === 'PUT')
   assert.deepEqual(writes[0], writes[1])
   assert.equal(s.runtime.pending.value, null)
@@ -404,6 +407,7 @@ test('REQ-023：403清空敏感详情，401清会话，投稿仅固定图且缺�
   assert.match(source, /mode="widthFix"/)
   assert.doesNotMatch(source, /uploadFile|sendMessage|navigateTo/)
   const index = await setupResourcePage('index')
+  await index.runtime.switchTab('plaza')
   index.runtime.openContribution()
   assert.equal(index.runtime.contribution.value, true)
   index.hide()
@@ -460,64 +464,23 @@ test('REQ-023：固定二维码缺图不预览、加载失败可重试、查看�
   assert.equal(views.length, 2)
 })
 
-test('反馈选项缺失或停用时不能新建提交', async () => {
+test('资料四类固定点评独立于展示字典，改选与取消响应保持个人版本', async () => {
   const page = await setupResourcePage('detail')
-  replaceDictionaries({ version: 100, items: [] })
-  page.runtime.select('valid')
-  await page.runtime.submit()
-  assert.equal(
-    page.api.calls.some((input: Input) => input.method === 'PUT'),
-    false,
-  )
-  replaceDictionaries({
-    version: 101,
-    items: [
-      { type: 'resource_feedback', code: 'valid', label: '有用', sort_order: 0, enabled: false },
-    ],
-  })
-  page.runtime.choice.value = 'valid'
-  await page.runtime.submit()
-  assert.equal(
-    page.api.calls.some((input: Input) => input.method === 'PUT'),
-    false,
-  )
-  replaceDictionaries({
-    version: 102,
-    items: [
-      { type: 'resource_feedback', code: 'valid', label: '有效资料', sort_order: 9, enabled: true },
-      {
-        type: 'resource_feedback',
-        code: 'outdated',
-        label: '需更新',
-        sort_order: 1,
-        enabled: true,
-      },
-      {
-        type: 'resource_feedback',
-        code: 'future',
-        label: '未来协议',
-        sort_order: 0,
-        enabled: true,
-      },
-    ],
-  })
-  assert.deepEqual(
-    page.runtime.resourceFeedbackChoices.value.map((item: { kind: string }) => item.kind),
-    ['outdated', 'valid'],
-  )
-  page.runtime.select('valid')
-  page.transport(async () => {
-    throw new Error('合成超时')
-  })
-  await page.runtime.submit()
-  const attempt = page.api.calls.at(-1)
-  assert.ok(page.runtime.pending.value)
   replaceDictionaries({ version: 103, items: [] })
-  page.transport(async (input) =>
-    envelope({ ...sample('resourceFeedbackPut'), kind: input.data?.kind }),
+  const { resourceFeedbackChoices } = await import('../src/utils/resources.ts')
+  assert.deepEqual(
+    resourceFeedbackChoices.map((item) => item.label),
+    ['有效', '链接失效', '年代久远', '不全'],
   )
-  await page.runtime.submit(true)
-  assert.deepEqual(page.api.calls.at(-1), attempt)
-  assert.equal(page.runtime.pending.value, null)
-  page.hide()
+  await page.runtime.submit('valid')
+  assert.equal(page.runtime.detail.value.feedback_summary.valid, 1)
+  await page.runtime.submit('outdated')
+  assert.equal(page.runtime.detail.value.feedback_summary.valid, 0)
+  assert.equal(page.runtime.detail.value.feedback_summary.outdated, 1)
+  await page.runtime.submit('outdated')
+  assert.equal(page.api.calls.at(-1)!.data?.kind, null)
+  assert.equal(page.runtime.detail.value.my_feedback, null)
+  assert.equal(page.runtime.detail.value.my_feedback_version, 3)
+  await page.runtime.submit('incomplete')
+  assert.equal(page.api.calls.at(-1)!.data?.expected_feedback_version, 3)
 })

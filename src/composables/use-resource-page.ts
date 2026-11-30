@@ -4,9 +4,11 @@ import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
 import { session } from '@/utils/session'
 import { RequestError } from '@/utils/request'
+import { ResourceEntryUnavailable } from '@/api/resources'
 import { useUserStore } from '@/stores/user'
 import { resourceGate } from '@/utils/resources'
 export function resourceFailure(failure: unknown): string {
+  if (failure instanceof ResourceEntryUnavailable) return failure.message
   if (!(failure instanceof RequestError))
     return failure instanceof Error ? failure.message : '操作未完成，请重试。'
   if (failure.statusCode === 401) return '登录已过期，请重新登录。'
@@ -21,7 +23,7 @@ export function resourceFailure(failure: unknown): string {
   if (failure.code === -2 || failure.code === -3) return '接口资料不符合约定，已停止本次操作。'
   return '请求未完成，请检查网络后重试。'
 }
-export function useResourcePage(clear: () => void) {
+export function useResourcePage(clear: () => void, forget?: () => void) {
   const user = useUserStore()
   const ready = ref(false)
   const busy = ref(false)
@@ -46,9 +48,9 @@ export function useResourcePage(clear: () => void) {
     gate.value = session.getToken() ? '' : resourceGate(null, false, '', config.useMock)
     clear()
   }
-  async function enter(load: (active: () => boolean) => Promise<void>) {
+  async function enter(load: (active: () => boolean) => Promise<void>, replace = false) {
     if (!visible) return
-    if (busy.value) return
+    if (busy.value && !replace) return
     if (!ready.value) reset()
     else {
       generation++
@@ -66,6 +68,7 @@ export function useResourcePage(clear: () => void) {
       if (!current()) return
       gate.value = resourceGate(user.user, user.validated, session.getToken(), config.useMock)
       if (gate.value) {
+        forget?.()
         clear()
         ready.value = false
         return
@@ -74,6 +77,7 @@ export function useResourcePage(clear: () => void) {
       if (current()) ready.value = true
     } catch (failure) {
       if (current()) {
+        if (failure instanceof RequestError && [401, 403].includes(failure.statusCode)) forget?.()
         clear()
         ready.value = false
         error.value = resourceFailure(failure)
@@ -86,6 +90,7 @@ export function useResourcePage(clear: () => void) {
     error.value = resourceFailure(failure)
     if (failure instanceof RequestError && [401, 403, 404].includes(failure.statusCode)) {
       generation++
+      if (failure.statusCode !== 404) forget?.()
       clear()
       ready.value = false
       busy.value = false
@@ -101,18 +106,22 @@ export function useResourcePage(clear: () => void) {
   }
   onHide(leave)
   onUnload(leave)
-  watch(() => session.getEpoch(), reset, { flush: 'sync' })
+  const forgetSession = () => {
+    forget?.()
+    reset()
+  }
+  watch(() => session.getEpoch(), forgetSession, { flush: 'sync' })
   watch(
     () => user.user?.id,
     (next, old) => {
-      if (old && next !== old) reset()
+      if (old && next !== old) forgetSession()
     },
     { flush: 'sync' },
   )
   watch(
     () => user.user?.verification,
     (next, old) => {
-      if (old === 'verified' && next !== old) reset()
+      if (old === 'verified' && next !== old) forgetSession()
     },
     { flush: 'sync' },
   )

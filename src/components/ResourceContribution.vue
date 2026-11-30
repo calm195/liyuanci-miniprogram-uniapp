@@ -58,39 +58,47 @@ function retry() {
   </view>
 </template>
 <style scoped>
-.ui-section.ce-group {
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-  min-width: 0;
-}
-
 .contribution-mask {
   position: fixed;
   inset: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  background: rgb(0 0 0 / 55%);
-  padding: 32rpx;
+  background: rgb(20 37 31 / 35%);
 }
 .contribution-panel {
   width: 100%;
-  max-width: 600rpx;
   max-height: 85vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 24rpx;
-  padding: 32rpx;
-  border-radius: 24rpx;
+  gap: 6px;
+  padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
   background: var(--theme-surface);
-  color: var(--theme-ink);
+  color: var(--learn-ink, var(--theme-ink));
+  box-shadow: 0 -10px 32px #10223b14;
+}
+.contribution-panel .title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0 0 3px;
+}
+.contribution-panel .ui-copy:not(.title) {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--learn-sub, var(--theme-muted));
+}
+.contribution-panel button {
+  width: 100%;
+  margin: 8px 0 0;
 }
 .contribution-image {
   width: 100%;
   height: auto;
-  background: #fff;
+  max-width: 320px;
+  align-self: center;
+  background: white;
 }
 </style>

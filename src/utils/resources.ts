@@ -1,12 +1,12 @@
 import type { ResourceFeedbackKind, ResourcePage } from '../types/resource.ts'
 import type { UserInfo } from '../types/api.ts'
-// 反馈协议码决定提交与统计结构，展示名称由后台字典提供。
-export const resourceFeedbackCodes: ResourceFeedbackKind[] = [
-  'valid',
-  'link_invalid',
-  'outdated',
-  'incomplete',
-]
+// 四个点评按钮的顺序和含义属于资料互动协议，点击时提交期望的最终选择。
+export const resourceFeedbackChoices = [
+  { kind: 'valid', label: '有效' },
+  { kind: 'link_invalid', label: '链接失效' },
+  { kind: 'outdated', label: '年代久远' },
+  { kind: 'incomplete', label: '不全' },
+] as const satisfies ReadonlyArray<{ kind: ResourceFeedbackKind; label: string }>
 // 本人接口没有独立处罚枚举；本地认证只作前置条件，当前资料读权仍由资料 API 决定。
 export function resourceGate(
   user: UserInfo | null,

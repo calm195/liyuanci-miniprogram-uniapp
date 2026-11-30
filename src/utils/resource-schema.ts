@@ -217,7 +217,12 @@ export function matchesResourceSchema(
     if (schema['x-invariant'] === 'student_detail') {
       if (Number(obj.content_version) > Number(obj.version)) return false
       const own = obj.my_feedback as Record<string, unknown> | null
-      if (own && (own.resource_id !== obj.id || own.content_version !== obj.content_version))
+      if (
+        own &&
+        (own.resource_id !== obj.id ||
+          own.content_version !== obj.content_version ||
+          ('my_feedback_version' in obj && own.version !== obj.my_feedback_version))
+      )
         return false
     }
   }
