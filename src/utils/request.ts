@@ -9,6 +9,7 @@ export class RequestError extends Error {
     public readonly error_code = '',
     public readonly request_id = '',
     public readonly statusCode = 0,
+    public readonly details?: unknown,
   ) {
     super(message)
     this.name = 'RequestError'
@@ -214,6 +215,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         body?.error_code,
         body?.request_id,
         response.statusCode,
+        body?.details,
       )
     if (!body || typeof body.request_id !== 'string' || !('data' in body))
       throw new RequestError('接口返回格式错误', -2)

@@ -248,6 +248,27 @@
       }
     },
     {
+      "path": "pages/resources/application",
+      "style": {
+        "navigationBarTitleText": "申请详情",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/applications",
+      "style": {
+        "navigationBarTitleText": "我的学习目录申请",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resources/application-form",
+      "style": {
+        "navigationBarTitleText": "学习目录申请",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/resources/topic",
       "style": {
         "navigationBarTitleText": "学习专题",

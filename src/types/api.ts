@@ -33,6 +33,7 @@ export interface ApiResponse<T> {
   message: string
   data: T
   request_id: string
+  details?: unknown
   error_code?: string
 }
 

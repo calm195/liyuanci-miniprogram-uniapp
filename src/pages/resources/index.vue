@@ -56,7 +56,7 @@ const results = useLearningList((cursor) =>
   }),
 )
 const page = useLearningScreen(read, clear, forget)
-const { ready, busy, error, gate, notice, user } = page
+const { ready, busy, error, gate, notice, user, canApply } = page
 const visible = computed(() => ready.value && user.validated)
 const quickEntries = computed(() => entries.value.filter((e) => e.entry_type === 'quick'))
 const groups = computed(() =>
@@ -287,9 +287,17 @@ function openContribution() {
           ></view
         >
         <view class="learning-rows learning-teacher-link"
-          ><LearningRow :url="learningLink('teachers')" title="教师名录"
-        /></view>
+          ><LearningRow :url="learningLink('teachers')" title="教师名录" />
+          <LearningRow :url="learningLink('applications')" title="我的申请" />
+        </view>
         <LearningSearch v-model="courseDraft" label="搜索课程或教师" @search="searchCourse" />
+        <navigator
+          v-if="canApply"
+          id="add-course"
+          class="learning-primary"
+          :url="learningLink('application-form', { type: 'course', name: courseQuery })"
+          >新增课程</navigator
+        >
         <view class="learning-chips"
           ><button
             :class="{ 'is-active': !courseType }"

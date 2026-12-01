@@ -24,7 +24,7 @@ const page = useLearningScreen(
   },
   () => {},
 )
-const { ready, gate, busy, error, notice } = page
+const { ready, gate, busy, error, notice, canApply } = page
 </script>
 <template>
   <AppPage learning responsive-padding
@@ -41,7 +41,13 @@ const { ready, gate, busy, error, notice } = page
         ><text class="learning-meta">{{ teacher.college_name }}</text></view
       >
       <view class="learning-section"
-        ><text class="learning-heading">开设课程</text
+        ><text class="learning-heading">开设课程</text>
+        <navigator
+          v-if="canApply"
+          id="add-teaching-course"
+          class="learning-primary"
+          :url="learningLink('application-form', { type: 'offering', teacher_id: teacher.id })"
+          >补充任教课程</navigator
         ><view v-if="teacher.courses.length" class="learning-rows"
           ><LearningRow
             v-for="c in teacher.courses"

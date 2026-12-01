@@ -18,7 +18,15 @@ export function resourceContext(
     .join(' · ')
 }
 export function learningLink(
-  page: 'course' | 'results' | 'topic' | 'teacher' | 'teachers',
+  page:
+    | 'course'
+    | 'results'
+    | 'topic'
+    | 'teacher'
+    | 'teachers'
+    | 'application-form'
+    | 'applications'
+    | 'application',
   values: Record<string, string | null | undefined> = {},
 ) {
   const qs = Object.entries(values)

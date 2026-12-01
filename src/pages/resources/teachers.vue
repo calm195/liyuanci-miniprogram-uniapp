@@ -19,7 +19,7 @@ const page = useLearningScreen(list.read, list.clear, () => {
   submitted.value = ''
   list.reset()
 })
-const { ready, gate, busy, notice, error } = page
+const { ready, gate, busy, notice, error, canApply } = page
 function search() {
   submitted.value = keyword.value.trim()
   list.reset()
@@ -50,9 +50,15 @@ async function more() {
       ><LearningHero
         title="教师名录"
         description="按姓名或学院查找教师，查看对应开课。"
-      /><LearningSearch v-model="keyword" label="搜索教师姓名或学院" @search="search" /><view
-        v-if="list.rows.value.length"
-        class="learning-rows"
+      /><LearningSearch v-model="keyword" label="搜索教师姓名或学院" @search="search" />
+      <navigator
+        v-if="canApply"
+        id="add-teacher"
+        class="learning-primary"
+        :url="learningLink('application-form', { type: 'teacher', name: submitted })"
+        >新增教师</navigator
+      >
+      <view v-if="list.rows.value.length" class="learning-rows"
         ><LearningRow
           v-for="t in list.rows.value"
           :key="t.id"

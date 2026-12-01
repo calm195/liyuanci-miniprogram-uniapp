@@ -1,4 +1,4 @@
-import { nextTick } from 'vue'
+import { computed, nextTick } from 'vue'
 import { onPageScroll, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { useLoginRefresh } from '@/composables/use-login'
 import { useResourcePage } from '@/composables/use-resource-page'
@@ -38,5 +38,11 @@ export function useLearningScreen(
     }
   })
   useLoginRefresh(() => reload())
-  return { ...page, reload }
+  const canApply = computed(
+    () =>
+      page.user.validated &&
+      page.user.user?.verification === 'verified' &&
+      page.user.user.allowed_actions.includes('postLearningApplications'),
+  )
+  return { ...page, reload, canApply }
 }

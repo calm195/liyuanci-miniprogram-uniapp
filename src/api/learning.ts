@@ -2,7 +2,15 @@ import { request, RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
 import { matchesResourceSchema, normalizeResourceText, resourceId } from '@/utils/resource-schema'
 import type { ResourceSchema } from '@/utils/resource-schema'
-import { courseTypes, teachingStyles, topicNames } from '@/types/learning'
+import {
+  applicationKinds,
+  applicationStates,
+  applicationOutcomes,
+  applicationVoteStates,
+  courseTypes,
+  teachingStyles,
+  topicNames,
+} from '@/types/learning'
 import type {
   Course,
   CourseDetail,
@@ -12,6 +20,11 @@ import type {
   LearningEntry,
   StyleReceipt,
   TeachingStyle,
+  ApplicationInput,
+  ApplicationStatus,
+  CatalogItem,
+  LearningApplication,
+  OfferingContext,
 } from '@/types/learning'
 import type { ResourcePage } from '@/types/resource'
 const uuid: ResourceSchema = { type: 'string', format: 'uuid' },
@@ -97,15 +110,16 @@ function query(values: Record<string, unknown>) {
 async function call<T>(
   url: string,
   schema: ResourceSchema,
-  data?: { style: TeachingStyle | null; expected_vote_version: number },
+  data?: ApplicationInput | { style: TeachingStyle | null; expected_vote_version: number },
   key?: string,
+  method: 'PUT' | 'POST' = 'PUT',
 ): Promise<T> {
   if (!session.getToken()) throw new RequestError('请先登录', 401, 'UNAUTHENTICATED', '', 401)
   const epoch = session.getEpoch()
   const value = await request<unknown>({
     url: '/learning/' + url,
     silent: true,
-    method: data ? 'PUT' : 'GET',
+    method: data ? method : 'GET',
     ...(data ? { data, header: { 'Idempotency-Key': key } } : {}),
   })
   if (epoch !== session.getEpoch()) throw new RequestError('会话已变化，请重新操作', -1)
@@ -114,11 +128,13 @@ async function call<T>(
 }
 export interface CatalogQuery {
   q?: string
+  name?: string
   type?: CourseType
   cursor?: string
   limit?: number
 }
 function filter(input: CatalogQuery) {
+  if (input.q && input.name) invalid()
   if (input.type && !Object.prototype.hasOwnProperty.call(courseTypes, input.type)) invalid()
   if (
     input.limit !== undefined &&
@@ -126,7 +142,11 @@ function filter(input: CatalogQuery) {
   )
     invalid()
   if (input.cursor !== undefined && (!input.cursor || input.cursor.length > 2048)) invalid()
-  return query({ ...input, q: input.q ? normalizeResourceText('q', input.q) : undefined })
+  return query({
+    ...input,
+    name: input.name ? normalizeResourceText('title', input.name) : undefined,
+    q: input.q ? normalizeResourceText('q', input.q) : undefined,
+  })
 }
 export const listCourses = (input: CatalogQuery = {}) =>
   call<ResourcePage<Course>>('courses' + filter(input), pageOf(course))
@@ -178,4 +198,129 @@ export async function putStyle(
   )
   if (result.offering_id !== idPath(id) || result.my_style_version < version) invalid()
   return result
+}
+
+const grade = object({ regular: pct, exam: pct, paper: pct, lab: pct })
+const kindSchema = enumeration(Object.keys(applicationKinds))
+const courseType = enumeration(Object.keys(courseTypes))
+const factsShared = {
+  name: str,
+  college_id: uuid,
+  college_name: str,
+  teacher_id: uuid,
+  teacher_name: str,
+  course_id: uuid,
+  course_name: str,
+  type: courseType,
+  course_type: courseType,
+  grading: nullable(grade),
+  classroom_weeks: nullable(nonnegative),
+  lab_weeks: nullable(nonnegative),
+}
+const application = object({
+  id: uuid,
+  type: kindSchema,
+  status: enumeration(Object.keys(applicationStates)),
+  version: positive,
+  submitted_at: str,
+  facts: object(factsShared, Object.keys(factsShared)),
+  note: nullable(str),
+  resubmits_id: nullable(uuid),
+  decided_at: nullable(str),
+  rejection_reason: nullable(str),
+  result: nullable(
+    object(
+      {
+        outcome: enumeration(Object.keys(applicationOutcomes)),
+        target_id: uuid,
+        available: bool,
+        course_id: uuid,
+        teacher_id: uuid,
+        filled_fields: array(str),
+      },
+      ['course_id', 'teacher_id'],
+    ),
+  ),
+  vote_choice: nullable(style),
+  vote_state: enumeration(Object.keys(applicationVoteStates)),
+  vote_receipt: nullable(receipt),
+})
+const context = object({
+  teacher,
+  course,
+  offering: nullable(offering),
+  my_pending_application_id: nullable(uuid),
+  can_apply: bool,
+})
+export const listLearningColleges = (cursor?: string) =>
+  call<ResourcePage<CatalogItem>>(
+    'colleges' + filter({ limit: 100, cursor }),
+    pageOf(object(identity)),
+  )
+export async function getOfferingContext(teacherId: string, courseId: string) {
+  const result = await call<OfferingContext>(
+    'offering-context' + query({ teacher_id: idPath(teacherId), course_id: idPath(courseId) }),
+    context,
+  )
+  if (
+    result.teacher.id !== idPath(teacherId) ||
+    result.course.id !== idPath(courseId) ||
+    (result.offering &&
+      (result.offering.teacher_id !== result.teacher.id ||
+        result.offering.course_id !== result.course.id))
+  )
+    invalid()
+  return result
+}
+// Go 的 omitempty 会省略未填写的可选事实，提交回执与本人详情仍须指向同一组正式标识。
+function checkedApplication(a: LearningApplication) {
+  const f = a.facts
+  if (
+    (a.type === 'teacher' && (!f.name || !f.college_id)) ||
+    (a.type === 'course' && (!f.name || !f.type)) ||
+    (a.type === 'offering' && (!f.teacher_id || !f.course_id))
+  )
+    invalid()
+  if ((a.status === 'approved') !== (a.result !== null)) invalid()
+  if (
+    a.type === 'offering' &&
+    a.result &&
+    (a.result.course_id !== f.course_id || a.result.teacher_id !== f.teacher_id)
+  )
+    invalid()
+  return a
+}
+export async function listLearningApplications(status?: ApplicationStatus, cursor?: string) {
+  const page = await call<ResourcePage<LearningApplication>>(
+    'me/applications' + query({ status, cursor, limit: 20 }),
+    pageOf(application),
+  )
+  for (const a of page.items) checkedApplication(a)
+  return page
+}
+export async function getLearningApplication(id: string) {
+  const a = await call<LearningApplication>('me/applications/' + idPath(id), application)
+  if (a.id !== idPath(id)) invalid()
+  return checkedApplication(a)
+}
+export async function submitLearningApplication(input: ApplicationInput, key: string) {
+  if (!/^[!-~]{1,128}$/.test(key)) invalid()
+  const a = checkedApplication(
+    await call<LearningApplication>('applications', application, input, key, 'POST'),
+  )
+  const f = input.facts
+  if (
+    a.type !== input.type ||
+    a.resubmits_id !== (input.resubmits_id ?? null) ||
+    a.vote_choice !== (input.vote_choice ?? null)
+  )
+    invalid()
+  if (
+    (a.type === 'teacher' && (a.facts.name !== f.name || a.facts.college_id !== f.college_id)) ||
+    (a.type === 'course' && (a.facts.name !== f.name || a.facts.type !== f.type)) ||
+    (a.type === 'offering' &&
+      (a.facts.teacher_id !== f.teacher_id || a.facts.course_id !== f.course_id))
+  )
+    invalid()
+  return a
 }

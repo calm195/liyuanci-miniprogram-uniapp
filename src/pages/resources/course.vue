@@ -16,32 +16,43 @@ const id = ref(''),
   selected = ref(''),
   course = ref<CourseDetail | null>(null)
 const votes = useLearningVotes()
+let routeOffering = '',
+  routeTeacher = ''
 onLoad((query) => {
   id.value = typeof query?.id === 'string' ? query.id.toLowerCase() : ''
   selected.value = typeof query?.offering_id === 'string' ? query.offering_id.toLowerCase() : ''
   preferredTeacher.value =
     typeof query?.teacher_id === 'string' ? query.teacher_id.toLowerCase() : ''
+  routeOffering = selected.value
+  routeTeacher = preferredTeacher.value
 })
 const page = useLearningScreen(
   async (active) => {
     const c = await getCourse(id.value)
     if (!active()) return
+    // 带开课或教师标识的入口只显示该目标，避免从过期链接误评另一位教师。
+    const target = selected.value
+      ? c.offerings.find((o) => o.id === selected.value)
+      : preferredTeacher.value
+        ? c.offerings.find((o) => o.teacher_id === preferredTeacher.value)
+        : c.offerings[0]
+    if (
+      (selected.value || preferredTeacher.value) &&
+      (!target || (preferredTeacher.value && target.teacher_id !== preferredTeacher.value))
+    )
+      throw new Error('这条任课记录当前不可查看。')
     course.value = c
-    if (!c.offerings.some((o) => o.id === selected.value))
-      selected.value =
-        c.offerings.find((o) => o.teacher_id === preferredTeacher.value)?.id ??
-        c.offerings[0]?.id ??
-        ''
+    selected.value = target?.id ?? ''
   },
   () => {
     course.value = null
   },
   () => {
-    selected.value = ''
-    preferredTeacher.value = ''
+    selected.value = routeOffering
+    preferredTeacher.value = routeTeacher
   },
 )
-const { ready, gate, busy, error, notice } = page
+const { ready, gate, busy, error, notice, canApply } = page
 const offering = computed(() => course.value?.offerings.find((o) => o.id === selected.value))
 const pending = computed(() => votes.style[selected.value])
 watch(
@@ -67,6 +78,7 @@ const gradingLabels = { regular: '平时', exam: '考试', paper: '论文', lab:
 const commonKinds = { courseware: '课件', notes: '笔记' } as const,
   examKinds = { midterm_exam: '期中试卷', final_exam: '期末试卷' } as const
 function choose(id: string) {
+  preferredTeacher.value = ''
   selected.value = id
   notice.value = ''
   error.value = ''
@@ -140,7 +152,13 @@ async function vote(target?: TeachingStyle) {
         ><text class="learning-meta">{{ course.offerings.length }} 位开课教师</text></view
       >
       <view class="learning-section"
-        ><text class="learning-heading">开课教师</text
+        ><text class="learning-heading">开课教师</text>
+        <navigator
+          v-if="canApply"
+          id="add-offering"
+          class="learning-primary"
+          :url="learningLink('application-form', { type: 'offering', course_id: course.id })"
+          >补充任课教师</navigator
         ><template v-if="offering"
           ><view class="learning-chips"
             ><button
@@ -163,6 +181,24 @@ async function vote(target?: TeachingStyle) {
           ><view class="learning-card"
             ><text class="learning-row-title">{{ offering.teacher_name }}</text
             ><text class="learning-meta">{{ offering.college_name }}</text>
+            <navigator
+              v-if="
+                canApply &&
+                (offering.grading === null ||
+                  offering.classroom_weeks === null ||
+                  offering.lab_weeks === null)
+              "
+              id="fill-offering"
+              class="ui-link"
+              :url="
+                learningLink('application-form', {
+                  type: 'offering',
+                  course_id: course.id,
+                  teacher_id: offering.teacher_id,
+                })
+              "
+              >补充教学信息</navigator
+            >
             <view class="learning-facts"
               ><text>登记风格</text
               ><text>{{ offering.style ? teachingStyles[offering.style] : '待补充' }}</text>

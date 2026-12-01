@@ -9,6 +9,7 @@ import * as schema from '../../src/utils/resource-schema.ts'
 import * as helpers from '../../src/utils/resources.ts'
 import * as learningTypes from '../../src/types/learning.ts'
 import * as learningUtils from '../../src/utils/learning.ts'
+import * as applications from '../../src/utils/learning-application.ts'
 import { beijingTime } from '../../src/utils/capsules.ts'
 import { loadRuntime, pageScript, settle } from './page-runtime.ts'
 import type { UserInfo } from '../../src/types/api.ts'
@@ -132,7 +133,7 @@ export async function resourcesRuntime(transport: (input: Input) => Promise<Requ
   return { ...api, ...learning, ...runtime, calls }
 }
 export async function setupResourcePage(
-  name: 'index' | 'detail' | 'course' | 'results',
+  name: 'index' | 'detail' | 'course' | 'results' | 'application-form',
   verification: UserInfo['verification'] | 'guest' = 'verified',
   query = { id: resourceId } as Record<string, string>,
 ) {
@@ -146,7 +147,7 @@ export async function setupResourcePage(
             id: 'synthetic-owner',
             version: 1,
             verification,
-            allowed_actions: [],
+            allowed_actions: name === 'application-form' ? ['postLearningApplications'] : [],
           } as UserInfo | null),
     validated: verification !== 'guest',
     isLoggedIn: verification !== 'guest',
@@ -221,49 +222,69 @@ export async function setupResourcePage(
     { defineStore, session, useUserStore: () => user },
   )
   const voteStore = vote.useLearningVotes(createPinia())
+  const appStore =
+    name === 'application-form'
+      ? (
+          await loadRuntime(
+            readFileSync(
+              new URL('../../src/stores/learning-applications.ts', import.meta.url),
+              'utf8',
+            ),
+            { defineStore, session, useUserStore: () => user },
+          )
+        ).useLearningApplicationCommands(createPinia())
+      : null
+
   let clipboard = ''
   let rejectClipboard = false
   let clipboardCallback: (() => void) | undefined
   let delayClipboard = false
-  const runtime = await loadRuntime(
-    pageScript(new URL(`../../src/pages/resources/${name}.vue`, import.meta.url)) +
-      '\nexport { page, ' +
-      (name === 'index'
-        ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone'
-        : name === 'course'
-          ? 'course,offering,selected,choose,vote,pending'
-          : name === 'results'
-            ? 'list, entry, more'
-            : 'load, detail, pending, writing, copy, submit, downloadFile, downloaded') +
-      ' }',
-    {
-      ...events,
-      ...api,
-      ...composable,
-      ...list,
-      ...screen,
-      ...learningTypes,
-      ...learningUtils,
-      useLearningVotes: () => voteStore,
-      ...helpers,
-      ...schema,
-      beijingTime,
-      findSavedResourceFile: async () => null,
-      saveResourceFile: async () => '/synthetic/saved.pdf',
-      downloadResourceFile: () => ({
-        promise: Promise.resolve('/synthetic/download.pdf'),
-        cancel() {},
-      }),
-      uni: {
-        stopPullDownRefresh() {},
-        setClipboardData(options: { data: string; success: () => void; fail: () => void }) {
-          clipboard = options.data
-          clipboardCallback = rejectClipboard ? options.fail : options.success
-          if (!delayClipboard) clipboardCallback()
+  const mount = () =>
+    loadRuntime(
+      pageScript(new URL(`../../src/pages/resources/${name}.vue`, import.meta.url)) +
+        '\nexport { page, ' +
+        (name === 'application-form'
+          ? 'draft,ctx,teachers,courses,teacherOptions,courseOptions,send,confirmed,stale,pending,fieldError,commandScope'
+          : name === 'index'
+            ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone'
+            : name === 'course'
+              ? 'course,offering,selected,choose,vote,pending'
+              : name === 'results'
+                ? 'list, entry, more'
+                : 'load, detail, pending, writing, copy, submit, downloadFile, downloaded') +
+        ' }',
+      {
+        ...events,
+        ...api,
+        ...composable,
+        ...list,
+        ...screen,
+        ...learningTypes,
+        ...learningUtils,
+        ...(name === 'application-form' ? applications : {}),
+        useLearningApplicationCommands: () => appStore,
+        useLearningVotes: () => voteStore,
+        ...helpers,
+        ...schema,
+        beijingTime,
+        findSavedResourceFile: async () => null,
+        saveResourceFile: async () => '/synthetic/saved.pdf',
+        downloadResourceFile: () => ({
+          promise: Promise.resolve('/synthetic/download.pdf'),
+          cancel() {},
+        }),
+        uni: {
+          stopPullDownRefresh() {},
+          pageScrollTo() {},
+          setClipboardData(options: { data: string; success: () => void; fail: () => void }) {
+            clipboard = options.data
+            clipboardCallback = rejectClipboard ? options.fail : options.success
+            if (!delayClipboard) clipboardCallback()
+          },
         },
       },
-    },
-  )
+    )
+  const runtime = await mount()
   async function show() {
     hooks.show.forEach((fn) => fn())
     await settle()
@@ -274,6 +295,7 @@ export async function setupResourcePage(
   await show()
   return {
     runtime,
+    mount,
     user,
     api,
     show,

@@ -87,3 +87,83 @@ export interface StyleReceipt extends StyleResult {
   offering_id: string
   can_vote: boolean
 }
+
+export const applicationKinds = {
+  teacher: '新增教师',
+  course: '新增课程',
+  offering: '任课关系',
+} as const
+export const applicationStates = {
+  pending: '待审核',
+  approved: '已通过',
+  rejected: '已驳回',
+} as const
+export const applicationOutcomes = {
+  created: '新建并发布',
+  filled: '已补齐教学信息',
+  existing: '目录已有',
+} as const
+export const applicationVoteStates = {
+  none: '本次未投票',
+  deferred: '开课获批后计票',
+  applied: '本次提交的选择已计票',
+  superseded: '以本人较新的投票操作为准',
+  discarded: '本次选择未计票',
+} as const
+export type ApplicationKind = keyof typeof applicationKinds
+export type ApplicationStatus = keyof typeof applicationStates
+export interface TeachingFacts {
+  classroom_weeks?: number | null
+  lab_weeks?: number | null
+  grading?: Grading | null
+}
+export interface ApplicationFacts extends TeachingFacts {
+  name?: string
+  college_id?: string
+  college_name?: string
+  teacher_id?: string
+  teacher_name?: string
+  course_id?: string
+  course_name?: string
+  course_type?: CourseType
+  type?: CourseType
+}
+export interface LearningApplication {
+  id: string
+  type: ApplicationKind
+  status: ApplicationStatus
+  version: number
+  submitted_at: string
+  facts: ApplicationFacts
+  note: string | null
+  resubmits_id: string | null
+  decided_at: string | null
+  rejection_reason: string | null
+  result: null | {
+    outcome: keyof typeof applicationOutcomes
+    target_id: string
+    available: boolean
+    course_id?: string
+    teacher_id?: string
+    filled_fields: string[]
+  }
+  vote_choice: TeachingStyle | null
+  vote_state: keyof typeof applicationVoteStates
+  vote_receipt: StyleReceipt | null
+}
+export interface OfferingContext {
+  teacher: Teacher
+  course: Course
+  offering: Offering | null
+  my_pending_application_id: string | null
+  can_apply: boolean
+}
+export interface ApplicationInput {
+  type: ApplicationKind
+  facts: ApplicationFacts
+  note?: string
+  resubmits_id?: string
+  vote_choice?: TeachingStyle
+  expected_offering_version?: number
+  expected_vote_version?: number
+}
