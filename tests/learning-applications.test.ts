@@ -475,6 +475,141 @@ test('重新显示学分表单发现他人修改，重新确认仅保留学生�
   assert.equal(page.runtime.draft.credit_category, 'science')
 })
 
+test('原地重新登录后从路由恢复课程并重读正式学分，清除上一会话的输入', async () => {
+  const s = await setupResourcePage('application-form', 'verified', {
+    type: 'course_credit',
+    course_id: cid,
+  })
+  let credits = 4
+  s.transport(async (req) => {
+    assert.ok(req.url.endsWith('/learning/courses/' + cid))
+    return envelope({ ...ctx.course, credits, offerings: [] })
+  })
+  await s.show()
+  s.runtime.draft.note = '上一会话的私人说明'
+  s.runtime.draft.credits = '8'
+  credits = 6
+  session.setToken('synthetic-same-owner-reauthenticated')
+  await s.loginReady()
+  assert.equal(s.runtime.page.ready.value, true)
+  assert.equal(s.runtime.draft.course_id, cid)
+  assert.equal(s.runtime.draft.credits, '6')
+  assert.equal(s.runtime.draft.note, '')
+})
+
+test('任课申请重新登录仅恢复来源课程；重提历史须由新会话重新读取', async () => {
+  const s = await setupResourcePage('application-form', 'verified', {
+    type: 'offering',
+    course_id: cid,
+  })
+  s.transport(async (req) => {
+    if (req.url.includes('/offering-context')) return envelope(ctx)
+    return envelope({
+      items: [req.url.includes('/teachers?') ? ctx.teacher : ctx.course],
+      next_cursor: null,
+    })
+  })
+  await s.show()
+  await s.runtime.choose('teacher_id', tid)
+  assert.equal(s.runtime.ctx.value.teacher.id, tid)
+  session.setToken('synthetic-other-student')
+  if (s.user.user) s.user.user.id = 'another-owner'
+  await s.loginReady()
+  assert.equal(s.runtime.draft.teacher_id, '')
+  assert.equal(s.runtime.draft.course_id, cid)
+  assert.equal(s.runtime.ctx.value, null)
+  await s.runtime.choose('course_id', kid)
+  assert.equal(s.runtime.draft.course_id, cid)
+
+  const retry = await setupResourcePage('application-form', 'verified', {
+    type: 'offering',
+    resubmits_id: app.id,
+  })
+  let owner = true
+  retry.transport(async (req) => {
+    if (req.url.endsWith('/me/applications/' + app.id)) {
+      return owner
+        ? envelope({ ...app, facts: { ...app.facts, offering_id: oid } })
+        : { statusCode: 404, data: { code: 404, error_code: 'NOT_FOUND' }, header: {} }
+    }
+    return envelope({ ...ctx, offering })
+  })
+  await retry.show()
+  assert.equal(retry.runtime.draft.note, app.note)
+  owner = false
+  session.setToken('synthetic-another-session')
+  if (retry.user.user) retry.user.user.id = 'another-owner'
+  await retry.loginReady()
+  assert.equal(retry.runtime.page.ready.value, false)
+  assert.equal(retry.runtime.draft.note, '')
+  assert.equal(retry.runtime.draft.course_id, '')
+  assert.equal(retry.runtime.lockedOffering.value, '')
+  assert.ok(retry.api.calls.at(-1)?.url.endsWith('/me/applications/' + app.id))
+})
+
+test('两类目录名称被明确拒绝后可改名重提，依赖故障保留原请求直至受理', async () => {
+  for (const kind of ['teacher', 'course']) {
+    const s = await setupResourcePage('application-form', 'verified', { type: kind })
+    let attempts = 0
+    s.transport(async (req) => {
+      if (req.url.includes('/learning/colleges')) {
+        return envelope({
+          items: [{ id: kid, name: '计算机学院', enabled: true, version: 1 }],
+          next_cursor: null,
+        })
+      }
+      if (req.method !== 'POST') return envelope({ items: [], next_cursor: null })
+      attempts++
+      if (attempts <= 2) {
+        const statusCode = attempts === 1 ? 409 : 503
+        return {
+          statusCode,
+          header: {},
+          data: {
+            code: statusCode,
+            error_code: statusCode === 409 ? 'STATE_CONFLICT' : 'DEPENDENCY_UNAVAILABLE',
+            details: statusCode === 409 ? { reason: 'unsafe_text' } : undefined,
+            request_id: 'synthetic-text-review',
+          },
+        }
+      }
+      return envelope(
+        {
+          ...app,
+          type: kind,
+          status: 'pending',
+          facts: req.data?.facts,
+          decided_at: null,
+          rejection_reason: null,
+          vote_choice: null,
+          vote_state: 'none',
+        },
+        201,
+      )
+    })
+    await s.show()
+    Object.assign(s.runtime.draft, {
+      name: '首次名称',
+      type: 'professional_required',
+      college_id: kid,
+    })
+    await s.runtime.send()
+    assert.match(s.runtime.fieldError.value, /名称未通过内容检查/)
+    assert.equal(s.runtime.pending.value, undefined)
+    s.runtime.draft.name = '修改后名称'
+    await s.runtime.send()
+    assert.equal(s.runtime.pending.value.sending, false)
+    await s.runtime.send()
+    assert.equal(s.runtime.confirmed.value.status, 'pending')
+    const [first, second, retry] = s.api.calls.filter(
+      (req: { method: string }) => req.method === 'POST',
+    )
+    assert.notEqual(first.header['Idempotency-Key'], second.header['Idempotency-Key'])
+    assert.equal(second.data.facts.name, '修改后名称')
+    assert.deepEqual(retry, second)
+  }
+})
+
 test('新申请需回显协议，原版结果未知的命令用原协议、同键同体恢复', async () => {
   session.setToken('synthetic-version-check')
   const original = {

@@ -212,11 +212,15 @@ export async function setupResourcePage(
     readFileSync(new URL('../../src/composables/use-learning-list.ts', import.meta.url), 'utf8'),
     { ...helpers, RequestError: api.RequestError },
   )
+  let loginRefresh: (() => Promise<void>) | undefined
   const screen = await loadRuntime(
     readFileSync(new URL('../../src/composables/use-learning-screen.ts', import.meta.url), 'utf8'),
     {
       ...events,
       ...composable,
+      useLoginRefresh: (refresh: () => Promise<void>) => {
+        loginRefresh = refresh
+      },
       onPageScroll: () => {},
       uni: { pageScrollTo() {}, stopPullDownRefresh() {} },
     },
@@ -307,6 +311,7 @@ export async function setupResourcePage(
     api,
     show,
     hide,
+    loginReady: () => loginRefresh?.(),
     pullDown: async () => Promise.all(hooks.pullDown.map((fn) => fn())),
     detail: () => detail,
     setDetail: (v: unknown) => {

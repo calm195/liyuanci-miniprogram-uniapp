@@ -63,6 +63,14 @@ const ctx = ref<OfferingContext | null>(null)
 const lockedOffering = ref(''),
   fixedTeacher = ref(''),
   fixedCourse = ref('')
+const source = { teacher_id: '', course_id: '', offering_id: '' }
+function restoreSource() {
+  fixedTeacher.value = source.teacher_id
+  fixedCourse.value = source.course_id
+  draft.teacher_id = source.teacher_id
+  draft.course_id = source.course_id
+  lockedOffering.value = source.offering_id
+}
 const creditCourse = ref<Course | null>(null)
 let creditBase: Course | null = null
 let restoreChanges: Partial<Credits> | undefined
@@ -168,11 +176,10 @@ onLoad((q) => {
     return
   kind.value = q.type
   parent.value = typeof q.resubmits_id === 'string' ? q.resubmits_id : ''
-  draft.teacher_id = typeof q.teacher_id === 'string' ? q.teacher_id : ''
-  draft.course_id = typeof q.course_id === 'string' ? q.course_id : ''
-  lockedOffering.value = typeof q.offering_id === 'string' ? q.offering_id : ''
-  fixedTeacher.value = draft.teacher_id
-  fixedCourse.value = draft.course_id
+  source.teacher_id = typeof q.teacher_id === 'string' ? q.teacher_id : ''
+  source.course_id = typeof q.course_id === 'string' ? q.course_id : ''
+  source.offering_id = typeof q.offering_id === 'string' ? q.offering_id : ''
+  restoreSource()
   draft.name = typeof q.name === 'string' ? q.name : ''
   if (
     [parent.value, lockedOffering.value, draft.teacher_id, draft.course_id].some(
@@ -234,7 +241,8 @@ function clear() {
 function forget() {
   clear()
   Object.assign(draft, applicationDraft())
-  parent.value = ''
+  // 登录续接只恢复入口标识。重提的事实、姓名、说明与选票均须按新会话重新读取或填写。
+  restoreSource()
   tracked.value = null
   baseline = null
   creditBase = null
@@ -522,6 +530,16 @@ watch(
     if (tracked.value !== previous || !page.ticket()()) return
     if (e.statusCode === 409) {
       const d = e.details
+      if (
+        isCatalogApplication.value &&
+        d &&
+        typeof d === 'object' &&
+        'reason' in d &&
+        d.reason === 'unsafe_text'
+      ) {
+        showField('name', '名称未通过内容检查，请修改后重新提交。')
+        return
+      }
       const aid = d && typeof d === 'object' && 'application_id' in d ? d.application_id : null
       if (resourceId(aid)) pendingId.value = aid
       else if (kind.value === 'offering' || kind.value === 'course_credit') stale.value = true
