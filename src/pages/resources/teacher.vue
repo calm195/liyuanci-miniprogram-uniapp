@@ -7,7 +7,7 @@ import LearningPageStatus from '@/components/LearningPageStatus.vue'
 import { getTeacher } from '@/api/learning'
 import { useLearningScreen } from '@/composables/use-learning-screen'
 import { learningLink } from '@/utils/learning'
-import { courseTypes } from '@/types/learning'
+import { courseTypes, creditLabel } from '@/types/learning'
 import type { TeacherDetail } from '@/types/learning'
 const id = ref(''),
   teacher = ref<TeacherDetail | null>(null)
@@ -60,7 +60,8 @@ const { ready, gate, busy, error, notice, canApply } = page
               })
             "
             :title="c.name"
-            :tag="courseTypes[c.type]" /></view></view
+            :subtitle="courseTypes[c.type]"
+            :badge="creditLabel(c)" /></view></view
       ><text v-if="!teacher.courses.length" class="ui-state">暂无开课记录。</text></view
     ></AppPage
   >

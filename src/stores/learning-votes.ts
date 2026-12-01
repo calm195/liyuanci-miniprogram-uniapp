@@ -11,6 +11,7 @@ export interface FeedbackCommand {
   sending: boolean
 }
 export interface StyleCommand {
+  protocol?: '2.2'
   id: string
   key: string
   style: TeachingStyle | null

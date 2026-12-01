@@ -8,7 +8,11 @@ import {
 } from '../src/utils/learning-application.ts'
 import type { LearningApplication, OfferingContext, Offering } from '../src/types/learning.ts'
 import { session } from '../src/utils/session.ts'
-import { envelope, resourcesRuntime, setupResourcePage } from './support/resources-runtime.ts'
+import {
+  learningEnvelope as envelope,
+  resourcesRuntime,
+  setupResourcePage,
+} from './support/resources-runtime.ts'
 
 const tid = 'ac230000-0000-4000-8000-000000000001',
   cid = 'ac230000-0000-4000-8000-000000000002',
@@ -23,7 +27,15 @@ const ctx: OfferingContext = {
     college_id: kid,
     college_name: '计算机学院',
   },
-  course: { id: cid, name: '数据结构', enabled: true, version: 1, type: 'professional_required' },
+  course: {
+    id: cid,
+    name: '数据结构',
+    enabled: true,
+    version: 1,
+    type: 'professional_required',
+    credits: 4,
+    credit_category: null,
+  },
   can_apply: true,
   my_pending_application_id: null,
   offering: null,
@@ -38,7 +50,6 @@ const offering: Offering = {
   college_id: kid,
   enabled: true,
   version: 7,
-  style: null,
   grading: null,
   classroom_weeks: 12,
   lab_weeks: null,
@@ -366,4 +377,128 @@ test('待确认命令明确返回冲突，重开的表单保留原字段并重�
   assert.equal(reopened.stale.value, true)
   assert.match(reopened.fieldError.value, /重新确认/)
   session.clear()
+})
+
+test('学分申请区分未改、赋值和主动清空，专业课创建与重提使用当前正式档案', () => {
+  const target = {
+    ...ctx.course,
+    type: 'general_elective' as const,
+    credits: 2,
+    credit_category: 'humanities' as const,
+  }
+  const d = {
+    ...applicationDraft(),
+    course_id: cid,
+    credits: '3',
+    credit_category: 'humanities' as const,
+  }
+  assert.deepEqual(applicationInput('course_credit', d, null, '', target), {
+    type: 'course_credit',
+    expected_course_version: 1,
+    facts: { course_id: cid, changes: { credits: 3 } },
+  })
+  assert.deepEqual(
+    applicationInput('course_credit', { ...d, credits: '2', credit_category: '' }, null, '', target)
+      .facts.changes,
+    { credit_category: null },
+  )
+  assert.deepEqual(
+    applicationInput('course_credit', { ...d, credits: '' }, null, '', target).facts.changes,
+    { credits: null },
+  )
+  assert.throws(
+    () => applicationInput('course_credit', { ...d, credits: '2' }, null, '', target),
+    /至少/,
+  )
+  for (const invalid of ['0', '-1', '1.5', '2147483648'])
+    assert.throws(() =>
+      applicationInput('course_credit', { ...d, credits: invalid }, null, '', target),
+    )
+  assert.deepEqual(
+    applicationInput('course', { ...d, name: '算法', type: 'professional_required' }, null, '')
+      .facts,
+    { name: '算法', type: 'professional_required', credits: 3 },
+  )
+  assert.equal(
+    applicationInput(
+      'offering',
+      { ...resubmissionDraft(app), lab_weeks: '0' },
+      { ...ctx, offering },
+      '',
+    ).facts.offering_id,
+    oid,
+  )
+})
+test('按任课 ID 只读补充，加载与提交均核对原开课，不读取可选教师课程列表', async () => {
+  const page = await setupResourcePage('application-form', 'verified', {
+    type: 'offering',
+    offering_id: oid,
+  })
+  page.transport(async (req) => {
+    assert.match(req.url, new RegExp('offering-context\\?offering_id=' + oid + '$'))
+    return envelope({ ...ctx, offering })
+  })
+  await page.show()
+  assert.equal(page.runtime.ctx.value.offering.id, oid)
+  assert.equal(page.runtime.draft.course_id, cid)
+  page.runtime.choose('teacher_id', kid)
+  assert.equal(page.runtime.draft.teacher_id, tid)
+})
+test('重新显示学分表单发现他人修改，重新确认仅保留学生已编辑的字段', async () => {
+  const page = await setupResourcePage('application-form', 'verified', {
+    type: 'course_credit',
+    course_id: cid,
+  })
+  const c = {
+    ...ctx.course,
+    type: 'general_elective',
+    credits: 18,
+    credit_category: 'humanities',
+    offerings: [],
+  }
+  page.transport(async () => envelope(structuredClone(c)))
+  await page.show()
+  assert.equal(page.runtime.draft.credits, '18')
+  assert.deepEqual(page.runtime.courseCreditOptions.value, [
+    { value: '', name: '清空学分' },
+    ...Array.from({ length: 15 }, (_, i) => ({ value: String(i + 1), name: `${i + 1}学分` })),
+    { value: '18', name: '18学分' },
+  ])
+  page.runtime.draft.credits = '3'
+  page.hide()
+  Object.assign(c, { version: 2, credit_category: 'science' })
+  await page.show()
+  assert.equal(page.runtime.stale.value, true)
+  await page.runtime.refreshCredit()
+  assert.equal(page.runtime.draft.credits, '3')
+  assert.equal(page.runtime.courseCreditOptions.value.at(-1).value, '18')
+  assert.equal(page.runtime.draft.credit_category, 'science')
+})
+
+test('新申请需回显协议，原版结果未知的命令用原协议、同键同体恢复', async () => {
+  session.setToken('synthetic-version-check')
+  const original = {
+    type: 'offering' as const,
+    facts: { teacher_id: tid, course_id: cid },
+    expected_offering_version: 0,
+  }
+  const receipt = { ...app, vote_choice: null }
+  const api = await resourcesRuntime(async () => ({
+    statusCode: 201,
+    header: { 'Cache-Control': 'no-store' },
+    data: { code: 0, message: '合成', data: receipt, request_id: 'version-fixture' },
+  }))
+  try {
+    await assert.rejects(api.submitLearningApplication(original, 'original-key'), /接口返回格式/)
+    assert.equal(api.calls[0].header['X-Learning-Version'], '2.2')
+    assert.equal(
+      (await api.submitLearningApplication(original, 'original-key', 'legacy')).id,
+      receipt.id,
+    )
+    assert.equal(api.calls[1].header['X-Learning-Version'], undefined)
+    assert.equal(api.calls[1].header['Idempotency-Key'], 'original-key')
+    assert.deepEqual(api.calls[1].data, original)
+  } finally {
+    session.clear()
+  }
 })

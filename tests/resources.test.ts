@@ -11,6 +11,7 @@ import {
   resourcesRuntime,
   setupResourcePage,
   envelope,
+  learningEnvelope,
   feedbackReceipt,
   resourceId,
   categoryId,
@@ -229,7 +230,8 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
   const s = await setupResourcePage('index')
   let categoryCalls = 0
   s.transport(async (input) => {
-    if (input.url.includes('/learning/entries')) return envelope({ items: [], next_cursor: null })
+    if (input.url.includes('/learning/entries'))
+      return learningEnvelope({ items: [], next_cursor: null })
     if (input.url.includes('resource-categories')) {
       categoryCalls++
       const after = input.url.includes('cursor=')
@@ -259,7 +261,12 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
   s.runtime.keyword.value = '旧查询'
   const old = s.runtime.search()
   await settle()
-  s.transport(async () => envelope({ items: [], next_cursor: null }))
+  s.transport(async (input) =>
+    (input.url.includes('/learning/') ? learningEnvelope : envelope)({
+      items: [],
+      next_cursor: null,
+    }),
+  )
   s.runtime.keyword.value = '新查询'
   await s.runtime.search()
   done(envelope(sample('resourcesList')))
@@ -268,7 +275,10 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
   s.transport(async (input) =>
     input.url.includes('/resources?')
       ? envelope({ ...sample('resourcesList'), next_cursor: 'loop' })
-      : envelope({ items: [], next_cursor: null }),
+      : (input.url.includes('/learning/') ? learningEnvelope : envelope)({
+          items: [],
+          next_cursor: null,
+        }),
   )
   await s.runtime.search()
   await s.runtime.more()

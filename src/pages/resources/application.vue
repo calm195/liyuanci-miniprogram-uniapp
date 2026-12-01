@@ -6,6 +6,7 @@ import LearningPageStatus from '@/components/LearningPageStatus.vue'
 import { getLearningApplication } from '@/api/learning'
 import { useLearningScreen } from '@/composables/use-learning-screen'
 import {
+  creditCategories,
   applicationStates,
   applicationKinds,
   applicationOutcomes,
@@ -38,6 +39,8 @@ const page = useLearningScreen(
   () => {},
 )
 const { busy, ready, error, notice, gate, canApply } = page
+const has = (obj: object | undefined, key: string) =>
+  !!obj && Object.prototype.hasOwnProperty.call(obj, key)
 const target = computed(() => (a.value ? publishedApplicationLink(a.value) : ''))
 </script>
 <template>
@@ -72,6 +75,52 @@ const target = computed(() => (a.value ? publishedApplicationLink(a.value) : '')
         ><text v-if="a.type === 'teacher'">所属学院 · {{ a.facts.college_name }}</text
         ><text v-if="a.type === 'course' && a.facts.type"
           >课程类型 · {{ courseTypes[a.facts.type] }}</text
+        ><template v-if="a.type === 'course'">
+          <text v-if="has(a.facts, 'credits')"
+            >学分 · {{ a.facts.credits == null ? '未登记' : a.facts.credits + '分' }}</text
+          >
+          <text v-if="a.facts.type === 'general_elective' && has(a.facts, 'credit_category')"
+            >学分类别 ·
+            {{
+              a.facts.credit_category ? creditCategories[a.facts.credit_category] : '未登记'
+            }}</text
+          ></template
+        >
+        <template v-if="a.type === 'course_credit' && a.facts.base && a.facts.changes">
+          <text
+            >提交时学分 ·
+            {{ a.facts.base.credits == null ? '待补充' : a.facts.base.credits + '分' }}</text
+          >
+          <text
+            >申请学分 ·
+            {{
+              !has(a.facts.changes, 'credits')
+                ? '本次未修改'
+                : a.facts.changes.credits == null
+                  ? '申请清空'
+                  : a.facts.changes.credits + '分'
+            }}</text
+          >
+          <template v-if="a.facts.course_type === 'general_elective'"
+            ><text
+              >提交时类别 ·
+              {{
+                a.facts.base.credit_category
+                  ? creditCategories[a.facts.base.credit_category]
+                  : '待补充'
+              }}</text
+            >
+            <text
+              >申请类别 ·
+              {{
+                !has(a.facts.changes, 'credit_category')
+                  ? '本次未修改'
+                  : a.facts.changes.credit_category
+                    ? creditCategories[a.facts.changes.credit_category]
+                    : '申请清空'
+              }}</text
+            ></template
+          > </template
         ><template v-if="a.type === 'offering'"
           ><text>教师 · {{ a.facts.teacher_name }}（{{ a.facts.college_name }}）</text
           ><text>课程 · {{ a.facts.course_name }}</text

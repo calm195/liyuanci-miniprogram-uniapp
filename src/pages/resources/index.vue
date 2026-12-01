@@ -12,14 +12,30 @@ import { listCourses, listEntries, getCourse } from '@/api/learning'
 import { listResourceCategories, listResources } from '@/api/resources'
 import { useLearningScreen } from '@/composables/use-learning-screen'
 import { useLearningList } from '@/composables/use-learning-list'
-import { courseTypes, materialKinds, topicNames } from '@/types/learning'
-import type { Course, CourseType, LearningEntry, Offering, MaterialKind } from '@/types/learning'
+import {
+  creditLabel,
+  creditCategories,
+  selectableCreditOptions,
+  courseTypes,
+  materialKinds,
+  topicNames,
+} from '@/types/learning'
+import type {
+  CreditCategory,
+  Course,
+  CourseType,
+  LearningEntry,
+  Offering,
+  MaterialKind,
+} from '@/types/learning'
 import type { ResourceCategory } from '@/types/resource'
 import { collectLearningPages, learningLink } from '@/utils/learning'
 import { normalizeResourceText } from '@/utils/resource-schema'
 import { RequestError } from '@/utils/request'
 const tab = ref<'learn' | 'plaza'>('learn')
 const courseType = ref<CourseType | ''>(''),
+  courseCategory = ref<CreditCategory | ''>(''),
+  selectedCredits = ref(''),
   courseDraft = ref(''),
   courseQuery = ref('')
 const keyword = ref(''),
@@ -39,6 +55,8 @@ const courses = useLearningList((cursor) =>
     limit: 20,
     cursor,
     type: courseType.value || undefined,
+    credit_category: courseCategory.value || undefined,
+    credits: selectedCredits.value ? Number(selectedCredits.value) : undefined,
     q: courseQuery.value || undefined,
   }),
 )
@@ -103,6 +121,8 @@ function clearCourse() {
 function forget() {
   tab.value = 'learn'
   courseType.value = ''
+  courseCategory.value = ''
+  selectedCredits.value = ''
   courseQuery.value = ''
   courseDraft.value = ''
   keyword.value = ''
@@ -169,9 +189,33 @@ function switchTab(value: 'learn' | 'plaza') {
   contribution.value = false
   return page.reload(true)
 }
-function changeType(value: CourseType | '') {
-  courseType.value = value
+const courseTypeOptions = [
+  { value: '', name: '全部课程类型' },
+  ...Object.entries(courseTypes).map(([value, name]) => ({ value, name })),
+]
+const categoryOptions = [
+  { value: '', name: '全部类别' },
+  ...Object.entries(creditCategories).map(([value, name]) => ({ value, name })),
+]
+const creditOptions = [{ value: '', name: '不限学分' }, ...selectableCreditOptions]
+function changeType(value: string) {
+  courseType.value = value as CourseType | ''
+  if (value !== 'general_elective') courseCategory.value = ''
   return searchCourse()
+}
+function changeCreditCategory(value: string) {
+  courseCategory.value = value as CreditCategory | ''
+  if (value) courseType.value = 'general_elective'
+  return searchCourse()
+}
+function changeCredits(value: string) {
+  selectedCredits.value = value
+  return searchCourse()
+}
+function clearCourseFilters() {
+  selectedCredits.value = ''
+  courseDraft.value = ''
+  return changeType('')
 }
 function searchCourse() {
   courseQuery.value = courseDraft.value.trim()
@@ -288,43 +332,54 @@ function openContribution() {
         >
         <view class="learning-rows learning-teacher-link"
           ><LearningRow :url="learningLink('teachers')" title="教师名录" />
-          <LearningRow :url="learningLink('applications')" title="我的申请" />
         </view>
-        <LearningSearch v-model="courseDraft" label="搜索课程或教师" @search="searchCourse" />
-        <navigator
-          v-if="canApply"
-          id="add-course"
-          class="learning-primary"
-          :url="learningLink('application-form', { type: 'course', name: courseQuery })"
-          >新增课程</navigator
-        >
-        <view class="learning-chips"
-          ><button
-            :class="{ 'is-active': !courseType }"
-            :loading="isPageActionPending('learning-all-types')"
-            @click="runPageAction(() => changeType(''), 'learning-all-types')"
-          >
-            全部</button
-          ><button
-            v-for="(name, code) in courseTypes"
-            :key="code"
-            :class="{ 'is-active': courseType === code }"
-            :loading="isPageActionPending('learning-type:' + code)"
-            @click="runPageAction(() => changeType(code), 'learning-type:' + code)"
-          >
-            {{ name }}
-          </button></view
-        >
+        <view class="learning-filters">
+          <LearningSearch v-model="courseDraft" label="搜索课程或教师" @search="searchCourse" />
+          <view class="learning-course-pickers">
+            <LearningPicker
+              label="课程类型"
+              hide-label
+              :value="courseType"
+              :options="courseTypeOptions"
+              @change="changeType"
+            />
+            <LearningPicker
+              label="通选课学分类别"
+              hide-label
+              :value="courseCategory"
+              :options="categoryOptions"
+              @change="changeCreditCategory"
+            />
+          </view>
+          <view class="learning-course-pickers">
+            <LearningPicker
+              label="学分"
+              hide-label
+              :value="selectedCredits"
+              :options="creditOptions"
+              @change="changeCredits"
+            />
+            <button
+              id="clear-course-filters"
+              class="ui-button"
+              :loading="isPageActionPending('clear-course-filters')"
+              @click="runPageAction(clearCourseFilters, 'clear-course-filters')"
+            >
+              清空筛选
+            </button>
+          </view>
+        </view>
         <view v-if="courses.rows.value.length" class="learning-rows"
           ><LearningRow
             v-for="c in courses.rows.value"
             :key="c.id"
             :url="learningLink('course', { id: c.id })"
             :title="c.name"
-            :tag="courseTypes[c.type]"
+            :subtitle="courseTypes[c.type]"
+            :badge="creditLabel(c)"
         /></view>
         <text v-if="!busy && !error && !courses.rows.value.length" class="ui-state"
-          >未找到课程，可更换关键词或课程类型。</text
+          >未找到符合条件的课程，可更换或清空筛选。</text
         ><button
           v-if="courses.cursor.value"
           class="ui-button"
@@ -334,6 +389,15 @@ function openContribution() {
         >
           加载更多
         </button>
+        <template v-if="canApply">
+          <view class="learning-fab-space" aria-hidden="true" />
+          <navigator
+            id="add-course"
+            class="floating-compose learning-fab learning-catalog-fab"
+            :url="learningLink('application-form', { type: 'course', name: courseQuery })"
+            ><text aria-hidden="true">＋</text><text>新增课程</text></navigator
+          >
+        </template>
       </template>
       <template v-else>
         <view class="learning-grid"

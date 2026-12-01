@@ -3,6 +3,22 @@ export const courseTypes = {
   professional_required: '专业必修课',
   professional_elective: '专业选修课',
 } as const
+export const creditCategories = { humanities: '人文', science: '科学', arts: '艺术' } as const
+export const selectableCreditOptions = Array.from({ length: 15 }, (_, index) => ({
+  value: String(index + 1),
+  name: `${index + 1}学分`,
+}))
+export type CreditCategory = keyof typeof creditCategories
+export interface Credits {
+  credits: number | null
+  credit_category: CreditCategory | null
+}
+export function creditLabel(value: Credits) {
+  const name = value.credit_category ? creditCategories[value.credit_category] : ''
+  return value.credits == null
+    ? (name ? name + ' · ' : '') + '学分待补充'
+    : name + value.credits + '分'
+}
 export const teachingStyles = { strict: '严格', balanced: '平和', relaxed: '放松' } as const
 export const materialKinds = {
   courseware: '课件',
@@ -20,7 +36,7 @@ export interface CatalogItem {
   enabled: boolean
   version: number
 }
-export interface Course extends CatalogItem {
+export interface Course extends CatalogItem, Credits {
   type: CourseType
   offering_id?: string
 }
@@ -49,7 +65,6 @@ export interface Offering extends StyleResult {
   college_name: string
   enabled: boolean
   version: number
-  style: TeachingStyle | null
   classroom_weeks: number | null
   lab_weeks: number | null
   grading: Grading | null
@@ -91,6 +106,7 @@ export interface StyleReceipt extends StyleResult {
 export const applicationKinds = {
   teacher: '新增教师',
   course: '新增课程',
+  course_credit: '完善课程学分',
   offering: '任课关系',
 } as const
 export const applicationStates = {
@@ -101,6 +117,7 @@ export const applicationStates = {
 export const applicationOutcomes = {
   created: '新建并发布',
   filled: '已补齐教学信息',
+  updated: '已更新课程学分',
   existing: '目录已有',
 } as const
 export const applicationVoteStates = {
@@ -117,7 +134,11 @@ export interface TeachingFacts {
   lab_weeks?: number | null
   grading?: Grading | null
 }
-export interface ApplicationFacts extends TeachingFacts {
+export interface ApplicationFacts extends TeachingFacts, Partial<Credits> {
+  offering_id?: string
+  course_version?: number
+  base?: Credits
+  changes?: Partial<Credits>
   name?: string
   college_id?: string
   college_name?: string
@@ -145,6 +166,7 @@ export interface LearningApplication {
     available: boolean
     course_id?: string
     teacher_id?: string
+    applied_fields?: string[]
     filled_fields: string[]
   }
   vote_choice: TeachingStyle | null
@@ -164,6 +186,7 @@ export interface ApplicationInput {
   note?: string
   resubmits_id?: string
   vote_choice?: TeachingStyle
+  expected_course_version?: number
   expected_offering_version?: number
   expected_vote_version?: number
 }

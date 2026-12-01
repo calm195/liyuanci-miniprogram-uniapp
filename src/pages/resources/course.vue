@@ -9,7 +9,7 @@ import { learningLink } from '@/utils/learning'
 import { resourceCommandKey } from '@/utils/resources'
 import { RequestError } from '@/utils/request'
 import { useLearningVotes } from '@/stores/learning-votes'
-import { courseTypes, teachingStyles } from '@/types/learning'
+import { courseTypes, creditCategories, teachingStyles } from '@/types/learning'
 import type { CourseDetail, TeachingStyle } from '@/types/learning'
 const id = ref(''),
   preferredTeacher = ref(''),
@@ -91,6 +91,7 @@ async function vote(target?: TeachingStyle) {
     if (command) return
     command = {
       id: item.id,
+      protocol: '2.2',
       key: resourceCommandKey(),
       style: item.my_style === target ? null : target,
       version: item.my_style_version,
@@ -104,7 +105,13 @@ async function vote(target?: TeachingStyle) {
   notice.value = ''
   error.value = ''
   try {
-    const receipt = await putStyle(item.id, current.style, current.version, current.key)
+    const receipt = await putStyle(
+      item.id,
+      current.style,
+      current.version,
+      current.key,
+      current.protocol || 'legacy',
+    )
     if (votes.style[item.id]?.key !== current.key) return
     delete votes.style[item.id]
     if (!active() || !course.value) {
@@ -149,7 +156,21 @@ async function vote(target?: TeachingStyle) {
       ><view class="learning-card"
         ><text class="learning-tag">{{ courseTypes[course.type] }}</text
         ><text class="learning-title">{{ course.name }}</text
-        ><text class="learning-meta">{{ course.offerings.length }} 位开课教师</text></view
+        ><text class="learning-meta"
+          >学分 · {{ course.credits === null ? '待补充' : course.credits + '分' }}</text
+        >
+        <text v-if="course.type === 'general_elective'" class="learning-meta"
+          >学分类别 ·
+          {{ course.credit_category ? creditCategories[course.credit_category] : '待补充' }}</text
+        >
+        <text class="learning-meta">{{ course.offerings.length }} 位开课教师</text>
+        <navigator
+          v-if="canApply"
+          id="edit-credits"
+          class="ui-link"
+          :url="learningLink('application-form', { type: 'course_credit', course_id: course.id })"
+          >完善学分信息</navigator
+        ></view
       >
       <view class="learning-section"
         ><text class="learning-heading">开课教师</text>
@@ -195,14 +216,13 @@ async function vote(target?: TeachingStyle) {
                   type: 'offering',
                   course_id: course.id,
                   teacher_id: offering.teacher_id,
+                  offering_id: offering.id,
                 })
               "
               >补充教学信息</navigator
             >
             <view class="learning-facts"
-              ><text>登记风格</text
-              ><text>{{ offering.style ? teachingStyles[offering.style] : '待补充' }}</text>
-              <text>课室教学</text
+              ><text>课室教学</text
               ><text>{{
                 offering.classroom_weeks === null ? '待补充' : offering.classroom_weeks + ' 周'
               }}</text>

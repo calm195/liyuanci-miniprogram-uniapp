@@ -1,12 +1,14 @@
 import type {
   ApplicationInput,
+  Course,
+  CreditCategory,
   ApplicationKind,
   Grading,
   LearningApplication,
   OfferingContext,
   TeachingStyle,
 } from '../types/learning.ts'
-import { courseTypes } from '../types/learning.ts'
+import { courseTypes, creditCategories } from '../types/learning.ts'
 import { normalizeResourceText, resourceId } from './resource-schema.ts'
 import { learningLink } from './learning.ts'
 
@@ -16,6 +18,8 @@ export function applicationDraft() {
   return {
     name: '',
     type: '',
+    credits: '',
+    credit_category: '' as CreditCategory | '',
     teacher_id: '',
     course_id: '',
     college_id: '',
@@ -36,6 +40,8 @@ export function resubmissionDraft(a: LearningApplication): ApplicationDraft {
   Object.assign(d, {
     name: f.name ?? '',
     type: f.type ?? '',
+    credits: String(f.credits ?? ''),
+    credit_category: f.credit_category ?? '',
     teacher_id: f.teacher_id ?? '',
     course_id: f.course_id ?? '',
     college_id: f.college_id ?? '',
@@ -60,11 +66,17 @@ function integer(value: string, field: string, label: string, max: number): numb
     throw new DraftError(field, label + '须为 0 至 ' + max + ' 的整数。')
   return n
 }
+export function parseCredits(value: string): number | null {
+  const credits = integer(value, 'credits', '学分', 2147483647)
+  if (credits === 0) throw new DraftError('credits', '学分须为正整数。')
+  return credits
+}
 export function applicationInput(
   kind: ApplicationKind,
   d: ApplicationDraft,
   ctx: OfferingContext | null,
   parent: string,
+  course?: Course | null,
 ): ApplicationInput {
   const note = d.note.trim()
   if (Array.from(note).length > 200) throw new DraftError('note', '核对说明最多 200 字。')
@@ -73,6 +85,24 @@ export function applicationInput(
     facts: {},
     ...(note ? { note } : {}),
     ...(parent ? { resubmits_id: parent } : {}),
+  }
+  if (kind === 'course_credit') {
+    if (!course || course.id !== d.course_id || !course.enabled)
+      throw new DraftError('credits', '请重新核对课程。')
+    const credits = parseCredits(d.credits)
+    const changes: NonNullable<ApplicationInput['facts']['changes']> = {}
+    if (credits !== course.credits) changes.credits = credits
+    if (
+      course.type === 'general_elective' &&
+      (d.credit_category || null) !== course.credit_category
+    )
+      changes.credit_category = d.credit_category || null
+    if (!Object.keys(changes).length) throw new DraftError('credits', '请至少修改一项学分信息。')
+    return {
+      ...input,
+      facts: { course_id: course.id, changes },
+      expected_course_version: course.version,
+    }
   }
   if (kind !== 'offering') {
     try {
@@ -87,6 +117,12 @@ export function applicationInput(
       if (!Object.prototype.hasOwnProperty.call(courseTypes, d.type))
         throw new DraftError('course-type', '请选择课程类型。')
       input.facts.type = d.type as keyof typeof courseTypes
+      input.facts.credits = parseCredits(d.credits)
+      if (d.type === 'general_elective') {
+        if (d.credit_category && !(d.credit_category in creditCategories))
+          throw new DraftError('credits', '请选择有效的学分类别。')
+        input.facts.credit_category = d.credit_category || null
+      }
     }
     return input
   }
@@ -119,6 +155,7 @@ export function applicationInput(
   if (o && classroom == null && lab == null && !grading)
     throw new DraftError('facts', '请至少填写一项当前缺失的教学信息。仅投票可进入课程详情。')
   input.facts = {
+    ...(o ? { offering_id: o.id } : {}),
     teacher_id: d.teacher_id,
     course_id: d.course_id,
     classroom_weeks: classroom,
@@ -135,7 +172,9 @@ export function applicationInput(
 export function applicationTitle(a: LearningApplication) {
   return a.type === 'offering'
     ? [a.facts.course_name, a.facts.teacher_name].filter(Boolean).join(' · ')
-    : a.facts.name
+    : a.type === 'course_credit'
+      ? a.facts.course_name
+      : a.facts.name
 }
 export function publishedApplicationLink(a: LearningApplication) {
   const r = a.result
@@ -149,5 +188,5 @@ export function publishedApplicationLink(a: LearningApplication) {
           exact: '1',
         })
       : ''
-  return learningLink(a.type, { id: r.target_id })
+  return learningLink(a.type === 'course_credit' ? 'course' : a.type, { id: r.target_id })
 }

@@ -7,7 +7,7 @@ import {
   setupResourcePage,
   resourceId,
   categoryId,
-  envelope,
+  learningEnvelope as envelope,
   feedbackReceipt,
   sample,
 } from './support/resources-runtime.ts'
@@ -29,7 +29,6 @@ function offering(id: string) {
     college_name: '信息工程学院',
     enabled: true,
     version: 1,
-    style: 'strict',
     classroom_weeks: 16,
     lab_weeks: 0,
     grading: null,
@@ -43,6 +42,8 @@ const course = {
   id: resourceId,
   name: '数据结构',
   type: 'professional_required',
+  credits: 4,
+  credit_category: null,
   enabled: true,
   version: 1,
 }
@@ -95,7 +96,10 @@ test('课程结果路由只传稳定标识，列表保留单资料有效数，�
     new URL('../src/pages/resources/teacher.vue', import.meta.url),
     'utf8',
   )
-  assert.match(teacher, /:title="c\.name"\s+:tag="courseTypes\[c\.type\]"/)
+  assert.match(
+    teacher,
+    /:title="c\.name"\s+:subtitle="courseTypes\[c\.type\]"\s+:badge="creditLabel\(c\)"/,
+  )
 })
 test('课程与开课校验、试卷归属及重放后当前选择', async () => {
   session.setToken('synthetic-learning-test')
@@ -524,4 +528,43 @@ test('分区 404 仅适用于带入口的列表，空映射仍可查看已发布
     assert.match(s.runtime.page.error.value, /入口已停用或不可访问/)
     assert.deepEqual(s.runtime.list.rows.value, [])
   }
+})
+
+test('学习目录与广场分别保留条件；通选类别联动、专业课清类别并保持学分', async () => {
+  const s = await setupResourcePage('index')
+  const seen: URL[] = []
+  s.transport(async (req) => {
+    seen.push(new URL(req.url))
+    return envelope({ items: [], next_cursor: null })
+  })
+  const courses = () =>
+    seen.filter((u) => u.pathname.endsWith('/learning/courses')).at(-1)!.searchParams
+  assert.deepEqual(
+    s.runtime.creditOptions.map((option: { value: string }) => option.value),
+    ['', ...Array.from({ length: 15 }, (_, index) => String(index + 1))],
+  )
+  await s.runtime.changeCredits('2')
+  assert.equal(courses().get('credits'), '2')
+  await s.runtime.changeCreditCategory('humanities')
+  assert.equal(courses().get('type'), 'general_elective')
+  assert.equal(courses().get('credits'), '2')
+  assert.equal(courses().get('credit_category'), 'humanities')
+  await s.runtime.switchTab('plaza')
+  s.runtime.keyword.value = '学期'
+  await s.runtime.search()
+  await s.runtime.switchTab('learn')
+  assert.equal(courses().get('credit_category'), 'humanities')
+  assert.equal(courses().has('q'), false)
+  await s.runtime.changeType('professional_required')
+  assert.equal(courses().has('credit_category'), false)
+  assert.equal(courses().get('credits'), '2')
+  assert.equal(s.runtime.keyword.value, '学期')
+  s.runtime.courseDraft.value = '数据结构'
+  await s.runtime.changeCredits('15')
+  assert.equal(courses().get('credits'), '15')
+  assert.equal(courses().get('q'), '数据结构')
+  await s.runtime.clearCourseFilters()
+  for (const key of ['type', 'credits', 'credit_category', 'q'])
+    assert.equal(courses().has(key), false)
+  assert.equal(s.runtime.keyword.value, '学期')
 })

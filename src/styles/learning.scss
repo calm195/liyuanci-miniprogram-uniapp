@@ -27,7 +27,8 @@
   color: var(--learn-ink);
   line-height: 1.55;
 }
-.page.learning-surface .learning-filters picker {
+.page.learning-surface .learning-filters picker,
+.page.learning-surface .learning-catalog-select picker {
   margin: 0;
   padding: 0;
   border: 0;
@@ -350,7 +351,7 @@
   font-size: 12px;
   color: var(--learn-sub);
 }
-.learning-picker text:last-child {
+.learning-picker-value {
   max-width: 70%;
   padding: 5px 7px;
   background: var(--learn-paper);
@@ -359,6 +360,108 @@
   color: var(--learn-ink);
   font-size: 13px;
   text-align: right;
+}
+.learning-course-pickers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.learning-college-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.learning-course-pickers .learning-picker-value {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 38px;
+  max-width: none;
+  padding: 6px 7px;
+  text-align: center;
+}
+.page .learning-course-pickers .ui-button {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 7px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.page .learning-college-controls .ui-button {
+  width: auto;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.learning-college-filter .learning-picker,
+.learning-catalog-select .learning-picker {
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--learn-line);
+  border-radius: 8px;
+  background: var(--learn-paper);
+}
+.learning-college-filter.has-selection .learning-picker,
+.learning-catalog-select.has-selection .learning-picker {
+  background: var(--learn-mint);
+}
+.learning-college-filter .learning-arrow,
+.learning-catalog-select .learning-arrow {
+  transform: rotate(90deg);
+}
+.learning-card.learning-catalog-form {
+  gap: 14px;
+}
+.learning-catalog-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.learning-catalog-wide {
+  grid-column: 1 / -1;
+}
+.learning-catalog-label {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.learning-catalog-label .learning-meta {
+  font-weight: 400;
+}
+.learning-catalog-select,
+.learning-catalog-candidates {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.learning-catalog-candidates {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--learn-peach);
+}
+.page.learning-surface .learning-catalog-form .ui-input {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--learn-line);
+  border-radius: 8px;
+  background: var(--learn-paper);
+  font-size: 14px;
+}
+.page.learning-surface .learning-catalog-form input.ui-input {
+  height: 42px;
+  padding: 0 12px;
+}
+.page.learning-surface .learning-catalog-publish,
+.page.learning-surface .learning-catalog-requests {
+  align-self: center;
+  text-align: center;
 }
 .page .learning-reset {
   align-self: flex-start;
@@ -548,7 +651,8 @@
   font-size: 10px;
   line-height: 1.2;
 }
-.page.learning-surface button.learning-fab {
+.page.learning-surface button.learning-fab,
+.page.learning-surface navigator.learning-fab {
   position: fixed;
   left: auto;
   right: 16px;
@@ -569,6 +673,43 @@
   line-height: 1;
   box-shadow: 0 4px 14px #133a303b;
 }
+.page.learning-surface navigator.learning-catalog-fab {
+  width: auto;
+  height: 44px;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 14px;
+  border-radius: 22px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.page.learning-surface navigator.learning-teacher-fab {
+  bottom: calc(16px + env(safe-area-inset-bottom));
+}
 .learning-fab-space {
   height: 48px;
+}
+
+.page.learning-surface .learning-credit {
+  flex: none;
+  max-width: 45%;
+  white-space: normal;
+}
+.learning-target {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.learning-target-readonly {
+  border-left: 3px solid var(--learn-vote-line);
+  padding-left: 10px;
+}
+
+.learning-target-picker .learning-target {
+  flex: 1;
+}
+.learning-target-picker .learning-arrow {
+  flex: none;
 }

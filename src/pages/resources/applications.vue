@@ -49,7 +49,7 @@ async function more() {
     />
     <view v-if="ready" class="learning-stack"
       ><view class="learning-card"
-        ><text class="learning-title">我的申请</text
+        ><text class="learning-title">我的学习申请</text
         ><text class="learning-meta">查看送审内容、审核结果和已发布的记录。</text></view
       >
       <view class="learning-chips"

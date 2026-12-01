@@ -8,6 +8,7 @@ import {
   applicationOutcomes,
   applicationVoteStates,
   courseTypes,
+  creditCategories,
   teachingStyles,
   topicNames,
 } from '@/types/learning'
@@ -15,6 +16,7 @@ import type {
   Course,
   CourseDetail,
   CourseType,
+  CreditCategory,
   Teacher,
   TeacherDetail,
   LearningEntry,
@@ -44,8 +46,12 @@ const object = (
 const array = (items: ResourceSchema): ResourceSchema => ({ type: 'array', items })
 const nullable = (schema: ResourceSchema): ResourceSchema => ({ oneOf: [schema, { type: 'null' }] })
 const enumeration = (values: string[]): ResourceSchema => ({ type: 'string', enum: values })
+const creditFields = {
+  credits: nullable({ type: 'integer', minimum: 1, maximum: 2147483647 }),
+  credit_category: nullable(enumeration(Object.keys(creditCategories))),
+}
 const identity = { id: uuid, name: str, version: positive, enabled: bool },
-  courseFields = { ...identity, type: enumeration(Object.keys(courseTypes)) },
+  courseFields = { ...identity, ...creditFields, type: enumeration(Object.keys(courseTypes)) },
   teacherFields = { ...identity, college_id: uuid, college_name: str }
 const style = enumeration(Object.keys(teachingStyles)),
   pct = { type: 'integer', minimum: 0, maximum: 100 }
@@ -65,7 +71,6 @@ const offering = object({
   college_name: str,
   version: positive,
   enabled: bool,
-  style: nullable(style),
   classroom_weeks: nullable(nonnegative),
   lab_weeks: nullable(nonnegative),
   grading: nullable(object({ regular: pct, exam: pct, paper: pct, lab: pct })),
@@ -113,6 +118,7 @@ async function call<T>(
   data?: ApplicationInput | { style: TeachingStyle | null; expected_vote_version: number },
   key?: string,
   method: 'PUT' | 'POST' = 'PUT',
+  version: '2.2' | 'legacy' = '2.2',
 ): Promise<T> {
   if (!session.getToken()) throw new RequestError('请先登录', 401, 'UNAUTHENTICATED', '', 401)
   const epoch = session.getEpoch()
@@ -120,7 +126,18 @@ async function call<T>(
     url: '/learning/' + url,
     silent: true,
     method: data ? method : 'GET',
-    ...(data ? { data, header: { 'Idempotency-Key': key } } : {}),
+    ...(data ? { data } : {}),
+    header: {
+      ...(data ? { 'Idempotency-Key': key } : {}),
+      ...(version === '2.2' ? { 'X-Learning-Version': '2.2' } : {}),
+    },
+    validateResponse: (r) =>
+      version === 'legacy' ||
+      r.statusCode < 200 ||
+      r.statusCode >= 300 ||
+      Object.entries(r.header || {}).some(
+        ([k, v]) => k.toLowerCase() === 'x-learning-version' && v === '2.2',
+      ),
   })
   if (epoch !== session.getEpoch()) throw new RequestError('会话已变化，请重新操作', -1)
   if (!matchesResourceSchema(schema, value, {})) invalid()
@@ -130,11 +147,26 @@ export interface CatalogQuery {
   q?: string
   name?: string
   type?: CourseType
+  credits?: number
+  credit_category?: CreditCategory
+  college_id?: string
   cursor?: string
   limit?: number
 }
 function filter(input: CatalogQuery) {
   if (input.q && input.name) invalid()
+  if (
+    input.credits !== undefined &&
+    (!Number.isSafeInteger(input.credits) || input.credits < 1 || input.credits > 2147483647)
+  )
+    invalid()
+  if (
+    input.credit_category &&
+    (!(input.credit_category in creditCategories) ||
+      (input.type && input.type !== 'general_elective'))
+  )
+    invalid()
+  if (input.college_id && !resourceId(input.college_id)) invalid()
   if (input.type && !Object.prototype.hasOwnProperty.call(courseTypes, input.type)) invalid()
   if (
     input.limit !== undefined &&
@@ -148,10 +180,11 @@ function filter(input: CatalogQuery) {
     q: input.q ? normalizeResourceText('q', input.q) : undefined,
   })
 }
-export const listCourses = (input: CatalogQuery = {}) =>
+export const listCourses = (input: Omit<CatalogQuery, 'college_id'> = {}) =>
   call<ResourcePage<Course>>('courses' + filter(input), pageOf(course))
-export const listTeachers = (input: Omit<CatalogQuery, 'type'> = {}) =>
-  call<ResourcePage<Teacher>>('teachers' + filter(input), pageOf(teacher))
+export const listTeachers = (
+  input: Omit<CatalogQuery, 'type' | 'credits' | 'credit_category'> = {},
+) => call<ResourcePage<Teacher>>('teachers' + filter(input), pageOf(teacher))
 export const listEntries = (input: Pick<CatalogQuery, 'limit' | 'cursor'> = {}) =>
   call<ResourcePage<LearningEntry>>('entries' + filter(input), pageOf(entry))
 export async function getCourse(id: string) {
@@ -182,6 +215,7 @@ export async function putStyle(
   target: TeachingStyle | null,
   version: number,
   key: string,
+  protocol: '2.2' | 'legacy' = '2.2',
 ) {
   if (
     (target !== null && !Object.prototype.hasOwnProperty.call(teachingStyles, target)) ||
@@ -195,6 +229,8 @@ export async function putStyle(
     receipt,
     { style: target, expected_vote_version: version },
     key,
+    'PUT',
+    protocol,
   )
   if (result.offering_id !== idPath(id) || result.my_style_version < version) invalid()
   return result
@@ -204,6 +240,11 @@ const grade = object({ regular: pct, exam: pct, paper: pct, lab: pct })
 const kindSchema = enumeration(Object.keys(applicationKinds))
 const courseType = enumeration(Object.keys(courseTypes))
 const factsShared = {
+  ...creditFields,
+  offering_id: uuid,
+  course_version: positive,
+  base: object(creditFields),
+  changes: object(creditFields, Object.keys(creditFields)),
   name: str,
   college_id: uuid,
   college_name: str,
@@ -237,8 +278,9 @@ const application = object({
         course_id: uuid,
         teacher_id: uuid,
         filled_fields: array(str),
+        applied_fields: array(str),
       },
-      ['course_id', 'teacher_id'],
+      ['course_id', 'teacher_id', 'applied_fields'],
     ),
   ),
   vote_choice: nullable(style),
@@ -257,14 +299,20 @@ export const listLearningColleges = (cursor?: string) =>
     'colleges' + filter({ limit: 100, cursor }),
     pageOf(object(identity)),
   )
-export async function getOfferingContext(teacherId: string, courseId: string) {
+export async function getOfferingContext(teacherId: string, courseId: string, offeringId?: string) {
   const result = await call<OfferingContext>(
-    'offering-context' + query({ teacher_id: idPath(teacherId), course_id: idPath(courseId) }),
+    'offering-context' +
+      query(
+        offeringId
+          ? { offering_id: idPath(offeringId) }
+          : { teacher_id: idPath(teacherId), course_id: idPath(courseId) },
+      ),
     context,
   )
   if (
-    result.teacher.id !== idPath(teacherId) ||
-    result.course.id !== idPath(courseId) ||
+    (offeringId && result.offering?.id !== idPath(offeringId)) ||
+    (teacherId && result.teacher.id !== idPath(teacherId)) ||
+    (courseId && result.course.id !== idPath(courseId)) ||
     (result.offering &&
       (result.offering.teacher_id !== result.teacher.id ||
         result.offering.course_id !== result.course.id))
@@ -278,7 +326,23 @@ function checkedApplication(a: LearningApplication) {
   if (
     (a.type === 'teacher' && (!f.name || !f.college_id)) ||
     (a.type === 'course' && (!f.name || !f.type)) ||
+    (a.type === 'course_credit' &&
+      (!f.course_id ||
+        !f.course_name ||
+        !f.course_type ||
+        !f.course_version ||
+        !f.base ||
+        !f.changes ||
+        !Object.keys(f.changes).length ||
+        (a.result && a.result.target_id !== f.course_id))) ||
     (a.type === 'offering' && (!f.teacher_id || !f.course_id))
+  )
+    invalid()
+  if (
+    a.type === 'course_credit' &&
+    f.course_type !== 'general_elective' &&
+    f.changes &&
+    'credit_category' in f.changes
   )
     invalid()
   if ((a.status === 'approved') !== (a.result !== null)) invalid()
@@ -303,10 +367,14 @@ export async function getLearningApplication(id: string) {
   if (a.id !== idPath(id)) invalid()
   return checkedApplication(a)
 }
-export async function submitLearningApplication(input: ApplicationInput, key: string) {
+export async function submitLearningApplication(
+  input: ApplicationInput,
+  key: string,
+  version: '2.2' | 'legacy' = '2.2',
+) {
   if (!/^[!-~]{1,128}$/.test(key)) invalid()
   const a = checkedApplication(
-    await call<LearningApplication>('applications', application, input, key, 'POST'),
+    await call<LearningApplication>('applications', application, input, key, 'POST', version),
   )
   const f = input.facts
   if (
@@ -318,8 +386,17 @@ export async function submitLearningApplication(input: ApplicationInput, key: st
   if (
     (a.type === 'teacher' && (a.facts.name !== f.name || a.facts.college_id !== f.college_id)) ||
     (a.type === 'course' && (a.facts.name !== f.name || a.facts.type !== f.type)) ||
+    (a.type === 'course_credit' &&
+      (a.facts.course_id !== f.course_id ||
+        a.facts.course_version !== input.expected_course_version ||
+        ['credits', 'credit_category'].some((key) => {
+          const field = key as keyof NonNullable<typeof f.changes>
+          return a.facts.changes?.[field] !== f.changes?.[field]
+        }))) ||
     (a.type === 'offering' &&
-      (a.facts.teacher_id !== f.teacher_id || a.facts.course_id !== f.course_id))
+      (a.facts.teacher_id !== f.teacher_id ||
+        a.facts.course_id !== f.course_id ||
+        (f.offering_id && a.facts.offering_id !== f.offering_id)))
   )
     invalid()
   return a

@@ -90,6 +90,10 @@ export function envelope(data: unknown, statusCode = 200) {
     header: { 'Cache-Control': 'no-store' },
   }
 }
+export function learningEnvelope(data: unknown, statusCode = 200) {
+  const response = envelope(data, statusCode)
+  return { ...response, header: { ...response.header, 'X-Learning-Version': '2.2' } }
+}
 export async function resourcesRuntime(transport: (input: Input) => Promise<RequestResponse>) {
   const calls: Input[] = []
   const runtime = await loadRuntime(
@@ -158,7 +162,7 @@ export async function setupResourcePage(
   let detail = { ...sample('resourceDetail'), my_feedback: null, my_feedback_version: 0 }
   let transport: (input: Input) => Promise<RequestResponse> = async (input) => {
     const path = input.url.split('/api/v1')[1]!
-    if (path.startsWith('/learning/')) return envelope({ items: [], next_cursor: null })
+    if (path.startsWith('/learning/')) return learningEnvelope({ items: [], next_cursor: null })
     if (path.startsWith('/resource-categories')) return envelope(sample('resourceCategoriesList'))
     if (path.startsWith('/resources?')) return envelope(sample('resourcesList'))
     if (path.includes('/download-info')) return envelope(sample('resourceDownloadInfo'))
@@ -244,9 +248,9 @@ export async function setupResourcePage(
       pageScript(new URL(`../../src/pages/resources/${name}.vue`, import.meta.url)) +
         '\nexport { page, ' +
         (name === 'application-form'
-          ? 'draft,ctx,teachers,courses,teacherOptions,courseOptions,send,confirmed,stale,pending,fieldError,commandScope'
+          ? 'draft,ctx,teachers,courses,teacherOptions,courseOptions,send,confirmed,stale,pending,fieldError,commandScope,creditCourse,courseCreditOptions,refreshCredit,lockedOffering,choose'
           : name === 'index'
-            ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone'
+            ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone, courses, changeCreditCategory, changeType, creditOptions, changeCredits, courseDraft, searchCourse, clearCourseFilters'
             : name === 'course'
               ? 'course,offering,selected,choose,vote,pending'
               : name === 'results'
@@ -261,7 +265,9 @@ export async function setupResourcePage(
         ...screen,
         ...learningTypes,
         ...learningUtils,
-        ...(name === 'application-form' ? applications : {}),
+        ...(name === 'application-form'
+          ? applications
+          : { parseCredits: applications.parseCredits }),
         useLearningApplicationCommands: () => appStore,
         useLearningVotes: () => voteStore,
         ...helpers,
@@ -276,6 +282,7 @@ export async function setupResourcePage(
         uni: {
           stopPullDownRefresh() {},
           pageScrollTo() {},
+          setNavigationBarTitle() {},
           setClipboardData(options: { data: string; success: () => void; fail: () => void }) {
             clipboard = options.data
             clipboardCallback = rejectClipboard ? options.fail : options.success

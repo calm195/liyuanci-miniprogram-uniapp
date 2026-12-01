@@ -10,6 +10,7 @@ import {
   listTeachers,
   listCourses,
   getOfferingContext,
+  getCourse,
   getLearningApplication,
   submitLearningApplication,
 } from '@/api/learning'
@@ -19,6 +20,11 @@ import {
   type SubmissionCommand,
 } from '@/stores/learning-applications'
 import {
+  creditLabel,
+  creditCategories,
+  selectableCreditOptions,
+  type CreditCategory,
+  type Credits,
   applicationKinds,
   applicationStates,
   applicationVoteStates,
@@ -47,11 +53,29 @@ import { resourceFailure } from '@/composables/use-resource-page'
 const kind = ref<ApplicationKind>('course'),
   parent = ref(''),
   routeValid = ref(false)
+const isCatalogApplication = computed(() => kind.value === 'teacher' || kind.value === 'course')
+const isCreditApplication = computed(() => kind.value === 'course_credit')
 const draft = reactive(applicationDraft()),
   colleges = ref<CatalogItem[]>([]),
   teachers = ref<Teacher[]>([]),
   courses = ref<Course[]>([])
 const ctx = ref<OfferingContext | null>(null)
+const lockedOffering = ref(''),
+  fixedTeacher = ref(''),
+  fixedCourse = ref('')
+const creditCourse = ref<Course | null>(null)
+let creditBase: Course | null = null
+let restoreChanges: Partial<Credits> | undefined
+const categories = [
+  { value: '', name: '暂未登记' },
+  ...Object.entries(creditCategories).map(([value, name]) => ({ value, name })),
+]
+const selectedTeacher = computed(
+  () => ctx.value?.teacher || teachers.value.find((t) => t.id === draft.teacher_id),
+)
+const selectedCourse = computed(
+  () => ctx.value?.course || courses.value.find((c) => c.id === draft.course_id),
+)
 const contextBusy = ref(false),
   fieldError = ref(''),
   focusField = ref(''),
@@ -76,6 +100,8 @@ function recoverCommand(cmd: SubmissionCommand) {
   tracked.value = cmd
   Object.assign(draft, cmd.draft)
   reloadedParent = !!cmd.body.resubmits_id
+  if (cmd.body.type === 'course_credit') restoreChanges = cmd.body.facts.changes
+  if (cmd.body.facts.offering_id) lockedOffering.value = cmd.body.facts.offering_id
   if (cmd.body.type === 'offering')
     baseline = {
       teacher: draft.teacher_id,
@@ -95,23 +121,78 @@ const teacherOptions = computed(() => [
 ])
 const courseOptions = computed(() => [
   option('', '请选择课程'),
-  ...courses.value.map((c) => option(c.id, c.name + ' · ' + courseTypes[c.type])),
+  ...courses.value.map((c) =>
+    option(c.id, c.name + ' · ' + courseTypes[c.type] + ' · ' + creditLabel(c)),
+  ),
 ])
 const typeOptions = [
   option('', '请选择课程类型'),
   ...Object.entries(courseTypes).map(([k, v]) => option(k, v)),
 ]
+const courseCreditOptions = computed(() => {
+  const current = creditCourse.value?.credits
+  const options = [
+    option('', current == null ? '暂不填写' : '清空学分'),
+    ...selectableCreditOptions,
+  ]
+  for (const value of new Set([String(current ?? ''), draft.credits])) {
+    if (!options.some((o) => o.value === value)) options.push(option(value, `${value}学分`))
+  }
+  return options
+})
+const categoryOptions = computed(() =>
+  creditCourse.value?.credit_category
+    ? [option('', '清空类别'), ...categories.slice(1)]
+    : categories,
+)
+const showCreditCategory = computed(
+  () => (isCreditApplication.value ? creditCourse.value?.type : draft.type) === 'general_elective',
+)
+const selectedCatalogOptions = computed(() => ({
+  college:
+    collegeOptions.value.find((o) => o.value === draft.college_id)?.name ??
+    collegeOptions.value[0].name,
+  type: typeOptions.find((o) => o.value === draft.type)?.name ?? typeOptions[0].name,
+  credits: courseCreditOptions.value.find((o) => o.value === draft.credits)?.name,
+  category:
+    categoryOptions.value.find((o) => o.value === draft.credit_category)?.name ??
+    categoryOptions.value[0].name,
+}))
 onLoad((q) => {
-  if (q?.type !== 'teacher' && q?.type !== 'course' && q?.type !== 'offering') return
+  if (
+    q?.type !== 'teacher' &&
+    q?.type !== 'course' &&
+    q?.type !== 'offering' &&
+    q?.type !== 'course_credit'
+  )
+    return
   kind.value = q.type
   parent.value = typeof q.resubmits_id === 'string' ? q.resubmits_id : ''
   draft.teacher_id = typeof q.teacher_id === 'string' ? q.teacher_id : ''
   draft.course_id = typeof q.course_id === 'string' ? q.course_id : ''
+  lockedOffering.value = typeof q.offering_id === 'string' ? q.offering_id : ''
+  fixedTeacher.value = draft.teacher_id
+  fixedCourse.value = draft.course_id
   draft.name = typeof q.name === 'string' ? q.name : ''
-  if ([parent.value, draft.teacher_id, draft.course_id].some((id) => id && !resourceId(id))) return
-  commandScope.value = JSON.stringify([kind.value, parent.value, draft.teacher_id, draft.course_id])
+  if (
+    [parent.value, lockedOffering.value, draft.teacher_id, draft.course_id].some(
+      (id) => id && !resourceId(id),
+    )
+  )
+    return
+  commandScope.value = JSON.stringify([
+    kind.value,
+    parent.value,
+    draft.teacher_id,
+    draft.course_id,
+    ...(lockedOffering.value ? [lockedOffering.value] : []),
+  ])
   if (pending.value) recoverCommand(pending.value)
   routeValid.value = true
+  if (isCatalogApplication.value || isCreditApplication.value)
+    uni.setNavigationBarTitle({
+      title: isCreditApplication.value ? '完善学分信息' : applicationKinds[kind.value],
+    })
 })
 const page = useLearningScreen(read, clear, forget)
 const { ready, busy, gate, notice, error, canApply } = page
@@ -124,20 +205,22 @@ const complete = computed(
     offering.value.lab_weeks != null,
 )
 const sum = computed(() => gradingKeys.reduce((total, k) => total + Number(draft[k] || 0), 0))
-const showSubmit = computed(
-  () =>
-    kind.value !== 'offering' ||
-    (ctx.value?.can_apply &&
-      !contextBusy.value &&
-      !stale.value &&
-      !pendingId.value &&
-      !complete.value),
+const showSubmit = computed(() =>
+  kind.value === 'course_credit'
+    ? !!creditCourse.value && !stale.value
+    : kind.value !== 'offering' ||
+      (ctx.value?.can_apply &&
+        !contextBusy.value &&
+        !stale.value &&
+        !pendingId.value &&
+        !complete.value),
 )
 function clear() {
   colleges.value = []
   teachers.value = []
   courses.value = []
   ctx.value = null
+  creditCourse.value = null
   candidates.value = []
   candidateVersion++
   contextVersion++
@@ -154,6 +237,8 @@ function forget() {
   parent.value = ''
   tracked.value = null
   baseline = null
+  creditBase = null
+  restoreChanges = undefined
   reloadedParent = false
   stale.value = false
 }
@@ -170,9 +255,21 @@ async function read(active: () => boolean) {
     if (a.status !== 'rejected' || a.type !== kind.value)
       throw new Error('仅可重新提交本人同类型的已驳回申请。')
     Object.assign(draft, resubmissionDraft(a))
+    if (a.type === 'course_credit') restoreChanges = a.facts.changes
+    if (a.type === 'offering') {
+      lockedOffering.value = a.facts.offering_id || ''
+      fixedTeacher.value = draft.teacher_id
+      fixedCourse.value = draft.course_id
+    }
     reloadedParent = true
   }
-  if (kind.value === 'offering') {
+  if (kind.value === 'course_credit') {
+    await loadCredit(active)
+  } else if (kind.value === 'offering') {
+    if (lockedOffering.value) {
+      await loadContext(active)
+      return
+    }
     const [ts, cs] = await Promise.all([
       collectLearningPages((cursor) => listTeachers({ limit: 100, cursor }), active),
       collectLearningPages((cursor) => listCourses({ limit: 100, cursor }), active),
@@ -190,12 +287,60 @@ async function read(active: () => boolean) {
     await lookup(active)
   }
 }
+async function loadCredit(active: () => boolean, acknowledge = false) {
+  if (!resourceId(draft.course_id)) throw new Error('缺少原课程，请从课程详情进入。')
+  const c = await getCourse(draft.course_id)
+  if (!active()) return
+  creditCourse.value = c
+  if (creditBase && creditBase.version !== c.version && !acknowledge) {
+    stale.value = true
+    return
+  }
+  if (!creditBase || acknowledge) {
+    // 只搬回学生实际修改过的项，刷新时不能用旧表单覆盖他人刚更新的值。
+    if (creditBase) {
+      if (draft.credits === String(creditBase.credits ?? ''))
+        draft.credits = String(c.credits ?? '')
+      if ((draft.credit_category || null) === creditBase.credit_category)
+        draft.credit_category = c.credit_category || ''
+    } else {
+      const changes = restoreChanges || {}
+      draft.credits = String(('credits' in changes ? changes.credits : c.credits) ?? '')
+      draft.credit_category =
+        ('credit_category' in changes ? changes.credit_category : c.credit_category) || ''
+    }
+    if (c.type !== 'general_elective') draft.credit_category = ''
+    restoreChanges = undefined
+  }
+  creditBase = c
+  stale.value = false
+}
+async function refreshCredit() {
+  try {
+    await loadCredit(page.ticket(), true)
+    fieldError.value = ''
+  } catch (error) {
+    page.fail(error)
+  }
+}
+function setCourseType(value: string) {
+  draft.type = value
+  if (value !== 'general_elective') draft.credit_category = ''
+}
+function setCategory(value: string) {
+  draft.credit_category = value as CreditCategory | ''
+}
 async function lookup(active: () => boolean) {
   const v = ++candidateVersion,
     name = draft.name.trim()
   candidates.value = []
   duplicateError.value = ''
-  if (!name || Array.from(name).length > 100 || kind.value === 'offering') return
+  if (
+    !name ||
+    Array.from(name).length > 100 ||
+    (kind.value !== 'teacher' && kind.value !== 'course')
+  )
+    return
   try {
     if (kind.value === 'teacher') {
       const rows = await collectLearningPages(
@@ -236,11 +381,17 @@ async function loadContext(active: () => boolean, ack = false) {
   contextBusy.value = false
   contextError.value = ''
   pendingId.value = ''
-  if (!draft.teacher_id || !draft.course_id) return
+  if (!lockedOffering.value && (!draft.teacher_id || !draft.course_id)) return
   contextBusy.value = true
   try {
-    const result = await getOfferingContext(draft.teacher_id, draft.course_id)
+    const result = await getOfferingContext(
+      draft.teacher_id,
+      draft.course_id,
+      lockedOffering.value || undefined,
+    )
     if (!active() || v !== contextVersion) return
+    draft.teacher_id = result.teacher.id
+    draft.course_id = result.course.id
     const next = {
       teacher: result.teacher.id,
       course: result.course.id,
@@ -267,7 +418,13 @@ async function loadContext(active: () => boolean, ack = false) {
   }
 }
 function choose(side: 'teacher_id' | 'course_id', id: string) {
-  if (draft[side] === id || pending.value) return
+  if (
+    lockedOffering.value ||
+    (side === 'teacher_id' ? fixedTeacher.value : fixedCourse.value) ||
+    draft[side] === id ||
+    pending.value
+  )
+    return
   draft[side] = id
   Object.assign(draft, {
     regular: '',
@@ -308,8 +465,8 @@ async function send() {
   if (!cmd) {
     if (stale.value) return
     try {
-      const body = applicationInput(kind.value, draft, ctx.value, parent.value)
-      cmd = { key: resourceCommandKey(), body, draft: { ...draft }, sending: false }
+      const body = applicationInput(kind.value, draft, ctx.value, parent.value, creditBase)
+      cmd = { version: '2.2', key: resourceCommandKey(), body, draft: { ...draft }, sending: false }
       commandStore.commands[scope] = cmd
     } catch (e) {
       showField(
@@ -325,7 +482,7 @@ async function send() {
   sent.sending = true
   fieldError.value = ''
   try {
-    const a = await submitLearningApplication(toRaw(sent.body), sent.key)
+    const a = await submitLearningApplication(toRaw(sent.body), sent.key, sent.version || 'legacy')
     if (commandStore.commands[scope]?.key !== sent.key) return
     sent.result = a
     delete commandStore.commands[scope]
@@ -358,6 +515,7 @@ watch(
     const previous = tracked.value
     if (
       (kind.value === 'offering' && !ctx.value) ||
+      (kind.value === 'course_credit' && !creditCourse.value) ||
       (kind.value === 'teacher' && !colleges.value.length)
     )
       await page.reload()
@@ -366,7 +524,7 @@ watch(
       const d = e.details
       const aid = d && typeof d === 'object' && 'application_id' in d ? d.application_id : null
       if (resourceId(aid)) pendingId.value = aid
-      else if (kind.value === 'offering') stale.value = true
+      else if (kind.value === 'offering' || kind.value === 'course_credit') stale.value = true
       fieldError.value = '提交依据已变化，请核对待审申请或刷新后重新确认。'
     } else fieldError.value = resourceFailure(e)
   },
@@ -383,14 +541,12 @@ watch(
       @retry="page.reload()"
     />
     <view v-if="ready" class="learning-stack">
-      <view class="learning-card"
-        ><text class="learning-title">{{
-          kind === 'offering' ? '任课信息申请' : applicationKinds[kind]
-        }}</text
-        ><text class="learning-meta">{{
+      <view v-if="kind === 'offering'" class="learning-card">
+        <text class="learning-title">任课信息申请</text>
+        <text class="learning-meta">{{
           parent ? '根据驳回原因修改后重新送审。' : '学生提交后，由运营核对并发布。'
-        }}</text></view
-      >
+        }}</text>
+      </view>
       <template v-if="confirmed"
         ><view class="learning-card"
           ><text class="learning-heading">{{
@@ -429,32 +585,67 @@ watch(
         </button></view
       >
       <template v-else>
-        <template v-if="kind !== 'offering'">
-          <view class="learning-card form-fields"
-            ><text class="learning-heading">{{
-              kind === 'teacher' ? '教师信息' : '课程信息'
-            }}</text>
+        <text v-if="kind !== 'offering' && parent" class="learning-meta"
+          >根据驳回原因修改后重新送审。</text
+        >
+        <view v-if="kind === 'course_credit' && creditCourse" class="learning-card form-fields">
+          <text class="learning-heading">{{ creditCourse.name }}</text
+          ><text class="learning-meta">{{ courseTypes[creditCourse.type] }}</text>
+          <text
+            >当前学分 ·
+            {{ creditCourse.credits == null ? '待补充' : creditCourse.credits + '分' }}</text
+          >
+          <text v-if="creditCourse.type === 'general_elective'"
+            >当前学分类别 ·
+            {{
+              creditCourse.credit_category
+                ? creditCategories[creditCourse.credit_category]
+                : '待补充'
+            }}</text
+          >
+          <text class="learning-meta"
+            >至少修改一项。清空已登记的字段会申请删除该值，审核通过后生效。</text
+          >
+          <button
+            v-if="stale"
+            id="refresh-credit"
+            class="ui-button"
+            :loading="isPageActionPending('credit-refresh')"
+            @click="runPageAction(refreshCredit, 'credit-refresh')"
+          >
+            课程已变化，刷新并重新核对
+          </button>
+        </view>
+        <view
+          v-if="isCatalogApplication || (kind === 'course_credit' && creditCourse)"
+          class="learning-card form-fields learning-catalog-form"
+        >
+          <text v-if="isCreditApplication" class="learning-heading">申请修改</text>
+          <template v-if="isCatalogApplication">
             <label id="field-name"
-              >{{ kind === 'teacher' ? '教师姓名' : '课程名称'
-              }}<input
+              ><view class="learning-catalog-label"
+                ><text>{{ kind === 'teacher' ? '教师姓名' : '课程名称' }}</text
+                ><text class="learning-meta">必填</text></view
+              ><input
                 id="application-name"
                 v-model="draft.name"
                 class="ui-input"
                 :maxlength="100"
                 :focus="focusField === 'name'"
-                placeholder="请输入完整名称"
+                :placeholder="kind === 'teacher' ? '输入教师全名' : '输入课程全称'"
             /></label>
-            <text v-if="candidates.length" class="learning-meta"
-              >已收录同名条目。可点开核对，确为不同对象时可继续申请。</text
-            >
-            <view v-if="candidates.length" class="learning-rows"
-              ><LearningRow
-                v-for="c in candidates"
-                :key="c.id"
-                :title="c.name"
-                :subtitle="c.label"
-                :url="learningLink(kind === 'teacher' ? 'teacher' : 'course', { id: c.id })"
-            /></view>
+            <view v-if="candidates.length" class="learning-catalog-candidates">
+              <text class="learning-row-title">已收录同名条目</text>
+              <text class="learning-meta">先打开核对。确为不同对象时，可继续申请。</text>
+              <view class="learning-rows"
+                ><LearningRow
+                  v-for="c in candidates"
+                  :key="c.id"
+                  :title="c.name"
+                  :subtitle="c.label"
+                  :url="learningLink(kind === 'teacher' ? 'teacher' : 'course', { id: c.id })"
+              /></view>
+            </view>
             <template v-if="duplicateError"
               ><AppNotice :message="duplicateError" kind="error" /><button
                 class="ui-button"
@@ -464,50 +655,138 @@ watch(
                 重查同名条目
               </button></template
             >
-            <view v-if="kind === 'teacher'" id="field-college"
-              ><LearningPicker
+            <view
+              v-if="kind === 'teacher'"
+              id="field-college"
+              class="learning-catalog-select"
+              :class="{ 'has-selection': !!draft.college_id }"
+            >
+              <view class="learning-catalog-label"
+                ><text>所属学院</text><text class="learning-meta">必填</text></view
+              >
+              <LearningPicker
                 label="所属学院"
+                hide-label
+                :primary="selectedCatalogOptions.college"
                 :value="draft.college_id"
                 :options="collegeOptions"
                 @change="draft.college_id = $event"
-              /><text class="learning-meta">缺少所需学院时，请联系运营补录后再提交。</text></view
-            >
-            <view v-else id="field-course-type"
-              ><LearningPicker
-                label="课程类型"
-                :value="draft.type"
-                :options="typeOptions"
-                @change="draft.type = $event" /></view
-          ></view>
-        </template>
-        <template v-else
+              />
+              <text class="learning-meta">找不到所属学院时，请联系运营补录。</text>
+            </view>
+          </template>
+          <template v-if="kind !== 'teacher'">
+            <view :class="{ 'learning-catalog-pair': kind === 'course' || showCreditCategory }">
+              <view v-if="kind === 'course'" id="field-course-type" class="learning-catalog-select">
+                <view class="learning-catalog-label"
+                  ><text>课程类型</text><text class="learning-meta">必填</text></view
+                >
+                <LearningPicker
+                  label="课程类型"
+                  hide-label
+                  :primary="selectedCatalogOptions.type"
+                  :value="draft.type"
+                  :options="typeOptions"
+                  @change="setCourseType"
+                />
+              </view>
+              <view id="field-credits" class="learning-catalog-select">
+                <view class="learning-catalog-label"
+                  ><text>学分</text><text class="learning-meta">选填</text></view
+                >
+                <LearningPicker
+                  label="学分"
+                  hide-label
+                  :primary="selectedCatalogOptions.credits"
+                  :value="draft.credits"
+                  :options="courseCreditOptions"
+                  @change="draft.credits = $event"
+                />
+              </view>
+              <view
+                v-if="showCreditCategory"
+                class="learning-catalog-select"
+                :class="{ 'learning-catalog-wide': kind === 'course' }"
+              >
+                <view class="learning-catalog-label">
+                  <text>{{ kind === 'course' ? '通选课学分类别' : '学分类别' }}</text>
+                  <text class="learning-meta">选填</text>
+                </view>
+                <LearningPicker
+                  label="通选课学分类别"
+                  hide-label
+                  :primary="selectedCatalogOptions.category"
+                  :value="draft.credit_category"
+                  :options="categoryOptions"
+                  @change="setCategory"
+                />
+              </view>
+            </view>
+          </template>
+        </view>
+        <template v-if="kind === 'offering'"
           ><view id="field-pair" class="learning-card form-fields"
-            ><text class="learning-heading">选择任课关系</text>
-            <view id="choose-teacher"
-              ><LearningPicker
+            ><text class="learning-heading">{{
+              lockedOffering ? '补充教学信息' : '选择任课关系'
+            }}</text>
+            <view id="choose-teacher" class="learning-target">
+              <text>开课教师</text>
+              <view
+                v-if="lockedOffering || fixedTeacher"
+                class="learning-target learning-target-readonly"
+              >
+                <text class="learning-row-title">{{
+                  selectedTeacher?.name || '正在核对教师'
+                }}</text>
+                <text class="learning-meta">{{ selectedTeacher?.college_name }}</text>
+              </view>
+              <LearningPicker
+                v-else
                 label="开课教师"
                 :value="draft.teacher_id"
                 :options="teacherOptions"
+                :primary="selectedTeacher?.name || '请选择教师'"
+                :secondary="selectedTeacher?.college_name"
                 @change="choose('teacher_id', $event)"
-            /></view>
-            <view id="choose-course"
-              ><LearningPicker
-                label="所属课程"
-                :value="draft.course_id"
-                :options="courseOptions"
-                @change="choose('course_id', $event)"
-            /></view>
-            <view class="learning-actions"
-              ><navigator
+              />
+              <navigator
+                v-if="!lockedOffering && !fixedTeacher"
                 class="ui-link"
                 :url="learningLink('application-form', { type: 'teacher' })"
                 >找不到教师？新增教师</navigator
-              ><navigator
+              >
+            </view>
+            <view id="choose-course" class="learning-target">
+              <text>所属课程</text>
+              <view
+                v-if="lockedOffering || fixedCourse"
+                class="learning-target learning-target-readonly"
+              >
+                <text class="learning-row-title">{{ selectedCourse?.name || '正在核对课程' }}</text>
+                <text v-if="selectedCourse" class="learning-meta"
+                  >{{ courseTypes[selectedCourse.type] }} · {{ creditLabel(selectedCourse) }}</text
+                >
+              </view>
+              <LearningPicker
+                v-else
+                label="所属课程"
+                :value="draft.course_id"
+                :options="courseOptions"
+                :primary="selectedCourse?.name || '请选择课程'"
+                :secondary="
+                  selectedCourse
+                    ? courseTypes[selectedCourse.type] + ' · ' + creditLabel(selectedCourse)
+                    : ''
+                "
+                @change="choose('course_id', $event)"
+              />
+              <navigator
+                v-if="!lockedOffering && !fixedCourse"
                 class="ui-link"
                 :url="learningLink('application-form', { type: 'course' })"
                 >找不到课程？新增课程</navigator
-              ></view
-            ><text class="learning-meta">缺少的教师或课程须先收录，再申请任课关系。</text></view
+              >
+            </view></view
           >
           <text v-if="contextBusy" class="ui-state">正在核对任课关系…</text>
           <AppNotice :message="contextError" kind="error" />
@@ -622,17 +901,35 @@ watch(
           ></template
         >
         <template v-if="showSubmit"
-          ><view id="field-note" class="learning-card form-fields"
+          ><view
+            id="field-note"
+            class="learning-card form-fields"
+            :class="{ 'learning-catalog-form': kind !== 'offering' }"
             ><label
-              >核对说明（选填）<textarea
+              ><view v-if="kind !== 'offering'" class="learning-catalog-label"
+                ><text>核对说明</text><text class="learning-meta">选填</text></view
+              ><template v-else>核对说明（选填）</template
+              ><textarea
                 id="application-note"
                 v-model="draft.note"
                 class="ui-input"
                 :maxlength="200"
                 :focus="focusField === 'note'"
-                placeholder="例如，注明课表上的教师和课程名称"
+                :placeholder="
+                  kind === 'teacher'
+                    ? '可填写教师姓名和学院的核对依据'
+                    : kind !== 'offering'
+                      ? '可填写课程名称或学分的核对依据'
+                      : '例如，注明课表上的教师和课程名称'
+                "
               /></label
             ><text class="learning-meta">仅本人和审核人员可查看，最多 200 字。</text></view
+          >
+          <text v-if="isCatalogApplication" class="learning-meta learning-catalog-publish"
+            >审核通过后将收录到{{ kind === 'teacher' ? '教师名录' : '课程目录' }}。</text
+          >
+          <text v-if="isCreditApplication" class="learning-meta learning-catalog-publish"
+            >审核通过后将更新课程目录。</text
           >
           <button
             id="submit-application"
@@ -648,7 +945,12 @@ watch(
       <AppNotice :message="fieldError" kind="error" /><text v-if="fieldError" class="ui-state">{{
         fieldError
       }}</text>
-      <navigator class="ui-link" :url="learningLink('applications')">查看我的申请</navigator>
+      <navigator
+        class="ui-link"
+        :class="{ 'learning-catalog-requests': kind !== 'offering' }"
+        :url="learningLink('applications')"
+        >查看我的申请</navigator
+      >
     </view></AppPage
   >
 </template>

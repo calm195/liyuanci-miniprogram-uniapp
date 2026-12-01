@@ -8,6 +8,7 @@ import type { ApplicationDraft } from '@/utils/learning-application'
 import type { RequestError } from '@/utils/request'
 
 export interface SubmissionCommand {
+  version?: '2.2'
   key: string
   body: ApplicationInput
   draft: ApplicationDraft
