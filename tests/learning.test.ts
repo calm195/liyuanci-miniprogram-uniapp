@@ -201,6 +201,50 @@ test('开课评价改选、取消、未知重放与切换教师后的晚到响�
   assert.equal(s.runtime.pending.value, undefined)
 })
 
+test('普通课程入口遇到开课停用时继续显示课程，指定开课的链接保留定位约束', async () => {
+  for (const fixed of [false, true]) {
+    const query: Record<string, string> = { id: resourceId }
+    if (fixed) query.offering_id = first
+    const s = await setupResourcePage('course', 'verified', query)
+    const available = [offering(first), offering(second)]
+    s.transport(async () => envelope({ ...course, offerings: available }))
+    await s.show()
+    assert.equal(s.runtime.selected.value, first)
+    available.shift()
+    await s.pullDown()
+    if (fixed) {
+      assert.equal(s.runtime.page.ready.value, false)
+      assert.match(s.runtime.page.error.value, /任课记录当前不可查看/)
+      assert.equal(s.runtime.offering.value, undefined)
+    } else {
+      assert.equal(s.runtime.offering.value.id, second)
+      available.pop()
+      await s.pullDown()
+      assert.equal(s.runtime.page.ready.value, true)
+      assert.equal(s.runtime.course.value.id, resourceId)
+      assert.equal(s.runtime.offering.value, undefined)
+    }
+  }
+})
+
+test('返回课程时资格变为驳回，撤下旧课程并显示认证入口所需的提示', async () => {
+  const s = await setupResourcePage('course')
+  s.transport(async () => envelope({ ...course, offerings: [offering(first)] }))
+  await s.show()
+  assert.equal(s.runtime.page.ready.value, true)
+  s.user.refresh = async () => {
+    if (s.user.user) s.user.user.verification = 'rejected'
+    s.user.validated = true
+  }
+  const requests = s.api.calls.length
+  await s.pullDown()
+  assert.equal(s.runtime.course.value, null)
+  assert.equal(s.runtime.page.ready.value, false)
+  assert.equal(s.runtime.page.busy.value, false)
+  assert.match(s.runtime.page.gate.value, /认证未通过/)
+  assert.equal(s.api.calls.length, requests)
+})
+
 test('下拉或返回遇到在途课程评价，按两种响应顺序重读确认票数', async () => {
   for (const scenario of ['refresh-read-first', 'refresh-write-first', 'return-read-first']) {
     const s = await setupResourcePage('course')

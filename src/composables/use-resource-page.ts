@@ -1,5 +1,5 @@
 import { pageTicket } from '@/utils/page-scope'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
 import { session } from '@/utils/session'
@@ -28,7 +28,12 @@ export function useResourcePage(clear: () => void, forget?: () => void) {
   const ready = ref(false)
   const busy = ref(false)
   const error = ref('')
-  const gate = ref('')
+  // 资格刷新可能同步撤销当前加载。提示随最新身份计算，同一轮请求退出后仍可引导用户办理认证。
+  const accessMessage = computed(() => {
+    session.getEpoch()
+    return resourceGate(user.user, user.validated, session.getToken(), config.useMock)
+  })
+  const gate = computed(() => (busy.value || error.value ? '' : accessMessage.value))
   const notice = ref('')
   let visible = false
   let generation = 0
@@ -45,7 +50,6 @@ export function useResourcePage(clear: () => void, forget?: () => void) {
     busy.value = false
     error.value = ''
     notice.value = ''
-    gate.value = session.getToken() ? '' : resourceGate(null, false, '', config.useMock)
     clear()
   }
   async function enter(load: (active: () => boolean) => Promise<void>, replace = false) {
@@ -56,7 +60,6 @@ export function useResourcePage(clear: () => void, forget?: () => void) {
       generation++
       error.value = ''
       notice.value = ''
-      gate.value = ''
     }
     const g = generation,
       epoch = session.getEpoch()
@@ -66,8 +69,7 @@ export function useResourcePage(clear: () => void, forget?: () => void) {
     try {
       if (session.getToken() && !config.useMock) await user.refresh(false, true)
       if (!current()) return
-      gate.value = resourceGate(user.user, user.validated, session.getToken(), config.useMock)
-      if (gate.value) {
+      if (accessMessage.value) {
         forget?.()
         clear()
         ready.value = false

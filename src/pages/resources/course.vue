@@ -12,7 +12,6 @@ import { useLearningVotes } from '@/stores/learning-votes'
 import { courseTypes, creditCategories, teachingStyles } from '@/types/learning'
 import type { CourseDetail, TeachingStyle } from '@/types/learning'
 const id = ref(''),
-  preferredTeacher = ref(''),
   selected = ref(''),
   course = ref<CourseDetail | null>(null)
 const votes = useLearningVotes()
@@ -20,36 +19,28 @@ let routeOffering = '',
   routeTeacher = ''
 onLoad((query) => {
   id.value = typeof query?.id === 'string' ? query.id.toLowerCase() : ''
-  selected.value = typeof query?.offering_id === 'string' ? query.offering_id.toLowerCase() : ''
-  preferredTeacher.value =
-    typeof query?.teacher_id === 'string' ? query.teacher_id.toLowerCase() : ''
-  routeOffering = selected.value
-  routeTeacher = preferredTeacher.value
+  routeOffering = typeof query?.offering_id === 'string' ? query.offering_id.toLowerCase() : ''
+  routeTeacher = typeof query?.teacher_id === 'string' ? query.teacher_id.toLowerCase() : ''
 })
 const page = useLearningScreen(
   async (active) => {
     const c = await getCourse(id.value)
     if (!active()) return
-    // 带开课或教师标识的入口只显示该目标，避免从过期链接误评另一位教师。
-    const target = selected.value
-      ? c.offerings.find((o) => o.id === selected.value)
-      : preferredTeacher.value
-        ? c.offerings.find((o) => o.teacher_id === preferredTeacher.value)
-        : c.offerings[0]
-    if (
-      (selected.value || preferredTeacher.value) &&
-      (!target || (preferredTeacher.value && target.teacher_id !== preferredTeacher.value))
+    // 先核对链接指定的对象，防止过期链接指向其他教师。页面内的临时选中项可随开课列表刷新。
+    const fromRoute = c.offerings.find(
+      (o) =>
+        (!routeOffering || o.id === routeOffering) &&
+        (!routeTeacher || o.teacher_id === routeTeacher),
     )
-      throw new Error('这条任课记录当前不可查看。')
+    if ((routeOffering || routeTeacher) && !fromRoute) throw new Error('这条任课记录当前不可查看。')
     course.value = c
-    selected.value = target?.id ?? ''
+    selected.value = (c.offerings.find((o) => o.id === selected.value) ?? fromRoute)?.id ?? ''
   },
   () => {
     course.value = null
   },
   () => {
-    selected.value = routeOffering
-    preferredTeacher.value = routeTeacher
+    selected.value = ''
   },
 )
 const { ready, gate, busy, error, notice, canApply } = page
@@ -78,7 +69,6 @@ const gradingLabels = { regular: '平时', exam: '考试', paper: '论文', lab:
 const commonKinds = { courseware: '课件', notes: '笔记' } as const,
   examKinds = { midterm_exam: '期中试卷', final_exam: '期末试卷' } as const
 function choose(id: string) {
-  preferredTeacher.value = ''
   selected.value = id
   notice.value = ''
   error.value = ''
