@@ -1,12 +1,26 @@
 <script setup lang="ts">
+import DetailTopics from '@/components/DetailTopics.vue'
+import { computed } from 'vue'
+import { articleTopics } from '@/utils/hashtags'
 import IdentityTags from '@/components/IdentityTags.vue'
 import type { OwnerPost, PublicPost } from '@/types/whispers'
-defineProps<{ content: PublicPost | OwnerPost; preview?: boolean; feed?: boolean }>()
+const props = defineProps<{
+  content: PublicPost | OwnerPost
+  preview?: boolean
+  feed?: boolean
+  linkedTags?: boolean
+}>()
+const article = computed(() =>
+  articleTopics(props.content.title || '', props.content.body || '', props.content.topics),
+)
+const displayedBody = computed(() =>
+  props.preview && !props.feed ? props.content.body : article.value.body,
+)
 </script>
 <template>
   <view class="whisper-content">
     <template v-if="preview && feed">
-      <text class="whisper-post-title feed-title">{{ content.title || '未命名悄悄话' }}</text>
+      <view class="whisper-post-title feed-title">{{ article.title || '未命名悄悄话' }}</view>
       <text v-if="!('identity' in content) || content.viewer_is_author" class="whisper-byline">
         帖主
       </text>
@@ -20,15 +34,16 @@ defineProps<{ content: PublicPost | OwnerPost; preview?: boolean; feed?: boolean
       <IdentityTags v-else :tags="content.identity.tags" compact />
     </view>
     <template v-else>
-      <text class="whisper-post-title detail-title" role="heading">{{
-        content.title || '未命名悄悄话'
-      }}</text>
+      <view class="whisper-post-title detail-title" role="heading">{{
+        article.title || '未命名悄悄话'
+      }}</view>
       <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
     </template>
-    <text v-if="content.body" class="whisper-body" :class="{ 'whisper-preview-body': preview }">{{
-      content.body
-    }}</text>
-    <text v-if="'school_related' in content && content.school_related" class="ui-state">{{
+    <view v-if="displayedBody" class="whisper-body" :class="{ 'whisper-preview-body': preview }">{{
+      displayedBody
+    }}</view>
+    <DetailTopics v-if="!preview" :tags="article.tags" :active="linkedTags" />
+    <text v-if="'notice_text' in content && content.notice_text" class="ui-state">{{
       content.notice_text
     }}</text>
   </view>

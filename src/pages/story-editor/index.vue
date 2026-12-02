@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { articleTopics } from '@/utils/hashtags'
+import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -20,6 +22,27 @@ const user = useUserStore()
 const id = ref('')
 const wish = ref<WishResult | null>(null)
 const body = ref('')
+const topics = ref<string[]>([])
+const topicEditor = ref<{ finish: () => boolean } | null>(null)
+type StoryAttempt = {
+  action: StoryAction
+  selected: WishResult
+  body: string
+  topics: string[]
+  key: string
+  epoch: number
+  owner: string
+}
+const pending = ref<StoryAttempt | null>(null)
+const inheritedTopics = computed(() => {
+  const source = currentWish.value
+  if (!source) return []
+  if (source.inherited_topics !== undefined) return source.inherited_topics
+  const parent = source.public
+  if (!parent) return []
+  if (parent.topics !== undefined) return parent.title_topics ?? []
+  return articleTopics(parent.title ?? '', '').tags.map((tag) => tag.text)
+})
 const busy = ref(false)
 const writing = ref(false)
 const error = ref('')
@@ -44,6 +67,8 @@ function allowed(action: StoryAction) {
 function clear() {
   wish.value = null
   body.value = ''
+  topics.value = []
+  pending.value = null
   readEpoch.value = -1
   readOwner.value = ''
 }
@@ -65,14 +90,34 @@ async function load() {
     if (!active()) return
     const result = await getWish(id.value)
     if (!active()) return
-    if (result.id !== id.value || !result.own_content || result.privacy_review_required)
-      throw new Error('当前不可管理故事')
+    if (result.id !== id.value || !result.own_content || result.privacy_review_required) {
+      clear()
+      error.value = '当前不可管理故事。'
+      return
+    }
     wish.value = result
+    topics.value = [...(result.story_topics ?? [])]
+    if (
+      pending.value &&
+      (pending.value.selected.version !== result.version ||
+        !canStoryAction(user.user, user.validated, result, id.value, pending.value.action))
+    )
+      pending.value = null
+    if (pending.value) {
+      body.value = pending.value.body
+      topics.value = [...pending.value.topics]
+    }
     readEpoch.value = epoch
     readOwner.value = owner || ''
-  } catch {
+  } catch (failure) {
     if (!active()) return
-    clear()
+    const status = failure instanceof RequestError ? failure.statusCode : 0
+    // 核实请求也可能断网。仅在同一会话内暂存原请求，恢复读取权限后才显示。
+    if (pending.value && (!status || status >= 500 || status === 408 || status === 429)) {
+      wish.value = null
+      readEpoch.value = -1
+      readOwner.value = ''
+    } else clear()
     error.value = '故事状态暂不可读取，请检查登录资格或稍后刷新。'
   } finally {
     if (current === generation) busy.value = false
@@ -93,31 +138,57 @@ function confirm(action: StoryAction): Promise<boolean> {
     }),
   )
 }
-async function act(action: StoryAction) {
-  if (busy.value || writing.value || !allowed(action)) return
+async function act(action: StoryAction, retry = false) {
+  if (busy.value || writing.value || !allowed(action) || !!pending.value !== retry) return
+  if (action !== 'withdraw' && topicEditor.value?.finish() === false) return
   if (action !== 'withdraw' && !body.value.trim()) {
     error.value = '请填写非空白的故事正文。'
     return
   }
   const selected = currentWish.value!
-  const draft = body.value
-  const current = generation
   const epoch = session.getEpoch()
-  const owner = user.user?.id
+  const owner = user.user?.id || ''
+  const current = generation
   const active = () =>
     visible && current === generation && epoch === session.getEpoch() && owner === user.user?.id
+  const attempt = pending.value ?? {
+    action,
+    selected,
+    body: body.value,
+    topics: [...topics.value],
+    epoch,
+    owner,
+    key: `story-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  }
+  if (
+    attempt.action !== action ||
+    attempt.selected.version !== selected.version ||
+    attempt.epoch !== epoch ||
+    attempt.owner !== owner
+  )
+    return
   writing.value = true
   error.value = ''
   notice.value = ''
   let refresh = false
+  let preserve = false
   try {
-    if (!(await confirm(action)) || !active() || currentWish.value !== selected || !allowed(action))
+    if (
+      (!retry && !(await confirm(action))) ||
+      !active() ||
+      currentWish.value !== selected ||
+      !allowed(action)
+    )
       return
-    refresh = true
-    const key = `story-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    if (action === 'withdraw') await withdrawStory(selected, key)
+    if (action === 'withdraw') await withdrawStory(attempt.selected, attempt.key)
     else {
-      const result = await writeStory(selected, draft, action === 'update', key)
+      const result = await writeStory(
+        attempt.selected,
+        attempt.body,
+        action === 'update',
+        attempt.key,
+        attempt.topics,
+      )
       if (
         result.id !== id.value ||
         result.status !== 'pending_review' ||
@@ -125,27 +196,48 @@ async function act(action: StoryAction) {
       )
         throw new Error('故事回执无效')
     }
-    if (active())
-      notice.value =
-        action === 'withdraw' ? '撤回已受理，心愿仍为已还愿。' : '故事已受理，审核通过后才会公开。'
+    if (!active()) return
+    pending.value = null
+    refresh = true
+    notice.value =
+      action === 'withdraw' ? '撤回已受理，心愿仍为已还愿。' : '故事已受理，审核通过后才会公开。'
   } catch (failure) {
     if (!active()) return
     const safetyMessage = contentSafetyMessage(failure)
     if (safetyMessage) {
-      refresh = false
+      pending.value = null
       error.value = safetyMessage
       return
     }
-    notice.value =
-      failure instanceof RequestError && failure.statusCode === 409
-        ? '状态或版本已变化，已重新读取；请确认后手动操作。'
-        : '操作结果尚未确认，请以重新读取的状态为准；不会自动重发。'
+    const status = failure instanceof RequestError ? failure.statusCode : 0
+    refresh = true
+    preserve = true
+    if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
+      pending.value = null
+      notice.value =
+        status === 409
+          ? '状态或版本已变化，已重新读取；请确认后手动操作。'
+          : '操作未完成，请核对当前状态。'
+    } else {
+      pending.value = attempt
+      notice.value = '操作结果尚未确认，请以重新读取的状态为准。'
+    }
   } finally {
     if (active()) {
       writing.value = false
       if (refresh) {
-        body.value = ''
+        if (!preserve) body.value = ''
         await load()
+        if (
+          preserve &&
+          epoch === session.getEpoch() &&
+          owner === user.user?.id &&
+          visible &&
+          allowed(action)
+        ) {
+          body.value = attempt.body
+          topics.value = [...attempt.topics]
+        }
       }
     }
   }
@@ -181,9 +273,17 @@ onUnload(leave)
 onPullDownRefresh(async () => {
   try {
     const draft = body.value
+    const words = [...topics.value]
     const epoch = session.getEpoch()
     await load()
-    if (epoch === session.getEpoch() && currentWish.value) body.value = draft
+    if (
+      epoch === session.getEpoch() &&
+      currentWish.value &&
+      (allowed('submit') || allowed('update'))
+    ) {
+      body.value = draft
+      topics.value = words
+    }
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -195,6 +295,14 @@ useLoginRefresh(() => load())
     <PageHeading title="我的还愿故事" description="写下这段经历，也把善意留给后来的人。" />
 
     <text v-if="busy" class="ui-copy">加载中…</text>
+    <button
+      v-if="!currentWish && pending && !busy"
+      class="ui-button"
+      :loading="isPageActionPending('story-read-retry')"
+      @click="runPageAction(load, 'story-read-retry')"
+    >
+      重新核实故事状态
+    </button>
     <view v-if="currentWish" class="ui-section ui-stack">
       <text class="ui-copy">心愿状态：{{ wishStateLabels[currentWish.current_state] }}</text>
       <template v-if="currentWish.story_review_result">
@@ -220,18 +328,19 @@ useLoginRefresh(() => load())
         <text class="ui-copy"
           >请填写完整故事正文；已提交的非公开原文不会在此恢复。修改会替换全文并重新审核。</text
         >
-        <textarea
-          v-model="body"
-          class="ui-textarea"
-          placeholder-class="field-placeholder"
-          :maxlength="-1"
-          :disabled="busy || writing"
-          placeholder="写下你的还愿故事"
+        <EditorHashtagPreview
+          ref="topicEditor"
+          v-model:body="body"
+          v-model:topics="topics"
+          id-prefix="story"
+          :inherited-topics="inheritedTopics"
+          body-placeholder="写下你的还愿故事"
+          :disabled="busy || writing || !!pending"
         />
         <button
           v-if="allowed('submit')"
           class="ui-button"
-          :disabled="busy || writing"
+          :disabled="busy || writing || !!pending"
           :loading="isPageActionPending('pages-story-editor-index-button-2')"
           @click="runPageAction(() => act('submit'), 'pages-story-editor-index-button-2')"
         >
@@ -240,7 +349,7 @@ useLoginRefresh(() => load())
         <button
           v-if="allowed('update')"
           class="ui-button"
-          :disabled="busy || writing"
+          :disabled="busy || writing || !!pending"
           :loading="isPageActionPending('pages-story-editor-index-button-3')"
           @click="runPageAction(() => act('update'), 'pages-story-editor-index-button-3')"
         >
@@ -250,11 +359,20 @@ useLoginRefresh(() => load())
       <button
         v-if="allowed('withdraw')"
         class="ui-button"
-        :disabled="busy || writing"
+        :disabled="busy || writing || !!pending"
         :loading="isPageActionPending('pages-story-editor-index-button-4')"
         @click="runPageAction(() => act('withdraw'), 'pages-story-editor-index-button-4')"
       >
         撤回故事
+      </button>
+      <button
+        v-if="pending && allowed(pending.action)"
+        class="ui-button ui-button-primary"
+        :disabled="busy || writing"
+        :loading="isPageActionPending('story-retry')"
+        @click="runPageAction(() => pending && act(pending.action, true), 'story-retry')"
+      >
+        使用原请求重试
       </button>
     </view>
     <AppNotice :message="notice" kind="info" />

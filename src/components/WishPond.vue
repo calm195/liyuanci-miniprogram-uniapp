@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { editableArticle } from '@/utils/topic-editor'
+import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
+import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
 import { useLoginRefresh } from '@/composables/use-login'
 import AppPage from '@/components/AppPage.vue'
 import FeedPageHero from '@/components/FeedPageHero.vue'
@@ -37,7 +40,9 @@ const { hidden } = useHiddenWishes()
 const store = useWishStore()
 const own = ref(false)
 const wall = ref(false)
-const storyWall = ref<{ refresh: () => Promise<void> } | null>(null)
+const storyWall = ref<{ refresh: () => Promise<void>; hide: () => void; show: () => void } | null>(
+  null,
+)
 const requestedEdit = ref('')
 const category = ref<WishInput['category'] | ''>('')
 const campus = ref<WishInput['campus'] | ''>('')
@@ -76,6 +81,7 @@ function allowed(wish: WishResult, action: WishAction) {
   )
 }
 const form = ref(emptyWish())
+const topicEditor = ref<{ finish: () => boolean } | null>(null)
 const imagesBusy = ref(false)
 const imagesPicking = ref(false)
 let pickerHid = false
@@ -164,12 +170,19 @@ function edit(wish?: WishResult) {
     ? {
         ...emptyWish(),
         ...wish.own_content,
+        ...editableArticle(
+          wish.own_content.title ?? '',
+          wish.own_content.body,
+          wish.own_content.topics,
+          wish.own_content.title_topics,
+        ),
         image_ids: [...(wish.own_content.image_ids ?? [])],
         identity_tags: { ...wish.own_content.identity_tags },
       }
     : emptyWish()
 }
 async function save() {
+  if (topicEditor.value?.finish() === false) return
   if (imagesBusy.value) {
     error.value = '请等待图片上传完成，或移除失败图片。'
     return
@@ -297,12 +310,20 @@ async function retryWrite() {
     const status = failure instanceof RequestError ? failure.statusCode || failure.code : 0
     if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
       pendingWrite.value = null
-      cancelEdit()
-      if (status === 409) {
+      if (editing.value && (status === 400 || status === 422)) {
+        error.value = '请核对心愿内容和话题后再保存。'
+      } else if (status === 409) {
+        const draftId = editingId.value
         await load()
-        if (visible.value && epoch === session.getEpoch() && writeId === writeGeneration)
-          error.value = '心愿状态已变化，已重新读取，请确认后手动操作。'
+        if (!visible.value || epoch !== session.getEpoch() || writeId !== writeGeneration) return
+        const latest = items.value.find((item) => item.id === draftId)
+        // 已确认冲突不重放旧命令。本人仍能编辑时沿用输入，下一次保存使用新版本。
+        if (editing.value && latest?.own_content && allowed(latest, 'putWishesIdContent'))
+          editingWish.value = latest
+        else cancelEdit()
+        error.value = '心愿状态已变化，已重新读取，请确认后手动操作。'
       } else {
+        cancelEdit()
         items.value = []
         cursor.value = null
         error.value = '当前无法完成操作，请刷新资格和心愿状态。'
@@ -369,6 +390,7 @@ function leave() {
     return
   }
   entryGeneration++
+  storyWall.value?.hide()
   visible.value = false
   clearProjection()
 }
@@ -407,8 +429,18 @@ async function show(query?: Record<string, string | undefined>) {
       return
     }
   }
+  if (wall.value) {
+    storyWall.value?.show()
+    return
+  }
   await load()
   if (!visible.value || entry !== entryGeneration) return
+  await restoreHashtagOrigin(
+    'wish',
+    () => items.value.length,
+    () => cursor.value,
+    () => load(true),
+  )
   if (requestedEdit.value) {
     const editId = requestedEdit.value
     requestedEdit.value = ''
@@ -498,7 +530,7 @@ useLoginRefresh(() => load())
         我的心愿
       </button>
     </view>
-    <StoryWall v-if="wall && visible" ref="storyWall" />
+    <StoryWall v-if="wall" ref="storyWall" />
     <AppNotice :message="!wall ? error : ''" :kind="pendingWrite ? 'uncertain' : 'error'" />
     <button
       v-if="pendingWrite && !wall"
@@ -510,42 +542,41 @@ useLoginRefresh(() => load())
       使用原请求重试
     </button>
     <view v-if="editing && !wall" class="ui-section wish-editor">
-      <text class="ui-label">心愿标题</text>
-      <input
-        v-model="form.title"
-        class="ui-input"
+      <EditorHashtagPreview
+        ref="topicEditor"
+        v-model:title="form.title"
+        v-model:body="form.body"
+        v-model:topics="form.topics"
+        v-model:title-topics="form.title_topics"
+        id-prefix="wish"
+        title-label="心愿标题"
+        body-label="心愿正文"
+        title-placeholder="给心愿起个标题（最多40个字）"
+        body-placeholder="写下你的文字心愿（最多 500 个字）"
+        :body-limit="500"
         :disabled="commandLocked"
-        placeholder="给心愿起个标题（最多40个字）"
-        :maxlength="40"
-      />
-      <picker
-        class="ui-picker"
-        :disabled="commandLocked"
-        :range="categories.map((item) => item.label)"
-        :value="categories.findIndex((item) => item.value === form.category)"
-        @change="runPageAction(() => selectFormOption('category', $event))"
-        ><view
-          >分类：{{ categories.find((item) => item.value === form.category)?.label }}</view
-        ></picker
       >
-      <picker
-        class="ui-picker"
-        :disabled="commandLocked"
-        :range="campuses.map((item) => item.label)"
-        :value="campuses.findIndex((item) => item.value === form.campus)"
-        @change="runPageAction(() => selectFormOption('campus', $event))"
-        ><view>校区：{{ campuses.find((item) => item.value === form.campus)?.label }}</view></picker
-      >
-      <text class="ui-label">心愿正文</text>
-      <textarea
-        v-model="form.body"
-        class="ui-textarea"
-        :disabled="commandLocked"
-        placeholder-class="field-placeholder"
-        :maxlength="-1"
-        placeholder="写下你的文字心愿（最多 500 个字）"
-      />
-      <text class="ui-copy">{{ Array.from(form.body).length }}/500</text>
+        <picker
+          class="ui-picker"
+          :disabled="commandLocked"
+          :range="categories.map((item) => item.label)"
+          :value="categories.findIndex((item) => item.value === form.category)"
+          @change="runPageAction(() => selectFormOption('category', $event))"
+          ><view
+            >分类：{{ categories.find((item) => item.value === form.category)?.label }}</view
+          ></picker
+        >
+        <picker
+          class="ui-picker"
+          :disabled="commandLocked"
+          :range="campuses.map((item) => item.label)"
+          :value="campuses.findIndex((item) => item.value === form.campus)"
+          @change="runPageAction(() => selectFormOption('campus', $event))"
+          ><view
+            >校区：{{ campuses.find((item) => item.value === form.campus)?.label }}</view
+          ></picker
+        >
+      </EditorHashtagPreview>
       <WishImageEditor
         :model-value="form.image_ids ?? []"
         :disabled="commandLocked"
@@ -689,7 +720,13 @@ useLoginRefresh(() => load())
         ><text class="ui-copy">换个分类看看，或写下自己的期待。</text></view
       >
       <view v-for="wish in rows" :key="wish.id" :class="{ 'ui-section': own }">
-        <WishPreview :wish="wish" :own="own" @support-change="sort === 'support' && load()" />
+        <WishPreview
+          :wish="wish"
+          :own="own"
+          :topic-feed="!own && !config.useMock"
+          :range="items.length"
+          @support-change="sort === 'support' && load()"
+        />
         <text v-if="own && wish.review_result?.decision === 'rejected'" class="ui-copy"
           >你发布的内容含有违规信息</text
         >

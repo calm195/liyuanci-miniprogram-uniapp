@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DetailTopics from '@/components/DetailTopics.vue'
+import { articleTopics } from '@/utils/hashtags'
 import { useLogin } from '@/composables/use-login'
 const { requestLogin } = useLogin()
 import { openMainPage } from '@/utils/navigation'
@@ -36,7 +38,7 @@ import { canWishAction } from '@/utils/actions'
 import { canApplyToWish } from '@/utils/application'
 import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
-import { wishStateLabels } from '@/utils/wish'
+import { wishStateLabels, wishContentNotice } from '@/utils/wish'
 import { displayTime } from '@/utils/time'
 import { resolveShare } from '@/api/stories'
 import { isPublicContent } from '@/utils/story'
@@ -95,6 +97,21 @@ const content = computed(() => {
   if (value.participant) return value.participant
   return value.current_state === 'published' ? value.public || null : null
 })
+// 作者/参与人若在查看未公开版本，正文里的井号不生成公开发现入口。
+const linkTags = computed(() => {
+  const projection = currentWish.value?.public
+  return (
+    !sharedEntry.value &&
+    !!projection &&
+    currentWish.value?.current_state === 'published' &&
+    projection.title === content.value?.title &&
+    projection.body === content.value?.body &&
+    JSON.stringify(projection.topics) === JSON.stringify(content.value?.topics)
+  )
+})
+const article = computed(() =>
+  articleTopics(content.value?.title || '', content.value?.body || '', content.value?.topics),
+)
 const detailImages = computed(() =>
   currentWish.value?.own_content
     ? (currentWish.value.images ?? [])
@@ -117,6 +134,9 @@ const publicContent = computed(() => {
       : null)
   )
 })
+const publicNotice = computed(() =>
+  wishContentNotice(content.value, publicContent.value, currentWish.value?.content_version),
+)
 const sharedActions = computed(
   () =>
     sharedEntry.value &&
@@ -716,10 +736,13 @@ onPullDownRefresh(async () => {
               wishStateLabels[currentWish.current_state] || '未知状态'
             }}</text>
           </view>
-          <text class="content-text wish-detail-title">{{
-            content.title || (sharedEntry ? '公开心愿' : '未命名心愿')
-          }}</text>
-          <text class="content-text whitespace-pre-wrap break-words">{{ content.body }}</text>
+          <view class="content-text wish-detail-title">{{
+            article.title || (sharedEntry ? '公开心愿' : '未命名心愿')
+          }}</view>
+          <view v-if="article.body" class="content-text whitespace-pre-wrap break-words">{{
+            article.body
+          }}</view>
+          <DetailTopics :tags="article.tags" :active="linkTags" />
           <WishImages v-if="detailImages.length" :images="detailImages" :wish-id="currentWish.id" />
           <view class="article-meta">
             <text v-if="content.category" class="content-text">{{
@@ -744,7 +767,7 @@ onPullDownRefresh(async () => {
             }}</text
           >
 
-          <text v-if="publicContent?.school_related" class="content-text">未经证实</text>
+          <text v-if="publicNotice" class="content-text">{{ publicNotice }}</text>
           <text v-if="currentWish.expires_at" class="content-text detail-time"
             >截止时间（北京时间）{{ displayTime(currentWish.expires_at) }}</text
           >

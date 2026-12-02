@@ -1,3 +1,4 @@
+import { articleTopics } from '../src/utils/hashtags.ts'
 import { contentSearchParams } from '../src/utils/content-search.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -75,7 +76,7 @@ async function setup(page: string, query: Record<string, string> = {}) {
   )
   const exports =
     page === 'story-editor'
-      ? 'id,wish,currentWish,body,busy,writing,error,notice,load,act,allowed'
+      ? 'id,wish,currentWish,body,topics,inheritedTopics,pending,busy,writing,error,notice,load,act,allowed'
       : 'id,rows,cursor,busy,error,load,show,leave,openStory'
   let confirm = true
   let modal: (() => void) | undefined
@@ -103,6 +104,7 @@ async function setup(page: string, query: Record<string, string> = {}) {
     session: { getEpoch: () => epoch, getToken: () => 'synthetic-token' },
     ...api,
     getWish: (id: string) => request({ url: `/wishes/${id}` }),
+    articleTopics,
     canStoryAction,
     isPublicContent,
     RequestError,
@@ -206,11 +208,16 @@ test('REQ-007/015：实际页面首次提交用wish_expected_version，202后重
     }
   })
   s.runtime.body.value = '  合成新故事😀  '
+  s.runtime.topics.value = ['#练琴']
   await s.runtime.act('submit')
   const writes = s.calls.filter((i) => i.method)
   assert.equal(writes.length, 1)
   assert.equal(writes[0].url, `/wishes/${wish.id}/stories`)
-  assert.deepEqual(writes[0].data, { body: '  合成新故事😀  ', wish_expected_version: 17 })
+  assert.deepEqual(writes[0].data, {
+    body: '  合成新故事😀  ',
+    topics: ['#练琴'],
+    wish_expected_version: 17,
+  })
   assert.ok(writes[0].header?.['Idempotency-Key'])
   assert.equal(s.runtime.currentWish.value.current_state, 'fulfilled')
   assert.equal(s.runtime.currentWish.value.story_review_result.decision, 'pending')
@@ -222,6 +229,8 @@ test('REQ-007/015：实际页面新版本与撤回使用心愿聚合版本，撤
   let state: WishResult = {
     ...wish,
     version: 21,
+    story_topics: ['#练琴'],
+    inherited_topics: ['#伙伴'],
     current_state: 'fulfilled',
     allowed_actions: ['putWishesIdStory', 'postWishesIdStoryWithdraw'],
     story_review_result: { decision: 'approved', content_version: 4 },
@@ -246,13 +255,15 @@ test('REQ-007/015：实际页面新版本与撤回使用心愿聚合版本，撤
     return state
   })
   await s.runtime.load()
+  assert.deepEqual(s.runtime.topics.value, ['#练琴'])
+  assert.deepEqual(s.runtime.inheritedTopics.value, ['#伙伴'])
   s.runtime.body.value = '替换全文'
   await s.runtime.act('update')
   await s.runtime.act('withdraw')
   const writes = s.calls.filter((i) => i.method)
   assert.deepEqual(
     writes.map((i) => i.data),
-    [{ body: '替换全文', expected_version: 21 }, { expected_version: 22 }],
+    [{ body: '替换全文', topics: ['#练琴'], expected_version: 21 }, { expected_version: 22 }],
   )
   assert.deepEqual(
     writes.map((i) => [i.method, i.url]),
@@ -473,4 +484,24 @@ test('故事页注册原生分享，扫码打开时忽略额外目标参数并�
   hide()
   assert.equal(contentForShare(), null)
   assert.deepEqual(calls, ['show', 'hide'])
+})
+
+test('故事网络结果不明时先读状态，保留正文与话题，由本人使用相同版本和幂等键重试', async () => {
+  const s = await setup('story-editor', { wishId: wish.id })
+  let requests = 0
+  s.setTransport(async (input) => {
+    if (!input.method) return structuredClone(wish)
+    if (++requests === 1) throw new Error('断网')
+    return { id: wish.id, status: 'pending_review', wish_state: 'fulfilled' }
+  })
+  s.runtime.body.value = '合成新故事'
+  s.runtime.topics.value = ['＃复习', '#图书馆']
+  await s.runtime.act('submit')
+  assert.equal(requests, 1)
+  assert.deepEqual(s.runtime.topics.value, ['＃复习', '#图书馆'])
+  assert.ok(s.runtime.pending.value)
+  await s.runtime.act('submit', true)
+  const writes = s.calls.filter((i) => i.method)
+  assert.equal(requests, 2)
+  assert.deepEqual(writes[0], writes[1])
 })

@@ -1,3 +1,4 @@
+import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listWhisperPosts } from '@/api/whispers'
@@ -59,8 +60,15 @@ export function useWhisperFeed(limit = 20) {
     () => load(),
   )
   page.onRefresh(() => load())
-  onShow(() => {
-    void load()
+  onShow(async () => {
+    await load()
+    if (ready.value && limit !== 1)
+      await restoreHashtagOrigin(
+        'whisper',
+        () => items.value.length,
+        () => cursor.value,
+        () => load(true),
+      )
   })
   useLoginRefresh(() => load())
   return { ...page, items, cursor, ready, keyword, sort, load, search, hug }

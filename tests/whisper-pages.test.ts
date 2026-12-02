@@ -30,6 +30,44 @@ test('REQ-009：保存只创建草稿，提交单独授权，更新取本人版�
   assert.match(r.page.notice.value, /扫描中/)
   assert.equal(s.calls.find((x) => x.url.endsWith('/submit'))!.data?.expected_version, 10)
 })
+test('悄悄话仅改话题也须先保存；失败重试同一组话题与原键，回读恢复首次写法及标题来源', async () => {
+  const s = await setup('editor')
+  const r = s.runtime
+  r.title.value = '合成标题'
+  r.body.value = '合成正文'
+  r.topics.value = ['＃ＡＩ', '#自习']
+  r.titleTopics.value = ['＃ＡＩ']
+  await r.save()
+  assert.deepEqual(r.record.value.topics, ['＃ＡＩ', '#自习'])
+  assert.equal(r.changed.value, false)
+  r.topics.value = ['#自习']
+  r.titleTopics.value = []
+  assert.equal(r.changed.value, true)
+  await r.submit()
+  assert.equal(
+    s.calls.some((call) => call.url.endsWith('/submit')),
+    false,
+  )
+  const transport = s.defaultTransport()
+  let fail = true
+  s.transport(async (input) => {
+    if (input.method === 'PUT' && fail) {
+      fail = false
+      throw new RequestError('断网', -1)
+    }
+    return transport(input)
+  })
+  await r.save()
+  assert.ok(r.page.retryReady.value)
+  r.topics.value.push('#未发出')
+  await r.page.retry()
+  const writes = s.calls.filter((call) => call.method === 'PUT')
+  assert.equal(writes.length, 2)
+  assert.deepEqual(writes[0], writes[1])
+  await r.load()
+  assert.deepEqual(r.topics.value, ['#自习'])
+  assert.deepEqual(r.titleTopics.value, [])
+})
 test('REQ-009：500码点通过，501／全空白／孤立代理项不发送；游客与未授权不发帖', async () => {
   const s = await setup('editor')
   s.runtime.title.value = '合成标题'

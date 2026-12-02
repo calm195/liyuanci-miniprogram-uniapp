@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
+import { articleTopics } from '@/utils/hashtags'
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { config } from '@/config'
 import { session } from '@/utils/session'
@@ -108,8 +110,9 @@ async function search(value: string, order: ContentSort) {
   clear()
   await load()
 }
+const storyUrl = (storyId: string) => `/pages/stories/index?id=${encodeURIComponent(storyId)}`
 function openStory(storyId: string) {
-  uni.navigateTo({ url: `/pages/stories/index?id=${encodeURIComponent(storyId)}` })
+  uni.navigateTo({ url: storyUrl(storyId) })
 }
 function leave() {
   visible = false
@@ -136,9 +139,17 @@ watch(
   (content) => emit('shareContent', content),
   { flush: 'sync' },
 )
-function show() {
+async function show() {
+  if (visible) return
   visible = true
-  void load()
+  await load()
+  if (visible && !detail.value)
+    await restoreHashtagOrigin(
+      'story',
+      () => items.value.length,
+      () => cursor.value,
+      () => load(true),
+    )
 }
 onMounted(show)
 onUnmounted(leave)
@@ -155,8 +166,28 @@ defineExpose({ refresh: load, show, hide: leave })
     />
     <text v-if="busy && !rows.length" class="wall-state">正在加载故事…</text>
     <view v-for="content in rows" :key="content.id" class="story-card">
-      <text v-if="content.title" class="story-title">{{ content.title }}</text>
-      <PublicContent :content="content" kind="story" :compact="!detail" :read-only="readOnly">
+      <navigator
+        v-if="!detail && !readOnly && content.title"
+        class="story-title"
+        hover-class="tap-feedback"
+        :url="storyUrl(content.id)"
+        >{{
+          articleTopics(content.title, '', content.topics, content.inherited_topics).title ||
+          '还愿故事'
+        }}</navigator
+      >
+      <view v-else-if="content.title" class="story-title">{{
+        articleTopics(content.title, '', content.topics, content.inherited_topics).title ||
+        '还愿故事'
+      }}</view>
+      <PublicContent
+        :content="content"
+        kind="story"
+        :compact="!detail"
+        :preview-url="!detail && !readOnly ? storyUrl(content.id) : undefined"
+        :read-only="readOnly"
+        :range="items.length"
+      >
         <template #actions>
           <ShareActions
             v-if="

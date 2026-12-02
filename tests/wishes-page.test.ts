@@ -1,3 +1,4 @@
+import { editableArticle } from '../src/utils/topic-editor.ts'
 import { contentSafetyMessage } from '../src/utils/content-safety.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -98,6 +99,7 @@ async function setup() {
   Object.assign(globalThis, {
     __wishPage: {
       ...api,
+      restoreHashtagOrigin: async () => {},
       config,
       useLoginRefresh: () => {},
       useUserStore: () => user,
@@ -112,6 +114,7 @@ async function setup() {
       campuses,
       rewards,
       genders,
+      editableArticle,
       emptyWish,
       validateWish,
       wishStateLabels,
@@ -125,7 +128,7 @@ async function setup() {
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const names =
-    'useLoginRefresh, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
+    'restoreHashtagOrigin, useLoginRefresh, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
   const page = await moduleFrom(
     `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { own, load, search, items, edit, save, act, form, selectFormOption, error, editing, writing, rows, category, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking };`,
   )
@@ -437,6 +440,8 @@ test('心愿保存超时保留照片草稿，原样重试正文、资源版本�
   s.config.wishWritesReady = true
   s.page.edit(s.page.items.value[0])
   s.page.form.value.image_ids = ['image-a', 'image-b']
+  s.page.form.value.topics = ['＃图书馆', '#复习']
+  s.page.form.value.title_topics = ['＃图书馆']
   s.page.form.value.identity_tags = { campus: 'wushan' }
   s.setCommand(async () => {
     throw new Error('timeout')
@@ -447,13 +452,34 @@ test('心愿保存超时保留照片草稿，原样重试正文、资源版本�
   assert.ok(s.page.pendingWrite.value)
   s.page.form.value.body = '不能替换已发出的正文'
   s.page.form.value.image_ids.push('image-c')
+  s.page.form.value.topics.push('#未发出')
   await s.page.save()
   assert.equal(writes(s.calls).length, 1)
   s.setCommand(async () => sample)
   await s.page.retryWrite()
   assert.deepEqual(writes(s.calls)[0], writes(s.calls)[1])
+  assert.deepEqual(writes(s.calls)[1]?.data?.topics, ['＃图书馆', '#复习'])
   assert.equal(s.page.pendingWrite.value, null)
   assert.equal(s.page.editing.value, false)
+})
+test('本人心愿版本冲突后只读最新权限，保留写好的文字与话题供本人确认', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  s.page.edit(s.page.items.value[0])
+  s.page.form.value.body = '新的合成正文'
+  s.page.form.value.topics = ['#读书']
+  s.setRows([{ ...sample, version: 19 }])
+  s.setCommand(async () => {
+    throw new s.RequestError(409)
+  })
+  await s.page.save()
+  assert.equal(writes(s.calls).length, 1)
+  assert.ok(s.page.editing.value)
+  assert.equal(s.page.form.value.body, '新的合成正文')
+  assert.deepEqual(s.page.form.value.topics, ['#读书'])
+  s.setCommand(async () => sample)
+  await s.page.save()
+  assert.equal(writes(s.calls)[1]?.data?.expected_version, 19)
 })
 test('心愿保存遇到超时状态或限流时保留原请求', async () => {
   for (const status of [408, 429]) {

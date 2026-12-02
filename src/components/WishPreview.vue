@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import HashtagText from '@/components/HashtagText.vue'
+import HashtagChips from '@/components/HashtagChips.vue'
+import { articleTopics } from '@/utils/hashtags'
 import { computed } from 'vue'
 import WishSupportButton from '@/components/WishSupportButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -10,12 +13,32 @@ import WishImages from '@/components/WishImages.vue'
 import { displayTime } from '@/utils/time'
 import { categories, campuses, rewards } from '@/types/wish'
 import type { WishResult } from '@/types/wish'
-import { publicWishBody, ownWishBody, wishStateLabels } from '@/utils/wish'
-const props = defineProps<{ wish: WishResult; own?: boolean; compact?: boolean }>()
+import { publicWishBody, ownWishBody, wishStateLabels, wishContentNotice } from '@/utils/wish'
+const props = defineProps<{
+  wish: WishResult
+  own?: boolean
+  compact?: boolean
+  topicFeed?: boolean
+  range?: number
+}>()
+function openWish() {
+  uni.navigateTo({ url: `/pages/wish-detail/index?id=${encodeURIComponent(props.wish.id)}` })
+}
 const emit = defineEmits<{ supportChange: [] }>()
 const body = computed(() => (props.own ? ownWishBody(props.wish) : publicWishBody(props.wish)))
 const content = computed(() =>
   body.value ? (props.own ? props.wish.own_content || props.wish.public : props.wish.public) : null,
+)
+const publicFeed = computed(() => !!props.topicFeed && !props.own && !!content.value)
+const article = computed(() =>
+  articleTopics(content.value?.title || '', body.value, content.value?.topics),
+)
+const topics = computed(() => (publicFeed.value ? article.value.tags : []))
+const displayedBody = computed(() =>
+  publicFeed.value ? article.value.body : body.value || '内容暂不可查看',
+)
+const contentNotice = computed(() =>
+  wishContentNotice(content.value, props.wish.public, props.wish.content_version),
 )
 const showToolbar = computed(
   () =>
@@ -33,11 +56,7 @@ const author = computed(() =>
 </script>
 <template>
   <view class="wish-preview" :class="{ 'own-preview': own }">
-    <navigator
-      class="wish-preview-link"
-      hover-class="tap-feedback"
-      :url="`/pages/wish-detail/index?id=${encodeURIComponent(wish.id)}`"
-    >
+    <view role="link" class="wish-preview-link" hover-class="tap-feedback" @click="openWish">
       <view class="card-author">
         <ProfileAvatar
           :src="wish.public?.author?.avatar_url"
@@ -56,9 +75,30 @@ const author = computed(() =>
           {{ categories.find((item) => item.value === content?.category)?.label }}
         </text>
       </view>
-      <text v-if="content" class="preview-title">{{ content.title || '未命名心愿' }}</text>
+      <view v-if="content" class="preview-title"
+        ><HashtagText
+          :value="(publicFeed ? article.title : content.title) || '未命名心愿'"
+          :active="!own && !topicFeed"
+          origin="wish"
+          :range="range"
+      /></view>
       <IdentityTags :tags="wish.public?.author?.identity_tags" />
-      <text class="wish-body">{{ body || '内容暂不可查看' }}</text>
+      <view v-if="displayedBody" class="wish-body"
+        ><HashtagText
+          :value="displayedBody"
+          :active="!own && !topicFeed"
+          origin="wish"
+          :range="range"
+      /></view>
+    </view>
+    <HashtagChips
+      v-if="topics.length"
+      :tags="topics"
+      origin="wish"
+      :content-id="wish.id"
+      :range="range"
+    />
+    <view class="wish-preview-link" hover-class="tap-feedback" @click="openWish">
       <WishImages
         v-if="wish.public?.images?.length"
         :images="wish.public.images"
@@ -68,9 +108,7 @@ const author = computed(() =>
       <text v-if="wish.expires_at || wish.public?.expires_at" class="expiry-date"
         >到期 {{ displayTime(wish.expires_at || wish.public?.expires_at || '') }}</text
       >
-      <text v-if="body && wish.public?.school_related" class="notice">{{
-        wish.public.notice_text || '未经证实'
-      }}</text>
+      <text v-if="contentNotice" class="notice">{{ contentNotice }}</text>
       <view v-if="content || !compact" class="card-meta">
         <view v-if="content?.campus" class="meta-item">
           <AppIcon name="pin" :size="28" />
@@ -87,7 +125,7 @@ const author = computed(() =>
         </view>
         <text v-if="!compact" class="wish-link">查看心愿 ›</text>
       </view>
-    </navigator>
+    </view>
     <ContentToolbar v-if="showToolbar">
       <WishSupportButton
         v-if="wish.current_state === 'published' && wish.public?.support_count !== undefined"

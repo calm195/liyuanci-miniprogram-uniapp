@@ -44,6 +44,9 @@ test('热点榜保持服务端顺序，映射详情路由并拒绝过量结果',
   let wishes = [wish, { ...wish, id: 'wish-two' }]
   const post: Record<string, unknown> = {
     ...sample('PublicPost'),
+    school_related: true,
+    notice_text: null,
+    notice_codes: [],
     view_count: 12,
     favorited: false,
   }

@@ -172,7 +172,9 @@ onPullDownRefresh(async () => {
           }}</text>
         </view>
         <text class="ui-text-reset public-content-body">{{ item.content.body }}</text>
-        <text v-if="item.content.school_related" class="ui-text-reset notice">未经证实</text>
+        <text v-if="item.content.notice_text" class="ui-text-reset notice">{{
+          item.content.notice_text
+        }}</text>
         <view class="public-content-footer">
           <ContentStats :comments="item.content.comment_count" :views="item.content.view_count" />
           <text class="ui-text-reset content-action">查看详情 ›</text>

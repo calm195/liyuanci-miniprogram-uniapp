@@ -27,6 +27,9 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     ...(source.includes('export function useLogin')
       ? {}
       : { useLoginRefresh: () => {}, useLogin: () => ({ requestLogin() {} }) }),
+    ...(source.includes('import { restoreHashtagOrigin }')
+      ? { restoreHashtagOrigin: async () => {} }
+      : {}),
     onHide: () => {},
     onUnload: () => {},
     onPullDownRefresh: () => {},

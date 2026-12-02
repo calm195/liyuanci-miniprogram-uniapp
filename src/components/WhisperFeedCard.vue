@@ -3,21 +3,37 @@ import { computed } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ContentStats from '@/components/ContentStats.vue'
 import WhisperContent from '@/components/WhisperContent.vue'
+import HashtagChips from '@/components/HashtagChips.vue'
+import { articleTopics } from '@/utils/hashtags'
 import WhisperHugButton from '@/components/WhisperHugButton.vue'
 import type { PublicPost } from '@/types/whispers'
 
 const props = defineProps<{
   post: PublicPost
   disabled?: boolean
+  range?: number
   hug: (id: string) => Promise<void>
 }>()
 const url = computed(() => `/pages/whispers/detail?id=${encodeURIComponent(props.post.id)}`)
+const topics = computed(
+  () => articleTopics(props.post.title, props.post.body, props.post.topics).tags,
+)
+function openPost() {
+  uni.navigateTo({ url: url.value })
+}
 </script>
 <template>
   <view class="whisper-feed-card">
-    <navigator class="whisper-content-link" hover-class="tap-feedback" :url="url">
+    <view class="whisper-content-link" role="link" hover-class="tap-feedback" @click="openPost">
       <WhisperContent :content="post" preview feed />
-    </navigator>
+    </view>
+    <HashtagChips
+      v-if="topics.length"
+      :tags="topics"
+      origin="whisper"
+      :content-id="post.id"
+      :range="range"
+    />
     <view class="whisper-feed-actions">
       <WhisperHugButton :post="post" :disabled="disabled" :toggle="hug" />
       <navigator class="whisper-feed-action" :url="url">

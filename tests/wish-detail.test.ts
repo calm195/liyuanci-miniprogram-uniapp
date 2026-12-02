@@ -10,7 +10,7 @@ import type { UserInfo } from '../src/types/api.ts'
 import type { WishPublicContent, WishResult } from '../src/types/wish.ts'
 import { shareReference } from '../src/utils/share.ts'
 import { isPublicContent } from '../src/utils/story.ts'
-import { emptyWish, wishStateLabels } from '../src/utils/wish.ts'
+import { emptyWish, wishStateLabels, wishContentNotice } from '../src/utils/wish.ts'
 import { actionRecoveryStore, loadRuntime } from './support/page-runtime.ts'
 
 const sample: WishResult = {
@@ -170,6 +170,7 @@ async function setup(
       campuses,
       rewards,
       wishStateLabels,
+      wishContentNotice,
       onPullDownRefresh: () => {},
       onLoad: (fn: typeof hooks.load) => {
         hooks.load = fn!
@@ -192,7 +193,7 @@ async function setup(
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable };`,
+    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable };`,
   )
   hooks.load!(query)
   hooks.show!()

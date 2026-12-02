@@ -69,6 +69,7 @@ onShareAppMessage((event) => {
           v-for="item in items"
           :key="item.id"
           :post="item"
+          :range="items.length"
           :hug="hug"
           :disabled="busy || writing || retryReady"
         />

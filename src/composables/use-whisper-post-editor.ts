@@ -1,4 +1,5 @@
 import { ref, computed } from 'vue'
+import { editableArticle } from '@/utils/topic-editor'
 import { session } from '@/utils/session'
 import { callWhisper } from '@/api/whispers'
 import { useWhispersStore } from '@/stores/whispers'
@@ -13,6 +14,8 @@ export function useWhisperPostEditor() {
   const record = ref<OwnerPost | null>(null)
   const title = ref('')
   const body = ref('')
+  const topics = ref<string[]>([])
+  const titleTopics = ref<string[]>([])
   const mode = ref<IdentityInput['mode']>('anonymous')
   const tags = ref(whisperTagsDraft())
   const nickname = ref<NicknameState | null>(null)
@@ -22,6 +25,8 @@ export function useWhisperPostEditor() {
     record.value = null
     title.value = ''
     body.value = ''
+    topics.value = []
+    titleTopics.value = []
     mode.value = 'anonymous'
     tags.value = whisperTagsDraft()
     nickname.value = null
@@ -57,11 +62,18 @@ export function useWhisperPostEditor() {
       return saved.dictionary_version !== module.config?.grade_dictionary.version
     return false
   })
+  function savedFields(result: OwnerPost) {
+    if (result.body === null) return editableArticle('', '', [], [])
+    return editableArticle(result.title ?? '', result.body, result.topics, result.title_topics)
+  }
+  const saved = computed(() => (record.value ? savedFields(record.value) : null))
   const changed = computed(
     () =>
       !record.value ||
-      (record.value.title ?? '') !== title.value ||
-      (record.value.body ?? '') !== body.value ||
+      saved.value?.title !== title.value ||
+      saved.value.body !== body.value ||
+      JSON.stringify(saved.value.topics) !== JSON.stringify(topics.value) ||
+      JSON.stringify(saved.value.title_topics) !== JSON.stringify(titleTopics.value) ||
       identityChanged.value ||
       identityConfirmed.value,
   )
@@ -72,8 +84,11 @@ export function useWhisperPostEditor() {
     if (id.value && result.id !== id.value) throw new Error('返回的帖子目标不匹配，请刷新。')
     id.value = result.id
     record.value = result
-    title.value = result.title ?? ''
-    body.value = result.body ?? ''
+    const article = savedFields(result)
+    title.value = article.title
+    body.value = article.body
+    topics.value = article.topics
+    titleTopics.value = article.title_topics
     const identity = result.identity_input
     mode.value = identity?.mode ?? 'anonymous'
     tags.value = whisperTagsDraft(identity)
@@ -97,6 +112,8 @@ export function useWhisperPostEditor() {
     return {
       title: title.value,
       body: body.value,
+      topics: [...topics.value],
+      titleTopics: [...titleTopics.value],
       mode: mode.value,
       tags: { ...tags.value },
       identityConfirmed: identityConfirmed.value,
@@ -105,6 +122,8 @@ export function useWhisperPostEditor() {
   function restoreDraft(draft: ReturnType<typeof draftFields>) {
     title.value = draft.title
     body.value = draft.body
+    topics.value = draft.topics
+    titleTopics.value = draft.titleTopics
     mode.value = draft.mode
     tags.value = draft.tags
     identityConfirmed.value = draft.identityConfirmed
@@ -150,6 +169,8 @@ export function useWhisperPostEditor() {
       const data = {
         title: whisperText(title.value, 1, 40),
         body: whisperText(body.value),
+        topics: [...topics.value],
+        title_topics: [...titleTopics.value],
         identity: identityFor(mode.value, tags.value, module.config, nickname.value),
       }
       if (record.value) {
@@ -186,7 +207,7 @@ export function useWhisperPostEditor() {
   async function submit() {
     if (!record.value || !allowed('whisperPostSubmit') || locked.value) return
     if (changed.value) {
-      error.value = '请先保存当前标题、正文与身份选择，再单独提交审核。'
+      error.value = '请先保存当前标题、正文、话题与身份选择，再单独提交审核。'
       return
     }
     await page.write(
@@ -236,6 +257,8 @@ export function useWhisperPostEditor() {
     record,
     title,
     body,
+    topics,
+    titleTopics,
     mode,
     tags,
     nickname,

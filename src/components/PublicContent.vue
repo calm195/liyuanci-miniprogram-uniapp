@@ -1,19 +1,59 @@
 <script setup lang="ts">
+import DetailTopics from '@/components/DetailTopics.vue'
+import HashtagChips from '@/components/HashtagChips.vue'
+import { computed } from 'vue'
+import { articleTopics } from '@/utils/hashtags'
 import type { WishPublicContent } from '@/types/wish'
 import { campuses, genders } from '@/types/wish'
-defineProps<{
+const props = defineProps<{
   content: WishPublicContent
   kind?: 'wish' | 'story'
   compact?: boolean
+  range?: number
   readOnly?: boolean
+  previewUrl?: string
 }>()
+const storyFeed = computed(
+  () => props.compact && props.kind === 'story' && !props.readOnly && !!props.previewUrl,
+)
+const article = computed(() =>
+  articleTopics(
+    props.content.title || '',
+    props.content.body,
+    props.content.topics,
+    props.content.inherited_topics,
+  ),
+)
+const topics = computed(() => (storyFeed.value ? article.value.tags : []))
+const displayedBody = computed(() =>
+  props.kind === 'story' ? article.value.body : props.content.body,
+)
 </script>
 <template>
   <view class="content">
-    <text class="content-body" :class="{ 'content-preview': compact }">{{ content.body }}</text>
-    <view v-if="content.school_related || content.notice_text" class="content-notices">
-      <text v-if="content.school_related">未经证实</text>
-      <text v-if="content.notice_text">{{ content.notice_text }}</text>
+    <navigator
+      v-if="storyFeed && displayedBody"
+      class="content-body content-preview"
+      hover-class="tap-feedback"
+      :url="previewUrl"
+      >{{ displayedBody }}</navigator
+    >
+    <view
+      v-else-if="!storyFeed && displayedBody"
+      class="content-body"
+      :class="{ 'content-preview': compact }"
+      >{{ displayedBody }}</view
+    >
+    <DetailTopics v-if="kind === 'story' && !compact" :tags="article.tags" :active="!readOnly" />
+    <HashtagChips
+      v-if="topics.length"
+      :tags="topics"
+      origin="story"
+      :content-id="content.id"
+      :range="range"
+    />
+    <view v-if="content.notice_text" class="content-notices">
+      <text>{{ content.notice_text }}</text>
     </view>
     <view v-if="content.author" class="content-meta">
       <navigator

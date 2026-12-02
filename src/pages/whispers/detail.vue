@@ -136,6 +136,7 @@ async function load(more = false) {
       throw new Error('原帖上下文已变化，请刷新重新读取评论。')
     post.value = result
     if (!more && !manage.value) void recordView(result.id)
+    commentsError.value = ''
     try {
       const list = await callWhisper('whisperCommentsList', {
         path: { post_id: id.value },
@@ -148,7 +149,7 @@ async function load(more = false) {
             item.post_id !== result.id || item.parent_content_version !== result.content_version,
         )
       )
-        throw new Error('评论与原帖正文版本不匹配，请刷新。')
+        throw Object.assign(new Error('评论与原帖正文版本不匹配，请刷新。'), { statusCode: 409 })
       if (!more) seen.clear()
       const merged = mergeWhisperPage(more ? comments.value : [], list, previous, seen)
       comments.value = merged.items
@@ -164,8 +165,10 @@ async function load(more = false) {
         [401, 403, 404, 409].includes(Number(failure.statusCode))
       )
         throw failure
-      comments.value = []
-      cursor.value = null
+      if (!more) {
+        comments.value = []
+        cursor.value = null
+      }
       commentsError.value = '评论暂不可读取，请刷新后重试。'
     }
   }, more)
@@ -278,7 +281,7 @@ useLoginRefresh(() => load())
     <view v-else class="whisper-detail">
       <template v-if="post">
         <view class="whisper-detail-card">
-          <WhisperContent :content="post" />
+          <WhisperContent :content="post" linked-tags />
           <view class="post-interactions">
             <WhisperHugButton :post="post" :toggle="hug" :disabled="actionsLocked" />
             <button class="post-action" @click="scrollToComments">
@@ -307,7 +310,7 @@ useLoginRefresh(() => load())
             :error="commentsError"
             :open-comment="openComment"
             :load-more="() => load(true)"
-            :reload="() => load()"
+            :reload="() => load(!!cursor)"
             :block="block"
           />
         </view>

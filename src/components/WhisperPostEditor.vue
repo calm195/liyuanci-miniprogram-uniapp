@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
 import WhisperIdentity from '@/components/WhisperIdentity.vue'
 import { useUserStore } from '@/stores/user'
 import { whisperStates } from '@/utils/whisper-content'
@@ -11,6 +13,8 @@ const {
   id,
   title,
   body,
+  topics,
+  titleTopics,
   mode,
   tags,
   nickname,
@@ -32,7 +36,13 @@ const {
   withdraw,
   commentsSetting,
 } = props.editor
+const topicEditor = ref<{ finish: () => boolean } | null>(null)
+const editingTopic = ref(false)
+async function submitPost() {
+  if (topicEditor.value?.finish() !== false) await submit()
+}
 async function saveDraft() {
+  if (topicEditor.value?.finish() === false) return
   if (!changed.value || locked.value) return
   if (record.value?.status === 'published' && !identityNeedsConfirmation.value) {
     const confirmed = await new Promise<boolean>((resolve) =>
@@ -70,28 +80,19 @@ async function saveDraft() {
       >学生认证</navigator
     >
     <view v-if="canSave" class="editor-fields">
-      <label for="whisper-title" class="editor-label">标题</label>
-      <input
-        id="whisper-title"
-        v-model="title"
-        class="ui-input"
-        :maxlength="-1"
+      <EditorHashtagPreview
+        ref="topicEditor"
+        v-model:title="title"
+        v-model:body="body"
+        v-model:topics="topics"
+        v-model:title-topics="titleTopics"
+        id-prefix="whisper"
+        title-placeholder="给心事起个名字"
+        body-placeholder="写下想说的话"
+        :body-limit="500"
         :disabled="locked"
-        placeholder="给心事起个名字"
-        placeholder-class="field-placeholder"
+        @editing-change="editingTopic = $event"
       />
-      <text class="editor-count">{{ Array.from(title).length }} / 40</text>
-      <label for="whisper-body" class="editor-label">正文</label>
-      <textarea
-        id="whisper-body"
-        v-model="body"
-        class="ui-textarea"
-        :maxlength="-1"
-        :disabled="locked"
-        placeholder="写下想说的话"
-        placeholder-class="field-placeholder"
-      />
-      <text class="editor-count">{{ Array.from(body).length }} / 500</text>
     </view>
     <text v-else-if="record?.body" class="ui-copy whitespace-pre-wrap">{{ record.body }}</text>
     <WhisperIdentity
@@ -118,7 +119,7 @@ async function saveDraft() {
     <button
       v-if="canSave"
       class="ui-button ui-button-primary"
-      :disabled="locked || !changed || identityNeedsConfirmation"
+      :disabled="locked || (!changed && !editingTopic) || identityNeedsConfirmation"
       :loading="isPageActionPending('whisper-save-draft')"
       @click="runPageAction(saveDraft, 'whisper-save-draft')"
     >
@@ -130,7 +131,7 @@ async function saveDraft() {
       class="ui-button"
       :disabled="locked"
       :loading="isPageActionPending('pages-whispers-editor-button-3')"
-      @click="runPageAction(submit, 'pages-whispers-editor-button-3')"
+      @click="runPageAction(submitPost, 'pages-whispers-editor-button-3')"
     >
       提交审核
     </button>
@@ -183,29 +184,10 @@ async function saveDraft() {
   border-radius: 34rpx;
   background: var(--theme-surface);
 }
-.editor-label {
-  color: var(--theme-ink);
-  font-size: 29rpx;
-  font-weight: 650;
-}
-.editor-fields input,
-.editor-fields textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-}
-.editor-fields textarea {
-  min-height: 210rpx;
-}
-.editor-count,
 .editor-status {
   margin: 0;
   color: var(--theme-muted);
   font-size: 25rpx;
   line-height: 1.5;
-}
-.editor-count {
-  align-self: flex-end;
 }
 </style>

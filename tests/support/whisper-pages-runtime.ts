@@ -1,3 +1,4 @@
+import { editableArticle } from '../../src/utils/topic-editor.ts'
 import { pageTicket } from '../../src/utils/page-scope.ts'
 import { readFileSync } from 'node:fs'
 import { reactive } from 'vue'
@@ -149,6 +150,12 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
         version: owner.version + 1,
         title: String(input.data?.title ?? '未命名悄悄话'),
         body: String(input.data?.body),
+        ...(input.data?.topics
+          ? {
+              topics: structuredClone(input.data.topics),
+              title_topics: structuredClone(input.data.title_topics),
+            }
+          : {}),
         identity_input: input.data?.identity as { mode: string },
       }
       return structuredClone(owner)
@@ -160,6 +167,12 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
           version: owner.version + 1,
           title: String(input.data?.title ?? '未命名悄悄话'),
           body: String(input.data?.body),
+          ...(input.data?.topics
+            ? {
+                topics: structuredClone(input.data.topics),
+                title_topics: structuredClone(input.data.title_topics),
+              }
+            : {}),
           identity_input: input.data?.identity as { mode: string },
         }
       return structuredClone(owner)
@@ -288,6 +301,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     {
       ...api,
       ...content,
+      editableArticle,
       session,
       useWhispersStore: () => module,
       useWhisperPage: controller.useWhisperPage,
@@ -362,7 +376,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     'capsules/create': 'body,date,time,second,accepted,receipt,canCreate,load,submit,page',
     'capsules/detail': 'id,record,allowed,load,command,page',
     editor:
-      'id,record,title,body,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,withdraw,commentsSetting,page',
+      'id,record,title,body,topics,titleTopics,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,withdraw,commentsSetting,page',
     nickname: 'state,label,canSave,load,save,page',
     mine: 'posts,cursor,ready,load,page',
     settings:
