@@ -37,6 +37,36 @@ whisperSchemas.PublicPost = {
     favorited: { type: 'boolean' },
   },
 }
+for (const name of ['PostCreate', 'PostUpdate', 'OwnerPost', 'PublicPost']) {
+  const schema = whisperSchemas[name]!
+  const topics: Schema = {
+    type: 'array',
+    items: { type: 'string', pattern: '^[#＃][\\p{L}\\p{N}_]{1,20}$' },
+  }
+  whisperSchemas[name] = {
+    ...schema,
+    properties: { ...schema.properties, topics, title_topics: topics },
+  }
+}
+// 当版人工审核通过后仍可属于涉校内容；展示码与文案必须同时存在或同时为空。
+const publicNotice: Schema = {
+  oneOf: [
+    { properties: { notice_codes: { maxItems: 0 }, notice_text: { type: 'null' } } },
+    {
+      properties: {
+        school_related: { const: true },
+        notice_codes: { minItems: 1, maxItems: 1, items: { const: 'UNVERIFIED_SCHOOL' } },
+        notice_text: { const: '未经证实' },
+      },
+    },
+  ],
+}
+for (const name of ['PublicPost', 'PublicComment']) {
+  const schema = whisperSchemas[name]!
+  schema.allOf = schema.allOf?.map((rule) =>
+    rule.if?.properties?.school_related ? publicNotice : rule,
+  )
+}
 whisperSchemas.Tags = {
   ...baseSchemas.Tags,
   required: [],

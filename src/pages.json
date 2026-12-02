@@ -9,6 +9,10 @@
       }
     },
     {
+      "path": "pages/hashtags/index",
+      "style": { "navigationBarTitleText": "话题", "enablePullDownRefresh": true }
+    },
+    {
       "path": "pages/hot-content/index",
       "style": {
         "navigationBarTitleText": "本周热点",

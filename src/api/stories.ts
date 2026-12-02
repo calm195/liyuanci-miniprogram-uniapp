@@ -13,14 +13,22 @@ export function listStories(cursor?: string, search: ContentSearch = {}) {
 }
 export const getStory = (id: string, auth = true) =>
   request<WishPublicContent>({ url: `/stories/${encodeURIComponent(id)}`, auth, publicRead: auth })
-export function writeStory(wish: WishResult, body: string, update: boolean, key: string) {
+export function writeStory(
+  wish: WishResult,
+  body: string,
+  update: boolean,
+  key: string,
+  topics?: string[],
+) {
   return request<StoryAccepted>({
     url: `/wishes/${encodeURIComponent(wish.id)}/${update ? 'story' : 'stories'}`,
     method: update ? 'PUT' : 'POST',
     // 两类写入都使用心愿聚合版本，不使用审核结果中的故事内容版本。
-    data: update
-      ? { body, expected_version: wish.version }
-      : { body, wish_expected_version: wish.version },
+    data: {
+      body,
+      ...(topics !== undefined ? { topics } : {}),
+      ...(update ? { expected_version: wish.version } : { wish_expected_version: wish.version }),
+    },
     header: { 'Idempotency-Key': key },
   })
 }

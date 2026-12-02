@@ -146,6 +146,8 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         timeout: options.timeout ?? 15000,
         header: {
           'X-Wish-Identity-Version': '2',
+          'X-Content-Notice-Version': '2',
+          'X-Content-Topics-Version': '2',
           ...(options.filePath ? {} : { 'Content-Type': 'application/json' }),
           ...options.header,
           ...(options.auth !== false && token ? { Authorization: `Bearer ${token}` } : {}),

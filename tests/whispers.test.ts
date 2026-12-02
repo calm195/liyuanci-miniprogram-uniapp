@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { session } from '../src/utils/session.ts'
 import { whisperOperations, whisperSchemas, whisperWrites } from '../src/utils/whispers-contract.ts'
+import { whisperSchemas as activeSchemas } from '../src/utils/whispers-contract-extensions.ts'
 import { matchesSchema } from '../src/utils/whispers-schema.ts'
 import { loadRuntime, settle } from './support/page-runtime.ts'
 import { whispersRuntime, WhisperTestError } from './support/whispers-runtime.ts'
@@ -96,6 +97,42 @@ test('REQ-009/010/011/014/018：固定契约32个学生端操作与正式正反�
       assert.equal(calls, 1)
     }
     await assert.rejects(api.callWhisper(operation, { ...input, unexpected: true }))
+  }
+})
+test('当前悄悄话和暖评校验接受人工审核后的涉校内容，拒绝码和文案矛盾', async () => {
+  for (const name of ['PublicPost', 'PublicComment']) {
+    const original = sample(name)
+    const accepts = (school_related: boolean, notice_codes: string[], notice_text: string | null) =>
+      matchesSchema(
+        activeSchemas[name]!,
+        { ...original, school_related, notice_codes, notice_text },
+        activeSchemas,
+      )
+    assert.equal(accepts(false, [], null), true)
+    assert.equal(accepts(true, [], null), true)
+    assert.equal(accepts(true, ['UNVERIFIED_SCHOOL'], '未经证实'), true)
+    assert.equal(accepts(false, ['UNVERIFIED_SCHOOL'], '未经证实'), false)
+    assert.equal(accepts(true, [], '未经证实'), false)
+    assert.equal(accepts(true, ['UNVERIFIED_SCHOOL'], null), false)
+    assert.equal(accepts(true, ['UNVERIFIED_SCHOOL', 'UNVERIFIED_SCHOOL'], '未经证实'), false)
+    assert.equal(accepts(true, ['UNKNOWN'], '未经证实'), false)
+    assert.equal(accepts(true, [], ''), false)
+    const reviewed = { ...original, school_related: true, notice_codes: [], notice_text: null }
+    const page = { items: [reviewed], next_cursor: null }
+    const api = await whispersRuntime(async () => page, session)
+    if (name === 'PublicPost') {
+      assert.deepEqual(await api.callWhisper('whisperPostsList', {}), page)
+      const detail = await whispersRuntime(async () => reviewed, session)
+      assert.deepEqual(
+        await detail.callWhisper('whisperPostGet', { path: { post_id: original.id } }),
+        reviewed,
+      )
+    } else {
+      assert.deepEqual(
+        await api.callWhisper('whisperCommentsList', { path: { post_id: original.post_id } }),
+        page,
+      )
+    }
   }
 })
 test('REQ-009/011/018：500码点、不规范化、未知字段枚举、私密屏障和锁定泄漏拒绝', () => {

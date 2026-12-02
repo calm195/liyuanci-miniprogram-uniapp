@@ -158,6 +158,7 @@ test('公开读取可从并发会话过期恢复，游客请求与账号切换�
     assert.equal(session.getToken(), '')
     for (const retry of requests.slice(2)) {
       assert.equal(retry.header.Authorization, undefined)
+      assert.equal(retry.header['X-Content-Notice-Version'], '2')
       retry.success(success)
     }
     assert.deepEqual(await Promise.all([list, detail]), ['公开内容', '公开内容'])
@@ -523,6 +524,8 @@ test('头像上传的本人版本作为 multipart 文本字段发送', async () 
   assert.deepEqual(upload.formData, { expected_version: '19' })
   assert.deepEqual(upload.header, {
     'X-Wish-Identity-Version': '2',
+    'X-Content-Notice-Version': '2',
+    'X-Content-Topics-Version': '2',
     Authorization: 'Bearer synthetic-avatar-token',
     'Idempotency-Key': 'synthetic-avatar-key',
   })

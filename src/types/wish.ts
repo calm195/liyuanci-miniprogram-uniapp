@@ -48,6 +48,8 @@ export interface WishImage {
   url: string
 }
 export interface WishInput {
+  topics?: string[]
+  title_topics?: string[]
   image_ids?: string[]
   identity_mode?: 'named' | 'semi'
   title: string
@@ -64,6 +66,8 @@ export interface WishSupport {
   supported: boolean
 }
 export interface WishResult {
+  story_topics?: string[]
+  inherited_topics?: string[]
   is_owner?: boolean
   comments_open?: boolean
   comments_epoch?: number
@@ -102,6 +106,9 @@ export interface WishResult {
   }
 }
 export interface WishPublicContent extends Partial<WishSupport> {
+  topics?: string[]
+  title_topics?: string[]
+  inherited_topics?: string[]
   is_owner?: boolean
   images?: WishImage[]
   identity_mode?: 'named' | 'semi'

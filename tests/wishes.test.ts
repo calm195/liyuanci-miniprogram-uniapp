@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import ts from 'typescript'
-import { emptyWish, validateWish, publicWishBody, ownWishBody } from '../src/utils/wish.ts'
+import {
+  emptyWish,
+  validateWish,
+  publicWishBody,
+  ownWishBody,
+  wishContentNotice,
+} from '../src/utils/wish.ts'
 import { genders } from '../src/types/wish.ts'
 import type { WishResult, WishInput } from '../src/types/wish.ts'
 
@@ -24,6 +30,27 @@ test('T015 / REQ-003：500 Unicode 码点、默认值、期限和枚举边界', 
   assert.ok(validateWish({ ...input, body: ' \n\t' }))
   assert.ok(validateWish({ ...input, category: 'invalid' as typeof input.category }))
   assert.ok(validateWish({ ...input, campus: 'invalid' as typeof input.campus }))
+})
+test('心愿按当前展示版本的有效通知呈现，涉校分类本身不产生提示', () => {
+  const published = {
+    id: 'wish',
+    body: '公开正文',
+    content_version: 3,
+    school_related: true,
+    notice_codes: [],
+    notice_text: '',
+  }
+  assert.equal(wishContentNotice(published, published), '')
+  const older = {
+    ...published,
+    content_version: 2,
+    notice_codes: ['UNVERIFIED_SCHOOL'],
+    notice_text: '未经证实',
+  }
+  assert.equal(wishContentNotice(older, older), '未经证实')
+  assert.equal(wishContentNotice(emptyWish(), older, 2), '未经证实')
+  assert.equal(wishContentNotice(emptyWish(), older, 3), '')
+  assert.equal(wishContentNotice(null, older, 2), '')
 })
 test('T015 / REQ-008、018：屏障隐藏本人正文，公开列表不从私有投影补位', () => {
   const wish: WishResult = {

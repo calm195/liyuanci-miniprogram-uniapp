@@ -1,10 +1,12 @@
 import { dictionaryLabel } from '../features/dictionaries/catalog.ts'
 import { categories, campuses, rewards, genders } from '../types/wish.ts'
-import type { WishInput, WishResult, WishState } from '../types/wish.ts'
+import type { WishInput, WishPublicContent, WishResult, WishState } from '../types/wish.ts'
 
 export function emptyWish(): WishInput {
   return {
     title: '',
+    topics: [],
+    title_topics: [],
     category: 'help',
     body: '',
     campus: 'any',
@@ -84,4 +86,16 @@ export function publicWishBody(wish: WishResult): string {
 }
 export function ownWishBody(wish: WishResult): string {
   return wish.privacy_review_required ? '' : wish.own_content?.body || wish.public?.body || ''
+}
+
+// 作者可能正在查看更新后的私有稿，只有正文对应的公开版本才能提供展示提示。
+export function wishContentNotice(
+  displayed: WishResult['own_content'] | WishPublicContent | null | undefined,
+  projection: WishPublicContent | null | undefined,
+  currentVersion?: number,
+) {
+  if (!displayed || !projection) return ''
+  return displayed === projection || projection.content_version === currentVersion
+    ? projection.notice_text
+    : ''
 }

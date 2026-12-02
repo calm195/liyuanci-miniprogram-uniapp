@@ -168,6 +168,8 @@ export type OwnerComment = {
 }
 export type OwnerCommentPage = { items: OwnerComment[]; next_cursor: string | null }
 export type OwnerPost = {
+  topics?: string[]
+  title_topics?: string[]
   id: string
   version: number
   content_version: number
@@ -196,8 +198,16 @@ export type OwnerPost = {
   title: string | null
 }
 export type OwnerPostPage = { items: OwnerPost[]; next_cursor: string | null }
-export type PostCreate = { body: string; identity: IdentityInput; title?: string }
+export type PostCreate = {
+  body: string
+  identity: IdentityInput
+  title?: string
+  topics?: string[]
+  title_topics?: string[]
+}
 export type PostUpdate = {
+  topics?: string[]
+  title_topics?: string[]
   expected_version: number
   body: string
   identity: IdentityInput
@@ -230,6 +240,8 @@ export type PublicIdentity = {
   is_author: boolean
 }
 export type PublicPost = {
+  topics?: string[]
+  title_topics?: string[]
   view_count?: number
   favorited?: boolean
   id: string
