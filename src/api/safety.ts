@@ -10,17 +10,18 @@ import type {
 } from '@/types/safety'
 const query = (cursor?: string) =>
   `?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
-export const listReportTypes = (cursor?: string) =>
-  request<SafetyPage<ReportType>>({ url: `/report-types${query(cursor)}` })
+export const listReportTypes = (cursor?: string, silent = false) =>
+  request<SafetyPage<ReportType>>({ url: `/report-types${query(cursor)}`, silent })
 export const listWarnings = (cursor?: string) =>
   request<SafetyPage<Warning>>({ url: `/me/warnings${query(cursor)}` })
 export const listAppeals = (cursor?: string) =>
   request<SafetyPage<Appeal>>({ url: `/me/appeals${query(cursor)}` })
-export const submitReport = (input: ReportInput, key: string) =>
+export const submitReport = (input: ReportInput, key: string, silent = false) =>
   request<SafetyAccepted>({
     url: '/reports',
     method: 'POST',
     data: input,
+    silent,
     header: { 'Idempotency-Key': key },
   })
 export const submitAppeal = (input: AppealInput, key: string) =>

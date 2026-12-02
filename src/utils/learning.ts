@@ -20,6 +20,7 @@ export function resourceContext(
 export function learningLink(
   page:
     | 'course'
+    | 'comments'
     | 'results'
     | 'topic'
     | 'teacher'

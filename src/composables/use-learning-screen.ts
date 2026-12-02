@@ -8,26 +8,59 @@ export function useLearningScreen(
   read: (active: () => boolean) => Promise<void>,
   clear: () => void,
   forget: () => void,
+  afterRead?: () => Promise<void>,
 ) {
   let scrollTop = 0
+  let returnPosition: number | undefined
   let navigation = 0
   const page = useResourcePage(clear, () => {
     scrollTop = 0
+    returnPosition = undefined
     forget()
   })
   onPageScroll((event) => {
     if (page.ready.value) scrollTop = event.scrollTop
   })
+  async function rememberScroll() {
+    const active = page.ticket()
+    const position = await new Promise<number>((resolve) => {
+      uni
+        .createSelectorQuery()
+        .selectViewport()
+        .scrollOffset((viewport) => {
+          const offset = Array.isArray(viewport) ? viewport[0] : viewport
+          resolve(offset?.scrollTop ?? scrollTop)
+        })
+        .exec()
+    })
+    if (active()) returnPosition = position
+  }
   async function reload(resetScroll = false) {
-    if (resetScroll) scrollTop = 0
+    if (resetScroll) {
+      scrollTop = 0
+      returnPosition = undefined
+    }
     const generation = ++navigation
-    const position = scrollTop
+    const position = returnPosition ?? scrollTop
     await page.enter(read, true)
     if (generation !== navigation || !page.ready.value || page.busy.value) return
     const active = page.ticket()
+    if (afterRead) await afterRead()
     await nextTick()
-    if (active() && generation === navigation)
+    if (afterRead && position > 0 && active()) {
+      // 小程序子组件跨视图层更新，等原生视口完成查询后再恢复位置。
+      await new Promise<void>((resolve) => {
+        uni
+          .createSelectorQuery()
+          .selectViewport()
+          .scrollOffset(() => resolve())
+          .exec()
+      })
+    }
+    if (active() && generation === navigation) {
+      returnPosition = undefined
       uni.pageScrollTo({ scrollTop: position, duration: 0 })
+    }
   }
   onShow(() => void reload())
   onPullDownRefresh(async () => {
@@ -44,5 +77,5 @@ export function useLearningScreen(
       page.user.user?.verification === 'verified' &&
       page.user.user.allowed_actions.includes('postLearningApplications'),
   )
-  return { ...page, reload, canApply }
+  return { ...page, reload, canApply, rememberScroll }
 }

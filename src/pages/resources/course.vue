@@ -2,12 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
+import LearningComments from '@/components/LearningComments.vue'
 import LearningPageStatus from '@/components/LearningPageStatus.vue'
 import { getCourse, putStyle } from '@/api/learning'
+import { useLearningComments } from '@/composables/use-learning-comments'
 import { useLearningScreen } from '@/composables/use-learning-screen'
 import { learningLink } from '@/utils/learning'
 import { resourceCommandKey } from '@/utils/resources'
 import { RequestError } from '@/utils/request'
+import { session } from '@/utils/session'
 import { useLearningVotes } from '@/stores/learning-votes'
 import { courseTypes, creditCategories, teachingStyles } from '@/types/learning'
 import type { CourseDetail, TeachingStyle } from '@/types/learning'
@@ -15,6 +18,10 @@ const id = ref(''),
   selected = ref(''),
   course = ref<CourseDetail | null>(null)
 const votes = useLearningVotes()
+declare const wx: {
+  enableAlertBeforeUnload?: (options: { message: string }) => void
+  disableAlertBeforeUnload?: () => void
+}
 let routeOffering = '',
   routeTeacher = ''
 onLoad((query) => {
@@ -26,7 +33,7 @@ const page = useLearningScreen(
   async (active) => {
     const c = await getCourse(id.value)
     if (!active()) return
-    // 先核对链接指定的对象，防止过期链接指向其他教师。页面内的临时选中项可随开课列表刷新。
+    // 固定任课的旧链接不可回退到其他老师。普通课程页保留可用课程，切换时清除原任课草稿。
     const fromRoute = c.offerings.find(
       (o) =>
         (!routeOffering || o.id === routeOffering) &&
@@ -34,17 +41,36 @@ const page = useLearningScreen(
     )
     if ((routeOffering || routeTeacher) && !fromRoute) throw new Error('这条任课记录当前不可查看。')
     course.value = c
-    selected.value = (c.offerings.find((o) => o.id === selected.value) ?? fromRoute)?.id ?? ''
+    const previous = selected.value
+    selected.value = (c.offerings.find((o) => o.id === previous) ?? fromRoute)?.id ?? ''
+    if (previous && previous !== selected.value) notice.value = '原任课记录当前不可查看。'
   },
   () => {
     course.value = null
+    comments.clearView()
   },
   () => {
     selected.value = ''
   },
+  async () => {
+    if (offering.value) await comments.load()
+  },
 )
 const { ready, gate, busy, error, notice, canApply } = page
 const offering = computed(() => course.value?.offerings.find((o) => o.id === selected.value))
+const comments = useLearningComments(selected, page.ticket, () =>
+  [session.getEpoch(), page.user.user?.id, page.user.user?.verification].join(':'),
+)
+// #ifdef MP-WEIXIN
+watch(
+  comments.hasDraft,
+  (present) => {
+    if (present) wx.enableAlertBeforeUnload?.({ message: '授课体验草稿尚未提交，是否放弃并离开？' })
+    else wx.disableAlertBeforeUnload?.()
+  },
+  { flush: 'sync' },
+)
+// #endif
 const pending = computed(() => votes.style[selected.value])
 watch(
   () => votes.styleRefresh,
@@ -68,10 +94,28 @@ watch(
 const gradingLabels = { regular: '平时', exam: '考试', paper: '论文', lab: '实验' }
 const commonKinds = { courseware: '课件', notes: '笔记' } as const,
   examKinds = { midterm_exam: '期中试卷', final_exam: '期末试卷' } as const
-function choose(id: string) {
-  selected.value = id
+async function choose(offeringId: string) {
+  if (offeringId === selected.value) return
+  if (comments.hasDraft.value && !(await comments.guardDraft())) return
+  if (!course.value?.offerings.some((item) => item.id === offeringId)) return
+  selected.value = offeringId
   notice.value = ''
   error.value = ''
+  await comments.load()
+}
+async function openLearning(url: string) {
+  if (!(await comments.guardDraft())) return
+  await uni.navigateTo({ url })
+}
+async function openAllComments() {
+  const current = offering.value
+  if (!current || !(await comments.guardDraft())) return
+  const active = page.ticket()
+  await page.rememberScroll()
+  if (!active() || offering.value?.id !== current.id) return
+  await uni.navigateTo({
+    url: learningLink('comments', { id: current.course_id, offering_id: current.id }),
+  })
 }
 async function vote(target?: TeachingStyle) {
   const item = offering.value
@@ -143,56 +187,78 @@ async function vote(target?: TeachingStyle) {
       :notice="notice"
       @retry="page.reload()"
     /><view v-if="ready && course" class="learning-stack"
-      ><view class="learning-card"
-        ><text class="learning-tag">{{ courseTypes[course.type] }}</text
-        ><text class="learning-title">{{ course.name }}</text
-        ><text class="learning-meta"
-          >学分 · {{ course.credits === null ? '待补充' : course.credits + '分' }}</text
-        >
-        <text v-if="course.type === 'general_elective'" class="learning-meta"
-          >学分类别 ·
-          {{ course.credit_category ? creditCategories[course.credit_category] : '待补充' }}</text
-        >
-        <text class="learning-meta">{{ course.offerings.length }} 位开课教师</text>
-        <navigator
-          v-if="canApply"
-          id="edit-credits"
-          class="ui-link"
-          :url="learningLink('application-form', { type: 'course_credit', course_id: course.id })"
-          >完善学分信息</navigator
+      ><view class="learning-card course-overview"
+        ><image
+          class="course-overview-art"
+          src="/static/illustrations/pavilion.png"
+          mode="aspectFill"
+          aria-hidden="true"
+        /><view class="course-overview-copy"
+          ><text class="learning-tag">{{ courseTypes[course.type] }}</text
+          ><text class="learning-title">{{ course.name }}</text
+          ><text class="learning-meta"
+            >学分 · {{ course.credits === null ? '待补充' : course.credits + '分' }}</text
+          >
+          <text v-if="course.type === 'general_elective'" class="learning-meta"
+            >学分类别 ·
+            {{ course.credit_category ? creditCategories[course.credit_category] : '待补充' }}</text
+          >
+          <text class="learning-meta">{{ course.offerings.length }} 位开课教师</text>
+          <button
+            v-if="canApply"
+            id="edit-credits"
+            class="ui-link"
+            @click="
+              openLearning(
+                learningLink('application-form', { type: 'course_credit', course_id: course.id }),
+              )
+            "
+          >
+            完善学分信息
+          </button></view
         ></view
       >
       <view class="learning-section"
-        ><text class="learning-heading">开课教师</text>
-        <navigator
+        ><view class="course-teachers-heading"
+          ><text class="learning-heading">任课老师</text
+          ><button
+            v-if="offering"
+            id="learning-teacher-profile"
+            class="ui-link"
+            @click="openLearning(learningLink('teacher', { id: offering.teacher_id }))"
+          >
+            教师档案 ›
+          </button></view
+        >
+        <button
           v-if="canApply"
           id="add-offering"
           class="learning-primary"
-          :url="learningLink('application-form', { type: 'offering', course_id: course.id })"
-          >补充任课教师</navigator
+          @click="
+            openLearning(
+              learningLink('application-form', { type: 'offering', course_id: course.id }),
+            )
+          "
+        >
+          补充任课教师</button
+        ><view v-if="course.offerings.length" class="learning-chips course-teachers"
+          ><button
+            v-for="o in course.offerings"
+            :id="'learning-offering-' + o.id"
+            :key="o.id"
+            :aria-pressed="o.id === selected"
+            :class="{ 'is-active': o.id === selected }"
+            :loading="isPageActionPending('learning-offering:' + o.id)"
+            @click="runPageAction(() => choose(o.id), 'learning-offering:' + o.id)"
+          >
+            <text class="course-teacher-name">{{ o.teacher_name }}</text>
+            <text class="learning-meta">{{ o.college_name }}</text>
+          </button></view
         ><template v-if="offering"
-          ><view class="learning-chips"
-            ><button
-              v-for="o in course.offerings"
-              :key="o.id"
-              :aria-pressed="o.id === selected"
-              :class="{ 'is-active': o.id === selected }"
-              :loading="isPageActionPending('learning-offering:' + o.id)"
-              @click="runPageAction(() => choose(o.id), 'learning-offering:' + o.id)"
-            >
-              {{ o.teacher_name
-              }}{{
-                course.offerings.some(
-                  (other) => other.id !== o.id && other.teacher_name === o.teacher_name,
-                )
-                  ? ' · ' + o.college_name
-                  : ''
-              }}
-            </button></view
           ><view class="learning-card"
             ><text class="learning-row-title">{{ offering.teacher_name }}</text
             ><text class="learning-meta">{{ offering.college_name }}</text>
-            <navigator
+            <button
               v-if="
                 canApply &&
                 (offering.grading === null ||
@@ -201,16 +267,19 @@ async function vote(target?: TeachingStyle) {
               "
               id="fill-offering"
               class="ui-link"
-              :url="
-                learningLink('application-form', {
-                  type: 'offering',
-                  course_id: course.id,
-                  teacher_id: offering.teacher_id,
-                  offering_id: offering.id,
-                })
+              @click="
+                openLearning(
+                  learningLink('application-form', {
+                    type: 'offering',
+                    course_id: course.id,
+                    teacher_id: offering.teacher_id,
+                    offering_id: offering.id,
+                  }),
+                )
               "
-              >补充教学信息</navigator
             >
+              补充教学信息
+            </button>
             <view class="learning-facts"
               ><text>课室教学</text
               ><text>{{
@@ -256,39 +325,146 @@ async function vote(target?: TeachingStyle) {
               :loading="isPageActionPending('learning-style-retry:' + selected)"
               @click="runPageAction(() => vote(), 'learning-style-retry:' + selected)"
             >
-              核实本次风格评价</button
-            ><view class="learning-actions"
-              ><navigator
-                class="learning-primary"
-                :url="learningLink('results', { course_id: course.id, offering_id: offering.id })"
-                >{{ offering.teacher_name }}老师专属资料 ›</navigator
-              ></view
-            ></view
+              核实本次风格评价
+            </button></view
+          ><LearningComments
+            :offering="offering"
+            :comments="comments"
+            @open-all="openAllComments"
+          /><view class="learning-actions course-resources"
+            ><button
+              class="learning-primary"
+              @click="
+                openLearning(
+                  learningLink('results', { course_id: course.id, offering_id: offering.id }),
+                )
+              "
+            >
+              {{ offering.teacher_name }}老师专属资料 ›
+            </button></view
           ></template
-        ><text v-else class="ui-state">暂无开课教师。</text></view
+        ><text v-else class="ui-state">{{
+          selected ? '这条任课记录当前不可查看，请选择其他老师。' : '暂无开课教师。'
+        }}</text></view
       ><view class="learning-section"
         ><text class="learning-heading">课程通用资料</text
         ><view class="learning-grid"
-          ><navigator
+          ><button
             v-for="(label, code) in commonKinds"
             :key="code"
-            :url="learningLink('results', { course_id: course.id, scope: 'common', kind: code })"
-            ><text>{{ label }}</text
-            ><text class="learning-arrow" aria-hidden="true"> ›</text></navigator
-          ></view
+            @click="
+              openLearning(
+                learningLink('results', { course_id: course.id, scope: 'common', kind: code }),
+              )
+            "
+          >
+            <text>{{ label }}</text
+            ><text class="learning-arrow" aria-hidden="true"> ›</text>
+          </button></view
         ></view
       ><view class="learning-section"
         ><text class="learning-heading">本课程试卷</text
         ><view class="learning-grid"
-          ><navigator
+          ><button
             v-for="(label, code) in examKinds"
             :key="code"
-            :url="learningLink('results', { course_id: course.id, kind: code })"
-            ><text>{{ label }}</text
-            ><text class="learning-arrow" aria-hidden="true"> ›</text></navigator
-          ></view
+            @click="openLearning(learningLink('results', { course_id: course.id, kind: code }))"
+          >
+            <text>{{ label }}</text
+            ><text class="learning-arrow" aria-hidden="true"> ›</text>
+          </button></view
         ></view
       ></view
     ></AppPage
   >
 </template>
+<style scoped>
+.course-overview {
+  position: relative;
+  overflow: hidden;
+  background: var(--learn-hero);
+  min-height: 102px;
+}
+.course-overview-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  position: relative;
+  max-width: 75%;
+  gap: 2px;
+}
+.course-overview-art {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 45%;
+  height: 100%;
+  opacity: 0.76;
+  mask-image: linear-gradient(to right, transparent, #000 24%);
+}
+.course-teachers-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.course-teachers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(85px, 1fr));
+  gap: 5px;
+}
+.course-teachers button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.course-teachers button.is-active {
+  border-color: var(--learn-vote-line);
+  background: var(--learn-mint);
+  color: var(--learn-teal);
+}
+.course-resources {
+  margin-top: 0;
+}
+.course-teacher-name {
+  font-weight: 700;
+}
+.course-teachers-heading button.ui-link,
+.course-overview button.ui-link,
+.learning-card > button.ui-link {
+  width: auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 1px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--learn-teal);
+  font-size: 12px;
+}
+.learning-card > button.ui-link {
+  align-self: flex-start;
+}
+.learning-grid button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--learn-line);
+  border-radius: 8px;
+  background: var(--learn-surface);
+  color: var(--learn-ink);
+  font-size: 13px;
+}
+button::after {
+  border: 0;
+}
+</style>

@@ -248,6 +248,13 @@
       }
     },
     {
+      "path": "pages/resources/comments",
+      "style": {
+        "navigationBarTitleText": "授课体验",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/resources/application",
       "style": {
         "navigationBarTitleText": "申请详情",

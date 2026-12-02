@@ -10,6 +10,7 @@ import * as helpers from '../../src/utils/resources.ts'
 import * as learningTypes from '../../src/types/learning.ts'
 import * as learningUtils from '../../src/utils/learning.ts'
 import * as applications from '../../src/utils/learning-application.ts'
+import * as commentUtils from '../../src/utils/learning-comments.ts'
 import { beijingTime } from '../../src/utils/capsules.ts'
 import { loadRuntime, pageScript, settle } from './page-runtime.ts'
 import type { UserInfo } from '../../src/types/api.ts'
@@ -230,6 +231,26 @@ export async function setupResourcePage(
     { defineStore, session, useUserStore: () => user },
   )
   const voteStore = vote.useLearningVotes(createPinia())
+  const comments =
+    name === 'course'
+      ? await loadRuntime(
+          readFileSync(
+            new URL('../../src/composables/use-learning-comments.ts', import.meta.url),
+            'utf8',
+          ),
+          {
+            ...commentUtils,
+            getLearningComments: async () => ({
+              items: [],
+              total: 0,
+              next_cursor: null,
+              my_comment: null,
+              can_publish: true,
+              can_withdraw: false,
+            }),
+          },
+        )
+      : null
   const appStore =
     name === 'application-form'
       ? (
@@ -267,6 +288,7 @@ export async function setupResourcePage(
         ...composable,
         ...list,
         ...screen,
+        ...comments,
         ...learningTypes,
         ...learningUtils,
         ...(name === 'application-form'
@@ -276,6 +298,8 @@ export async function setupResourcePage(
         useLearningVotes: () => voteStore,
         ...helpers,
         ...schema,
+        session,
+        wx: {},
         beijingTime,
         findSavedResourceFile: async () => null,
         saveResourceFile: async () => '/synthetic/saved.pdf',

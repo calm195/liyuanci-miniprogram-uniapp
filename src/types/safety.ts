@@ -1,4 +1,4 @@
-export type ReportKind = 'wish' | 'story' | 'application' | 'message'
+export type ReportKind = 'wish' | 'story' | 'application' | 'message' | 'learning_offering_comment'
 export interface ReportInput {
   target_kind: ReportKind
   id: string
