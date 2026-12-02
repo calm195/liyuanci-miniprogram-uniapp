@@ -223,10 +223,10 @@ test('举报按已选字典代码和公开评论提交，只反馈受理结果',
         },
       ],
     }),
-    listReportTypes: async () => ({
-      items: [{ code: 'harassment', label: '辱骂骚扰' }],
-      next_cursor: null,
-    }),
+    listReportTypes: async (cursor: unknown, silent: boolean, scope: string) => {
+      assert.deepEqual([cursor, silent, scope], [undefined, true, 'learning_offering_comment'])
+      return { items: [{ code: 'course_inaccurate', label: '内容不实' }], next_cursor: null }
+    },
     submitReport: async (...args: unknown[]) => {
       calls.push(args)
       return { id: 'report-1', version: 1, status: 'pending' }
@@ -234,13 +234,52 @@ test('举报按已选字典代码和公开评论提交，只反馈受理结果',
   })
   await comments.load()
   await comments.showReport(commentId)
-  comments.report.value.code = 'harassment'
+  comments.report.value.code = 'course_inaccurate'
   await comments.sendReport()
   assert.deepEqual(calls[0]?.[0], {
     target_kind: 'learning_offering_comment',
     id: commentId,
-    type_code: 'harassment',
+    type_code: 'course_inaccurate',
+    reason_scope: 'learning_offering_comment',
   })
   assert.equal(comments.report.value, null)
   assert.equal(comments.total.value, 1)
+})
+
+test('撤回成功刷新断网时立即撤下公开行，保留本人回执和首屏重试', async () => {
+  const published: MyLearningComment = { ...mine, status: 'published' }
+  let reads = 0
+  const { comments } = await state({
+    getLearningComments: async () => {
+      if (reads++) throw new RequestError('断网', 0)
+      return {
+        ...page(published),
+        total: 1,
+        items: [
+          {
+            id: mine.id,
+            body: mine.body,
+            is_mine: true,
+            can_report: false,
+            published_at: '2026-12-02T02:00:00Z',
+          },
+        ],
+      }
+    },
+    withdrawLearningComment: async () => ({
+      ...mine,
+      status: 'withdrawn',
+      version: mine.version + 1,
+    }),
+  })
+  await comments.load()
+  const result = comments.withdraw()
+  comments.settleConfirmation(true)
+  await result
+  assert.equal(comments.total.value, 0)
+  assert.deepEqual(comments.rows.value, [])
+  assert.equal(comments.mine.value.status, 'withdrawn')
+  assert.equal(comments.mayPublish.value, false)
+  assert.equal(comments.transientRead.value, true)
+  assert.equal(comments.retryAppend.value, false)
 })

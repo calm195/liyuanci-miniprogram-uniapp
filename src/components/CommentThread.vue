@@ -4,6 +4,7 @@ import type { IdentityTags as Tags } from '@/types/wish'
 defineProps<{
   label: string
   body?: string | null
+  contentNotice?: string | null
   author?: boolean
   time?: string | null
   replyTo?: string
@@ -22,6 +23,7 @@ defineProps<{
       ><IdentityTags v-if="tags" :tags="tags" /><text v-if="replyTo" class="reply-label"
         >回复 {{ replyTo }}</text
       ><text class="comment-body">{{ body || '该评论已不可查看' }}</text
+      ><text v-if="contentNotice" class="ui-state">{{ contentNotice }}</text
       ><view v-if="$slots.actions" class="comment-actions"><slot name="actions" /></view
       ><view class="comment-replies"><slot /></view></view
   ></view>

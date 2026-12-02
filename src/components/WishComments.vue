@@ -45,6 +45,17 @@ const expandedReplies = ref<Record<string, boolean>>({})
 const busy = ref(false)
 const writing = ref(false)
 const error = ref('')
+// 把读取重试和写入错误分别保存；浮窗消失时仍知道应当请求哪一页或哪一楼。
+const readError = ref('')
+const failedRead = ref('')
+function startRead() {
+  readError.value = ''
+  failedRead.value = ''
+}
+function failRead(key: string, message: string) {
+  failedRead.value = key
+  readError.value = message
+}
 const body = ref('')
 const kind = ref<'comment' | 'author_supplement'>('comment')
 const composerOpen = ref(false)
@@ -69,7 +80,7 @@ function restoreCommand() {
 }
 function revokeOnDenied(failure: unknown) {
   const status = (failure as { statusCode?: number }).statusCode
-  if (status !== 401 && status !== 403) return false
+  if (![401, 403, 404, 409].includes(status ?? 0)) return false
   recovery.remove(props.wishId)
   clear()
   error.value = '当前评论访问权限已变化，请刷新后核对。'
@@ -109,6 +120,7 @@ async function load() {
   const currentRead = ++readGeneration
   const context = ticket()
   const active = () => context() && currentRead === readGeneration
+  startRead()
   busy.value = true
   error.value = ''
   try {
@@ -129,7 +141,7 @@ async function load() {
     replies.value = {}
     expandedReplies.value = {}
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) error.value = '评论暂不可读取，请重试。'
+    if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取，请重试。')
   } finally {
     if (active()) busy.value = false
   }
@@ -145,6 +157,7 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
   const currentRead = readGeneration
   const context = ticket()
   const active = () => context() && currentRead === readGeneration
+  startRead()
   busy.value = true
   try {
     const result =
@@ -162,7 +175,7 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
     else if (section === 'own') ownCursor.value = result.next_cursor
     else supplementCursor.value = result.next_cursor
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) error.value = '评论分页读取失败，请重试。'
+    if (active() && !revokeOnDenied(failure)) failRead(section, '评论分页读取失败，请重试。')
   } finally {
     if (active()) busy.value = false
   }
@@ -174,6 +187,7 @@ async function expand(root: WishComment) {
   const active = () => context() && currentRead === readGeneration
   const previous = replies.value[root.id]
   if (previous && !previous.cursor) return
+  startRead()
   busy.value = true
   try {
     const result = await listWishComments(props.wishId, {
@@ -190,7 +204,7 @@ async function expand(root: WishComment) {
       cursor: result.next_cursor,
     }
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) error.value = '楼内回复读取失败，请重试。'
+    if (active() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败，请重试。')
   } finally {
     if (active()) busy.value = false
   }
@@ -364,6 +378,7 @@ async function toggleOpen() {
   await runControl()
 }
 function clear() {
+  startRead()
   generation++
   readGeneration++
   roots.value = []
@@ -441,7 +456,7 @@ onUnmounted(() => {
         author
         :time="item.published_at"
       /><button v-if="supplementCursor" :disabled="busy" @click="more('author_supplement')">
-        更多补充</button
+        {{ failedRead === 'author_supplement' ? '重试加载更多补充' : '更多补充' }}</button
       ><button v-if="owner && canWrite" :disabled="locked" @click="prepareSupplement">
         ＋ 补充信息
       </button></view
@@ -468,6 +483,7 @@ onUnmounted(() => {
         :expanded="!!expandedReplies[item.id]"
         :loading="busy"
         :has-more="!!replies[item.id]?.cursor"
+        :retry="failedRead === item.id"
         @more="expand(item)"
       >
         <CommentThread
@@ -487,8 +503,9 @@ onUnmounted(() => {
             /> </template
         ></CommentThread>
       </CommentReplies> </CommentThread
-    ><text v-if="!roots.length && !busy && !error">还没有公开评论，来聊聊吧。</text
-    ><button v-if="rootCursor" :disabled="busy" @click="more('comment')">更多评论</button
+    ><text v-if="!roots.length && !busy && !error && !readError">还没有公开评论，来聊聊吧。</text
+    ><button v-if="rootCursor" :disabled="busy" @click="more('comment')">
+      {{ failedRead === 'comment' ? '重试加载更多评论' : '更多评论' }}</button
     ><LoginLink v-if="!user.isLoggedIn">登录后评论</LoginLink
     ><CommentComposer
       v-if="canWrite || pending"
@@ -543,9 +560,14 @@ onUnmounted(() => {
             撤回
           </button></view
         ></view
-      ><button v-if="ownCursor" :disabled="busy" @click="more('own')">更多本人记录</button></view
-    ><button v-if="error && !pending" :disabled="busy" @click="load">刷新评论</button
-    ><AppNotice :message="error" kind="error"
+      ><button v-if="ownCursor" :disabled="busy" @click="more('own')">
+        {{ failedRead === 'own' ? '重试加载更多记录' : '更多本人记录' }}
+      </button></view
+    ><button v-if="(failedRead === 'first' || error) && !pending" :disabled="busy" @click="load">
+      刷新评论</button
+    ><AppNotice :message="readError" kind="error" floating-only /><AppNotice
+      :message="error"
+      kind="error"
   /></view>
 </template>
 <style scoped>

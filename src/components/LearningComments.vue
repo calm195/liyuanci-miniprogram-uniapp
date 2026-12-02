@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppNotice from '@/components/AppNotice.vue'
 import type { useLearningComments } from '@/composables/use-learning-comments'
 import type { Offering } from '@/types/learning'
@@ -22,6 +22,8 @@ const {
   mayWithdraw,
   loading,
   listError,
+  transientRead,
+  retryAppend,
   notice,
   actionError,
   uncertain,
@@ -46,6 +48,13 @@ const {
   settleConfirmation,
 } = props.comments
 const editing = computed(() => editor.value?.offeringId === props.offering.id)
+const showWithdrawn = ref(false)
+watch(
+  () => [props.offering.id, mine.value?.id, mine.value?.status],
+  () => {
+    showWithdrawn.value = false
+  },
+)
 const ownReceipt = computed(
   () =>
     mine.value &&
@@ -94,9 +103,12 @@ function chooseReport(event: { detail: { value: string | number } }) {
     <text v-if="total !== null && !offering.can_vote" class="experience-status">
       当前仅可阅读授课体验。
     </text>
+    <AppNotice :message="transientRead ? listError : ''" kind="error" floating-only />
     <view v-if="listError" class="experience-status">
-      <text>{{ listError }}</text>
-      <button id="learning-comments-retry" class="experience-link" @click="retry()">重试</button>
+      <text v-if="!transientRead">{{ listError }}</text>
+      <button id="learning-comments-retry" class="experience-link" @click="retry()">
+        {{ retryAppend ? '重试加载更多' : '重新读取授课体验' }}
+      </button>
     </view>
     <text v-else-if="loading && total === null" role="status" class="experience-status">
       正在读取授课体验…
@@ -140,7 +152,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
       </view>
     </view>
     <view
-      v-else-if="!full && ownReceipt && mine"
+      v-else-if="!full && ownReceipt && mine && (mine.status !== 'withdrawn' || showWithdrawn)"
       id="learning-comment-mine"
       class="experience-editor"
     >
@@ -177,6 +189,14 @@ function chooseReport(event: { detail: { value: string | number } }) {
         撤回
       </button>
     </view>
+    <button
+      v-if="!full && !editing && mine?.status === 'withdrawn'"
+      class="experience-link"
+      :aria-expanded="showWithdrawn"
+      @click="showWithdrawn = !showWithdrawn"
+    >
+      {{ showWithdrawn ? '收起本人回执' : '查看本人回执' }}
+    </button>
     <button
       v-if="pending"
       id="learning-comment-verify"
@@ -314,7 +334,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
             id="learning-comment-report-submit"
             class="learning-primary experience-primary"
             :loading="currentReportWrite?.sending"
-            :disabled="currentReportWrite?.sending"
+            :disabled="currentReportWrite?.sending || (!currentReportWrite && !report.code)"
             @click="sendReport()"
           >
             {{ currentReportWrite ? '核实本次举报' : '提交举报' }}

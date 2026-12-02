@@ -2,10 +2,13 @@
 import { computed, getCurrentInstance, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { noticeContext, resultNoticeKind } from '@/utils/notices'
 import type { NoticeKind } from '@/utils/notices'
-const props = withDefaults(defineProps<{ message?: string | null; kind?: NoticeKind }>(), {
-  message: '',
-  kind: 'info',
-})
+const props = withDefaults(
+  defineProps<{ message?: string | null; kind?: NoticeKind; floatingOnly?: boolean }>(),
+  {
+    message: '',
+    kind: 'info',
+  },
+)
 const controller = inject(noticeContext, undefined)
 const instance = getCurrentInstance()
 const mounted = ref(false)
@@ -47,6 +50,7 @@ onUnmounted(() => {
 <template>
   <view
     v-if="
+      !floatingOnly &&
       message &&
       (kind === 'error' || kind === 'warning' || resultNoticeKind(message, kind) === 'uncertain')
     "

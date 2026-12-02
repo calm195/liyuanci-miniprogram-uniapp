@@ -10,8 +10,15 @@ import type {
 } from '@/types/safety'
 const query = (cursor?: string) =>
   `?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
-export const listReportTypes = (cursor?: string, silent = false) =>
-  request<SafetyPage<ReportType>>({ url: `/report-types${query(cursor)}`, silent })
+export const listReportTypes = (
+  cursor?: string,
+  silent = false,
+  target?: 'learning_offering_comment',
+) =>
+  request<SafetyPage<ReportType>>({
+    url: `/report-types${query(cursor)}${target ? '&target_kind=' + target : ''}`,
+    silent,
+  })
 export const listWarnings = (cursor?: string) =>
   request<SafetyPage<Warning>>({ url: `/me/warnings${query(cursor)}` })
 export const listAppeals = (cursor?: string) =>

@@ -64,7 +64,8 @@ export function useLearningComments(
   let view = 0
   let query = 0
   let reportRead = 0
-  let retryAppend = false
+  const retryAppend = ref(false)
+  const transientRead = ref(false)
   const seen = new Set<string>()
 
   function scoped() {
@@ -81,7 +82,8 @@ export function useLearningComments(
     mayPublish.value = false
     mayWithdraw.value = false
     seen.clear()
-    retryAppend = false
+    retryAppend.value = false
+    transientRead.value = false
   }
   function clearView() {
     view++
@@ -153,7 +155,8 @@ export function useLearningComments(
     const current = () => active() && generation === query
     listError.value = ''
     loading.value = true
-    retryAppend = false
+    retryAppend.value = false
+    transientRead.value = false
     try {
       const data = await getLearningComments(id, cursor, pageSize)
       if (!current()) return
@@ -187,14 +190,17 @@ export function useLearningComments(
         discard()
         report.value = null
       } else {
-        retryAppend = append && status !== 400
+        retryAppend.value = append && status !== 400
+        transientRead.value = status !== 400
       }
       listError.value =
         status === 404
           ? '当前任课记录的授课体验不可查看。'
           : status === 401 || status === 403
             ? '当前账号无法查看授课体验，请重新登录或核对学生认证。'
-            : '授课体验暂时无法读取，请重试。'
+            : status === 400
+              ? '列表位置已变化，请从第一页重新读取。'
+              : '授课体验暂时无法读取，请重试。'
     } finally {
       if (current()) loading.value = false
     }
@@ -242,9 +248,18 @@ export function useLearningComments(
         if (id === selected.value && ticket()()) await load()
         return
       }
+      // 撤回回执已确定，即使后续刷新断网也应立即撤下已确认的公开行。
+      if (value.status === 'withdrawn') {
+        const wasPublic =
+          rows.value.some((row) => row.id === value.id) ||
+          (mine.value?.id === value.id && mine.value.status === 'published')
+        rows.value = rows.value.filter((row) => row.id !== value.id)
+        if (wasPublic && total.value !== null) total.value = Math.max(0, total.value - 1)
+      }
       mine.value = value
-      mayPublish.value = value.status !== 'pending' && value.status !== 'published'
-      mayWithdraw.value = !mayPublish.value
+      // 写回执不含发言资格，恢复新发表入口须等列表重新确认（作者可能已禁言）。
+      mayPublish.value = false
+      mayWithdraw.value = value.status === 'pending' || value.status === 'published'
       if (command.action === 'publish') discard()
       writeFeedback(value)
       await load()
@@ -330,7 +345,7 @@ export function useLearningComments(
     const collected = new Map<string, ReportType>()
     try {
       await findSafetyItem(
-        (cursor) => listReportTypes(cursor, true),
+        (cursor) => listReportTypes(cursor, true, 'learning_offering_comment'),
         (item) => {
           if (
             !item ||
@@ -361,24 +376,25 @@ export function useLearningComments(
   async function sendReport() {
     const currentReport = report.value
     if (!currentReport || currentReport.loading || reportWrite.value?.sending) return
-    if (!rows.value.some((row) => row.id === currentReport.id && row.can_report)) {
+    const old = reportWrite.value
+    const retrying = old?.input.id === currentReport.id
+    if (!retrying && !rows.value.some((row) => row.id === currentReport.id && row.can_report)) {
       currentReport.error = '这条授课体验当前不可举报。'
       return
     }
-    const old = reportWrite.value
     const command =
       old?.input.id === currentReport.id
         ? old
         : {
             input: {
               target_kind: 'learning_offering_comment' as const,
+              reason_scope: 'learning_offering_comment' as const,
               id: currentReport.id,
               type_code: currentReport.code,
             },
             key: resourceCommandKey(),
             sending: false,
           }
-    const retrying = old?.input.id === currentReport.id
     if (
       !command.input.type_code ||
       (!retrying && !currentReport.types.some((choice) => choice.code === command.input.type_code))
@@ -408,7 +424,14 @@ export function useLearningComments(
       currentReport.error = rejected
         ? '举报未受理，请核对当前权限和评论。'
         : '尚未确认举报结果，可以重试本次举报。'
-      if (rejected) await load()
+      if (rejected) {
+        await load()
+        if (active() && rows.value.some((row) => row.id === id && row.can_report)) {
+          await showReport(id)
+          if (report.value?.id === id && report.value.types.length)
+            report.value.error = '举报未受理，请核对最新原因后重新选择。'
+        }
+      }
     }
   }
 
@@ -437,7 +460,9 @@ export function useLearningComments(
     clearView,
     guardDraft,
     load,
-    retry: () => load(retryAppend),
+    transientRead,
+    retryAppend,
+    retry: () => load(retryAppend.value),
     compose,
     publish,
     withdraw,

@@ -50,6 +50,7 @@ const commentLocated = computed(
       :key="comment.id"
       :label="comment.identity.label"
       :body="comment.body"
+      :content-notice="comment.notice_text"
       :author="comment.identity.is_author"
       :time="comment.published_at"
       :tags="comment.identity.tags"
@@ -77,7 +78,7 @@ const commentLocated = computed(
     </view>
     <WhisperCommentEditor v-if="!editor.rootId.value || !commentLocated" :editor="editor" />
     <button
-      v-if="hasMore"
+      v-if="hasMore && !error"
       class="ui-button"
       :disabled="disabled"
       :loading="isPageActionPending('whisper-comment-more')"
@@ -85,7 +86,7 @@ const commentLocated = computed(
     >
       加载更多暖评
     </button>
-    <AppNotice :message="error" kind="error" />
+    <AppNotice :message="error" kind="error" floating-only />
     <button
       v-if="error"
       class="ui-button"
@@ -93,7 +94,7 @@ const commentLocated = computed(
       :loading="isPageActionPending('whisper-comment-refresh')"
       @click="runPageAction(reload, 'whisper-comment-refresh')"
     >
-      重新读取暖评
+      {{ hasMore ? '重试加载更多暖评' : '重新读取暖评' }}
     </button>
   </view>
 </template>

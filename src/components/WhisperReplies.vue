@@ -133,6 +133,7 @@ async function load() {
   const current = generation
   const epoch = session.getEpoch()
   const previous = cursor.value
+  error.value = ''
   busy.value = true
   try {
     const result = await callWhisper('whisperCommentsList', {
@@ -149,7 +150,7 @@ async function load() {
       ) ||
       (previous && result.next_cursor === previous)
     )
-      throw new Error('回复上下文已变化')
+      throw Object.assign(new Error('回复上下文已变化'), { statusCode: 409 })
     items.value = [
       ...items.value,
       ...result.items.filter((item) => !items.value.some((old) => old.id === item.id)),
@@ -157,8 +158,15 @@ async function load() {
     cursor.value = result.next_cursor
     loaded.value = true
     error.value = ''
-  } catch {
-    if (current === generation) error.value = '楼内回复暂不可读取，请重试。'
+  } catch (failure) {
+    if (current === generation) {
+      if ([401, 403, 404, 409].includes((failure as { statusCode?: number }).statusCode ?? 0)) {
+        items.value = []
+        cursor.value = null
+        loaded.value = false
+      }
+      error.value = '楼内回复暂不可读取，请重试。'
+    }
   } finally {
     if (current === generation) busy.value = false
   }
@@ -193,6 +201,7 @@ async function load() {
         nested
         :label="item.identity.label"
         :body="item.body"
+        :content-notice="item.notice_text"
         :author="item.identity.is_author"
         :reply-to="item.reply_to_label"
         :time="item.published_at"
@@ -211,7 +220,7 @@ async function load() {
         <WhisperCommentEditor v-if="editor && editorHere(item.id)" :editor="editor" />
       </CommentThread>
     </CommentReplies>
-    <AppNotice :message="error" kind="error" />
+    <AppNotice :message="error" kind="error" floating-only />
   </view>
 </template>
 <style scoped>

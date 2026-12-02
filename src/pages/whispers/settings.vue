@@ -331,7 +331,10 @@ useLoginRefresh(() => load())
     >
       使用原请求重试
     </button>
-    <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    <AppNotice :message="notice" :kind="notice === '评论已撤回。' ? 'success' : 'info'" /><AppNotice
+      :message="error"
+      kind="error"
+    />
   </AppPage>
 </template>
 <style scoped>
