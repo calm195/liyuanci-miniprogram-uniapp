@@ -289,3 +289,82 @@ test('半匿名标签可从已选性别改为不公开，保留其他已选标�
   runtime.pick('gender', { detail: { value: 0 } })
   assert.deepEqual(events, [['update:tags', { campus: 'wushan', gender: '', grade: '' }]])
 })
+
+test('详情点赞和收藏在登录后复核同一目标并按首次选定的方向提交', async () => {
+  for (const component of ['WishSupportButton', 'FavoriteButton']) {
+    const calls: unknown[][] = []
+    let token = ''
+    let current = false
+    let continueLogin: (() => void | Promise<void>) | undefined
+    let browseNotice = ''
+    const props = reactive({
+      kind: 'wish',
+      targetId: 'wish-a',
+      wishId: 'wish-a',
+      count: 0,
+      supported: false,
+      favorited: false,
+      browseOnly: true,
+      refreshTarget: async (id: string) => {
+        assert.equal(id, 'wish-a')
+        // 当前账号可能早已点赞或收藏。最初选中的是“点赞/收藏”，不能把它反转。
+        props.supported = true
+        props.favorited = true
+        return current
+      },
+    })
+    Object.assign(globalThis, {
+      uni: {
+        $emit: (_name: string, notice: { message: string }) => {
+          browseNotice = notice.message
+        },
+      },
+    })
+    const runtime = await loadRuntime(
+      pageScript(new URL(`../src/components/${component}.vue`, import.meta.url)) +
+        '\nexport { toggle }',
+      {
+        defineProps: () => props,
+        defineEmits: () => () => {},
+        onBeforeUnmount: () => {},
+        onUnmounted: () => {},
+        session: { getEpoch: () => 1, getToken: () => token },
+        useLogin: () => ({
+          requestLogin: (fn: () => void | Promise<void>) => {
+            continueLogin = fn
+          },
+        }),
+        interactionKey: () => 'stable-key',
+        setFavorite: async (...args: unknown[]) => {
+          calls.push(args)
+          return { favorited: true }
+        },
+        setWishSupport: async (...args: unknown[]) => {
+          calls.push(args)
+          return { supported: true, support_count: 1 }
+        },
+      },
+    )
+    await runtime.toggle()
+    assert.match(browseNotice, /前往小程序/)
+    assert.equal(continueLogin, undefined)
+    props.browseOnly = false
+    await runtime.toggle()
+    assert.equal(calls.length, 0)
+    token = 'test-token'
+    assert.ok(continueLogin)
+    await (continueLogin as () => void | Promise<void>)()
+    assert.equal(calls.length, 0)
+    token = ''
+    props.supported = false
+    props.favorited = false
+    await settle()
+    await runtime.toggle()
+    token = 'test-token'
+    current = true
+    await (continueLogin as () => void | Promise<void>)()
+    assert.deepEqual(calls, [
+      component === 'WishSupportButton' ? ['wish-a', true] : ['wish', 'wish-a', true, 'stable-key'],
+    ])
+  }
+})

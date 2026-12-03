@@ -46,6 +46,7 @@ export function listWishComments(
     root_comment_id?: string
     cursor?: string
   } = {},
+  anonymous = false,
 ) {
   const query = Object.entries(options)
     .filter(([, value]) => value)
@@ -53,6 +54,7 @@ export function listWishComments(
     .join('&')
   return request<CommentPage>({
     url: `/wishes/${encodeURIComponent(id)}/comments${query ? '?' + query : ''}`,
+    ...(anonymous ? { auth: false } : {}),
     publicRead: true,
     silent: true,
   })

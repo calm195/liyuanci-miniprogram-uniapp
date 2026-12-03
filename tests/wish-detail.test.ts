@@ -53,6 +53,7 @@ async function setup(
   query: Record<string, string> = { id: sample.id },
   initial = sample,
   existingRecovery?: Awaited<ReturnType<typeof actionRecoveryStore>>,
+  browseOnly = false,
 ) {
   const hooks: Record<string, (query?: Record<string, string>) => void> = {}
   const shareHooks: Record<string, () => WishPublicContent | null> = {}
@@ -74,6 +75,8 @@ async function setup(
   const pages: string[] = []
   let continueLogin: (() => void | Promise<void>) | undefined
   const scrolls: { selector: string; fail: () => void }[] = []
+  const restoredScrolls: number[] = []
+  let scrollListener: ((event: { scrollTop: number }) => void) | undefined
   const gates: {
     kind: string
     ready: (receipt: { owner: string; epoch: number }) => void
@@ -95,7 +98,8 @@ async function setup(
   const storage = new Map<string, unknown>()
   Object.assign(globalThis, {
     uni: {
-      pageScrollTo: (options: (typeof scrolls)[number]) => scrolls.push(options),
+      pageScrollTo: (options: (typeof scrolls)[number] | { scrollTop: number }) =>
+        'scrollTop' in options ? restoredScrolls.push(options.scrollTop) : scrolls.push(options),
       getStorageSync: (key: string) => storage.get(key),
       setStorageSync: (key: string, value: unknown) => storage.set(key, value),
       navigateTo: (options: { url: string; success: () => void }) => {
@@ -111,10 +115,16 @@ async function setup(
         ? command()
         : options.auth === false
           ? {
-              ...row,
-              current_state: 'published',
+              id: row.id,
+              version: row.version,
+              current_state: row.current_state,
+              content_version: row.content_version,
               expires_at: '2099-01-01T12:00:00Z',
-              public: { ...publicWish },
+              public:
+                row.current_state === 'published'
+                  ? structuredClone(row.public ?? publicWish)
+                  : undefined,
+              privacy_review_required: row.privacy_review_required,
             }
           : structuredClone(row)
     },
@@ -135,10 +145,19 @@ async function setup(
         },
       }),
       useContentView: () => async () => {},
-      useContentShare: (_kind: string, content: () => WishPublicContent | null) => ({
-        friendShare: content,
-        timelineShare: content,
-      }),
+      useContentShare: (_kind: string, content: () => WishPublicContent | null) => {
+        const target = () =>
+          user.validated && user.user.verification === 'verified' ? content() : null
+        return {
+          friendShare: target,
+          timelineShare: target,
+          target: {
+            get value() {
+              return target()
+            },
+          },
+        }
+      },
       onShareAppMessage: (fn: () => WishPublicContent | null) => {
         shareHooks.friend = fn
       },
@@ -159,7 +178,7 @@ async function setup(
       config,
       canWishAction,
       canApplyToWish,
-      isShareBrowseOnly: () => false,
+      isShareBrowseOnly: () => browseOnly,
       prepareSharedWishBackStack: async () => false,
       openWishActionGate: async (kind: string, ready: (typeof gates)[number]['ready']) => {
         gates.push({ kind, ready })
@@ -172,6 +191,9 @@ async function setup(
       wishStateLabels,
       wishContentNotice,
       onPullDownRefresh: () => {},
+      onPageScroll: (fn: NonNullable<typeof scrollListener>) => {
+        scrollListener = fn
+      },
       onLoad: (fn: typeof hooks.load) => {
         hooks.load = fn!
       },
@@ -193,11 +215,11 @@ async function setup(
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable };`,
+    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState };`,
   )
   hooks.load!(query)
   hooks.show!()
-  for (let i = 0; i < 15; i++) await Promise.resolve()
+  for (let i = 0; i < 22; i++) await Promise.resolve()
   return {
     page,
     hooks,
@@ -205,6 +227,8 @@ async function setup(
     calls,
     pages,
     scrolls,
+    restoredScrolls,
+    setScrollTop: (scrollTop: number) => scrollListener?.({ scrollTop }),
     gates,
     resumeLogin: async () => {
       const after = continueLogin
@@ -239,14 +263,14 @@ test('心愿详情统一使用新浏览入口，旧详情view参数不再发送'
   await page.load()
   hooks.hide!()
   hooks.show!()
-  for (let i = 0; i < 15; i++) await Promise.resolve()
+  for (let i = 0; i < 22; i++) await Promise.resolve()
   assert.deepEqual(
     calls.slice(1).map((call) => call.url),
     ['/wishes/synthetic-wish', '/wishes/synthetic-wish'],
   )
   hooks.load!({ id: sample.id })
   hooks.show!()
-  for (let i = 0; i < 15; i++) await Promise.resolve()
+  for (let i = 0; i < 22; i++) await Promise.resolve()
   assert.equal(calls.at(-1)?.url, '/wishes/synthetic-wish')
 })
 test('REQ-004/005：回退绑定目标版本与幂等键，刷新期限由服务端决定，不本地伪造上架', async () => {
@@ -347,7 +371,7 @@ test('REQ-004：409仅重读不自动重写；切换账号不保留原正文', a
 })
 
 test('微信卡片和扫码回流只读取公开投影，非法扫码参数不降级为普通详情', async () => {
-  const friend = await setup({ id: sample.id, shared: '1' })
+  const friend = await setup({ id: sample.id, shared: '1' }, actionableWish)
   assert.equal(friend.calls[0]?.auth, false)
   assert.deepEqual(friend.page.content.value, publicWish)
   assert.equal(friend.page.currentWish.value.current_state, 'published')
@@ -355,10 +379,10 @@ test('微信卡片和扫码回流只读取公开投影，非法扫码参数不�
   assert.equal(friend.page.currentWish.value.own_content, undefined)
   assert.deepEqual(friend.page.currentWish.value.allowed_actions, [])
   assert.equal(friend.page.allowed('withdraw'), false)
-  assert.equal(friend.shareHooks.friend!(), null)
-  assert.equal(friend.shareHooks.timeline!(), null)
+  assert.equal(friend.shareHooks.friend!()?.id, sample.id)
+  assert.equal(friend.shareHooks.timeline!()?.id, sample.id)
 
-  const scan = await setup({ scene: shareRef.replace(/-/g, ''), id: 'other' })
+  const scan = await setup({ scene: shareRef.replace(/-/g, ''), id: 'other' }, actionableWish)
   assert.deepEqual(
     scan.calls.map((call) => call.url),
     [`/share-links/${shareRef}`, friend.calls[0]?.url, friend.calls[1]?.url],
@@ -372,7 +396,7 @@ test('微信卡片和扫码回流只读取公开投影，非法扫码参数不�
 
   const invalid = await setup({ scene: 'wrong', id: sample.id })
   assert.equal(invalid.calls.length, 0)
-  assert.match(invalid.page.error.value, /分享内容已失效/)
+  assert.match(invalid.page.error.value, /该心愿暂不可查看/)
 })
 
 const actionableWish: WishResult = {
@@ -423,8 +447,7 @@ test('扫码、好友与朋友圈使用同一操作目标，已认证后进入�
     { id: sample.id, shared: '1' },
   ]
   for (const query of queries) {
-    const s = await setup(query)
-    s.setRow(actionableWish)
+    const s = await setup(query, actionableWish)
     s.user.user.allowed_actions.push('postReports', 'getReportTypes')
     assert.equal(s.page.sharedActions.value, true)
     await s.page.openSharedAction('apply')
@@ -446,8 +469,7 @@ test('扫码、好友与朋友圈使用同一操作目标，已认证后进入�
 })
 
 test('登录后继续认证，审核未完成或取消时不打开操作，完成后只恢复一次', async () => {
-  const s = await setup({ scene: shareRef.replace(/-/g, '') })
-  s.setRow(actionableWish)
+  const s = await setup({ scene: shareRef.replace(/-/g, '') }, actionableWish)
   s.setToken('')
   s.user.validated = false
   await s.page.openSharedAction('apply')
@@ -457,6 +479,7 @@ test('登录后继续认证，审核未完成或取消时不打开操作，完�
     s.hooks.show!()
     for (let i = 0; i < 20; i++) await Promise.resolve()
   }
+  s.setScrollTop(220)
   s.setToken('synthetic-token')
   s.changeSession()
   s.user.user.verification = 'unverified'
@@ -466,6 +489,7 @@ test('登录后继续认证，审核未完成或取消时不打开操作，完�
   s.hooks.hide!()
   await returnToDetail()
   assert.deepEqual(s.pages, [])
+  assert.deepEqual(s.restoredScrolls, [220])
 
   await s.page.openSharedAction('apply')
   s.hooks.hide!()
@@ -479,7 +503,7 @@ test('登录后继续认证，审核未完成或取消时不打开操作，完�
 })
 
 test('认证回跳后复核心愿权限，下架时不进入应愿流程', async () => {
-  const s = await setup({ id: sample.id, shared: '1' })
+  const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
   s.setRow(actionableWish)
   s.user.user.verification = 'unverified'
   await s.page.openSharedAction('apply')
@@ -490,11 +514,11 @@ test('认证回跳后复核心愿权限，下架时不进入应愿流程', async
   s.hooks.show!()
   for (let i = 0; i < 20; i++) await Promise.resolve()
   assert.deepEqual(s.pages, [])
-  assert.match(s.page.actionError.value, /当前不可操作/)
+  assert.match(s.page.error.value, /该心愿暂不可查看/)
 })
 
 test('认证期间切换账号时丢弃原账号的操作意图', async () => {
-  const s = await setup({ id: sample.id, shared: '1' })
+  const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
   s.setRow(actionableWish)
   s.user.user.verification = 'unverified'
   await s.page.openSharedAction('apply')
@@ -524,7 +548,7 @@ test('帖主本人详情也采用已校验的公开作者投影，隐私屏障�
     { id: sample.id },
     { ...sample, current_state: 'published', content_version: publicWish.content_version },
   )
-  assert.equal(current.page.content.value.body, '合成心愿正文')
+  assert.equal(current.page.content.value.body, '公开正文')
   assert.equal(current.page.publicContent.value.author.nickname, '公开昵称')
   assert.equal(current.shareHooks.friend!()?.title, publicWish.title)
   assert.equal(current.shareHooks.timeline!()?.title, publicWish.title)
@@ -575,4 +599,50 @@ test('评论定位遵循当前状态和隐私屏障，不向不可展示的内�
     assert.equal(s.scrolls.length, 0)
     s.hooks.hide!()
   }
+})
+
+test('普通详情与分享都用同一公开投影，半匿名本人私有字段只用来判断动作', async () => {
+  const image = { id: 'private-image', url: 'https://example.invalid/private.jpg' }
+  const author = { id: '', nickname: '匿名同学', profile_available: false }
+  const publicRow = { ...publicWish, author }
+  const row = {
+    ...actionableWish,
+    is_owner: true,
+    own_content: sample.own_content,
+    public: publicRow,
+    images: [image],
+    favorited: true,
+    support: { support_count: 5, supported: true },
+  }
+  const entries: Record<string, string>[] = [{ id: sample.id }, { id: sample.id, shared: '1' }]
+  for (const query of entries) {
+    const s = await setup(query, row)
+    assert.equal(s.page.content.value.body, publicWish.body)
+    assert.equal(s.page.publicContent.value.author.nickname, '匿名同学')
+    assert.deepEqual(s.page.detailImages.value, [])
+    assert.equal(s.page.isOwner.value, true)
+    assert.equal(s.page.favorited.value, true)
+    assert.deepEqual(s.page.supportState.value, { support_count: 5, supported: true })
+    assert.equal(s.page.sharedActions.value, false)
+    await s.page.openSharedAction('apply')
+    assert.deepEqual(s.pages, [])
+    await s.page.openSharedAction('share')
+    assert.equal(s.page.shareOpen.value, true)
+    assert.equal(s.shareHooks.friend!()?.id, sample.id)
+  }
+})
+
+test('朋友圈单页保留详情与评论定位，交互提示先前往小程序', async () => {
+  const s = await setup({ id: sample.id, shared: '1' }, actionableWish, undefined, true)
+  assert.equal(s.page.sharedActions.value, true)
+  assert.equal(s.page.commentsAvailable.value, true)
+  await s.page.openComments()
+  assert.equal(s.scrolls[0]?.selector, '#wish-comments')
+  await s.page.openSharedAction('apply')
+  await s.page.openSharedAction('share')
+  assert.match(s.page.actionError.value, /前往小程序/)
+  assert.equal(s.loginPending(), false)
+  assert.equal(s.shareHooks.friend!(), null)
+  assert.deepEqual(s.pages, [])
+  assert.equal(s.calls.length, 1)
 })

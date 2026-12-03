@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { useLogin } from '@/composables/use-login'
 const { requestLogin } = useLogin()
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { setWishSupport } from '@/api/wishes'
 import type { WishSupport } from '@/types/wish'
 import { session } from '@/utils/session'
 import { RequestError } from '@/utils/request'
 
-const props = defineProps<{ wishId: string; count: number; supported: boolean }>()
+const props = defineProps<{
+  wishId: string
+  count: number
+  supported: boolean
+  detail?: boolean
+  browseOnly?: boolean
+  refreshTarget?: (id: string) => Promise<boolean>
+}>()
 const emit = defineEmits<{ change: [] }>()
 const result = ref<WishSupport>()
 const pending = ref(false)
@@ -33,16 +40,27 @@ watch([() => props.count, () => props.supported], () => {
   result.value = undefined
 })
 
-async function toggle() {
+async function loginThenToggle(id: string, intent: boolean) {
+  if (props.refreshTarget && !(await props.refreshTarget(id))) return
+  await nextTick()
+  if (mounted && props.wishId === id && session.getToken()) await toggle(intent)
+}
+
+async function toggle(chosen?: boolean) {
   if (pending.value) return
-  if (!session.getToken()) {
-    requestLogin(() => toggle())
+  if (props.browseOnly) {
+    uni.$emit('app:notice', { message: '请先点击微信的「前往小程序」，再继续操作。', kind: 'info' })
     return
   }
   const id = props.wishId
+  if (!session.getToken()) {
+    const intent = retry.value ?? !supported.value
+    requestLogin(() => loginThenToggle(id, intent))
+    return
+  }
   const generation = epoch.value
   const active = () => mounted && epoch.value === generation && props.wishId === id
-  const intent = retry.value ?? !supported.value
+  const intent = chosen ?? retry.value ?? !supported.value
   pending.value = true
   try {
     const state = await setWishSupport(id, intent)
@@ -88,15 +106,21 @@ async function toggle() {
 <template>
   <button
     class="wish-support"
-    :class="{ supported }"
-    :aria-label="retry !== undefined ? '重试点赞操作' : supported ? '取消点赞' : '点赞心愿'"
+    :class="{ supported, detail }"
+    :aria-label="
+      retry !== undefined
+        ? '重试点赞操作'
+        : supported
+          ? `取消点赞，${count} 个赞`
+          : `点赞心愿，${count} 个赞`
+    "
     :aria-pressed="supported"
     :disabled="pending"
     :loading="isPageActionPending(`wish-support-${wishId}`)"
     @click.stop="runPageAction(toggle, `wish-support-${wishId}`)"
   >
     <AppIcon name="thumb-up" :active="supported" :size="32" />
-    <text>{{ supported ? '已赞' : '赞' }} {{ count }}</text>
+    <text>{{ supported ? '已赞' : detail ? '点赞' : '赞' }} {{ count }}</text>
     <text v-if="retry !== undefined">重试</text>
   </button>
 </template>
@@ -122,5 +146,18 @@ async function toggle() {
 }
 .wish-support.supported {
   color: var(--theme-brand);
+}
+.wish-support.detail {
+  border-radius: 12rpx;
+  padding: 4rpx 8rpx;
+  min-height: 44px;
+  font-size: 24rpx;
+  white-space: nowrap;
+}
+.wish-support.detail.supported {
+  background: var(--theme-peach);
+}
+.wish-support::after {
+  border: 0;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
 import CommentThread from '@/components/CommentThread.vue'
 import CommentActionBar from '@/components/CommentActionBar.vue'
@@ -23,6 +23,7 @@ import {
 import { contentSafetyMessage } from '@/utils/content-safety'
 import { session } from '@/utils/session'
 import { useUserStore } from '@/stores/user'
+import { useLogin } from '@/composables/use-login'
 const props = defineProps<{
   wishId: string
   version: number
@@ -30,9 +31,14 @@ const props = defineProps<{
   commentsEpoch?: number
   commentsOpen?: boolean
   owner?: boolean
+  browseOnly?: boolean
+  refreshTarget?: (id: string) => Promise<boolean>
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 const user = useUserStore()
+const { requestLogin } = useLogin()
+const readComments = (options?: Parameters<typeof listWishComments>[1]) =>
+  listWishComments(props.wishId, options, !!props.browseOnly)
 const recovery = useWishCommentCommands()
 const roots = ref<WishComment[]>([])
 const supplements = ref<WishComment[]>([])
@@ -68,7 +74,7 @@ function rememberCommand() {
   recovery.save(props.wishId, { pending: pending.value, control: pendingControl.value })
 }
 function restoreCommand() {
-  const saved = recovery.get(props.wishId)
+  const saved = props.browseOnly ? null : recovery.get(props.wishId)
   pending.value = saved?.pending ?? null
   pendingControl.value = saved?.control ?? null
   if (pending.value) {
@@ -90,7 +96,25 @@ let generation = 0
 let readGeneration = 0
 let mounted = true
 let visible = true
-const canWrite = computed(() => user.isLoggedIn && props.commentsOpen !== false)
+const commentOpen = computed(() => props.commentsOpen !== false)
+const canWrite = computed(() => !props.browseOnly && user.isLoggedIn && commentOpen.value)
+async function toggleComposer() {
+  if (pending.value || canWrite.value) {
+    composerOpen.value = !composerOpen.value
+    return
+  }
+  if (!commentOpen.value) return
+  if (props.browseOnly) {
+    uni.$emit('app:notice', { message: '请先点击微信的「前往小程序」，再继续操作。', kind: 'info' })
+    return
+  }
+  const id = props.wishId
+  requestLogin(async () => {
+    if (props.refreshTarget && !(await props.refreshTarget(id))) return
+    await nextTick()
+    if (visible && mounted && props.wishId === id && canWrite.value) composerOpen.value = true
+  })
+}
 const locked = computed(() => writing.value || !!pending.value || !!pendingControl.value)
 function statusLabel(status: string) {
   const labels: Record<string, string> = {
@@ -125,9 +149,9 @@ async function load() {
   error.value = ''
   try {
     const results = await Promise.all([
-      listWishComments(props.wishId),
-      listWishComments(props.wishId, { kind: 'author_supplement' }),
-      session.getToken()
+      readComments(),
+      readComments({ kind: 'author_supplement' }),
+      !props.browseOnly && session.getToken()
         ? listOwnWishComments(props.wishId)
         : Promise.resolve({ items: [], next_cursor: null }),
     ])
@@ -163,7 +187,7 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
     const result =
       section === 'own'
         ? await listOwnWishComments(props.wishId, cursor)
-        : await listWishComments(props.wishId, { kind: section, cursor })
+        : await readComments({ kind: section, cursor })
     if (!active()) return
     if (result.next_cursor === cursor) throw new Error('分页已变化')
     const list = section === 'comment' ? roots : section === 'own' ? own : supplements
@@ -190,7 +214,7 @@ async function expand(root: WishComment) {
   startRead()
   busy.value = true
   try {
-    const result = await listWishComments(props.wishId, {
+    const result = await readComments({
       root_comment_id: root.id,
       ...(previous?.cursor ? { cursor: previous.cursor } : {}),
     })
@@ -406,6 +430,7 @@ watch(
     props.wishId,
     props.contentVersion,
     props.commentsEpoch,
+    props.browseOnly,
     user.user?.id,
     session.getEpoch(),
   ],
@@ -440,13 +465,17 @@ onUnmounted(() => {
     ><button v-if="pendingControl" :disabled="writing" @click="runControl">原请求重试</button
     ><view class="comment-title"
       ><text class="section-title">聊聊这个心愿</text
-      ><button v-if="canWrite || pending" @click="composerOpen = !composerOpen">
+      ><button
+        v-if="commentOpen || pending"
+        :loading="isPageActionPending('wish-toggle-composer')"
+        @click="runPageAction(toggleComposer, 'wish-toggle-composer')"
+      >
         {{ composerOpen ? '收起输入' : '写评论' }}</button
-      ><button v-if="owner" :disabled="locked" @click="toggleOpen">
+      ><button v-if="owner && !browseOnly" :disabled="locked" @click="toggleOpen">
         {{ commentsOpen === false ? '开放评论' : '关闭评论' }}
       </button></view
     ><text v-if="commentsOpen === false">评论已关闭，已公开评论仍可阅读。</text
-    ><view v-if="supplements.length || owner" class="supplements"
+    ><view v-if="supplements.length || (owner && canWrite)" class="supplements"
       ><text class="section-title">作者补充</text
       ><CommentThread
         v-for="item in supplements"
@@ -506,7 +535,6 @@ onUnmounted(() => {
     ><text v-if="!roots.length && !busy && !error && !readError">还没有公开评论，来聊聊吧。</text
     ><button v-if="rootCursor" :disabled="busy" @click="more('comment')">
       {{ failedRead === 'comment' ? '重试加载更多评论' : '更多评论' }}</button
-    ><LoginLink v-if="!user.isLoggedIn">登录后评论</LoginLink
     ><CommentComposer
       v-if="canWrite || pending"
       v-model="body"
@@ -563,7 +591,14 @@ onUnmounted(() => {
       ><button v-if="ownCursor" :disabled="busy" @click="more('own')">
         {{ failedRead === 'own' ? '重试加载更多记录' : '更多本人记录' }}
       </button></view
-    ><button v-if="(failedRead === 'first' || error) && !pending" :disabled="busy" @click="load">
+    ><text v-if="browseOnly && (failedRead === 'first' || error)"
+      >点击微信的「前往小程序」后可查看评论。</text
+    >
+    <button
+      v-else-if="(failedRead === 'first' || error) && !pending"
+      :disabled="busy"
+      @click="load"
+    >
       刷新评论</button
     ><AppNotice :message="readError" kind="error" floating-only /><AppNotice
       :message="error"

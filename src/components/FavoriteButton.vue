@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLogin } from '@/composables/use-login'
 const { requestLogin } = useLogin()
-import { onUnmounted, ref, watch } from 'vue'
+import { nextTick, onUnmounted, ref, watch } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
 import AppIcon from '@/components/AppIcon.vue'
 import { interactionKey, setFavorite } from '@/api/interactions'
@@ -12,6 +12,8 @@ const props = defineProps<{
   targetId: string
   favorited?: boolean
   compact?: boolean
+  browseOnly?: boolean
+  refreshTarget?: (id: string) => Promise<boolean>
 }>()
 const emit = defineEmits<{ change: [active: boolean] }>()
 const active = ref(props.favorited === true)
@@ -57,17 +59,28 @@ onUnmounted(() => {
   visible = false
   generation++
 })
-async function toggle() {
+async function toggle(chosen?: boolean) {
   if (!visible || busy.value) return
+  if (props.browseOnly) {
+    uni.$emit('app:notice', { message: '请先点击微信的「前往小程序」，再继续操作。', kind: 'info' })
+    return
+  }
   if (!session.getToken()) {
-    requestLogin(() => toggle())
+    const { kind, targetId } = props
+    const intent = !active.value
+    requestLogin(async () => {
+      if (props.refreshTarget && !(await props.refreshTarget(targetId))) return
+      await nextTick()
+      if (visible && props.targetId === targetId && props.kind === kind && session.getToken())
+        await toggle(intent)
+    })
     return
   }
   const current = generation
   const command = pending.value ?? {
     kind: props.kind,
     id: props.targetId,
-    active: !active.value,
+    active: chosen ?? !active.value,
     key: interactionKey(),
     epoch: session.getEpoch(),
   }
