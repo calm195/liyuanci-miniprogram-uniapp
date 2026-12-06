@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { reactive } from 'vue'
+import { reactive, watchEffect } from 'vue'
 import ts from 'typescript'
 import { canWishAction } from '../src/utils/actions.ts'
 import { canApplyToWish } from '../src/utils/application.ts'
@@ -11,7 +11,7 @@ import type { WishPublicContent, WishResult } from '../src/types/wish.ts'
 import { shareReference } from '../src/utils/share.ts'
 import { isPublicContent } from '../src/utils/story.ts'
 import { emptyWish, wishStateLabels, wishContentNotice } from '../src/utils/wish.ts'
-import { actionRecoveryStore, loadRuntime } from './support/page-runtime.ts'
+import { actionRecoveryStore, loadRuntime, pageScript, settle } from './support/page-runtime.ts'
 
 const sample: WishResult = {
   id: 'synthetic-wish',
@@ -94,10 +94,12 @@ async function setup(
     error_code = 'VERSION_CONFLICT'
   }
   let command = async () => structuredClone(row)
+  let scopedFailure: Error | undefined
   const config = { useMock: false, wishWritesReady: true, apiBaseUrl: 'https://example.invalid' }
   const storage = new Map<string, unknown>()
   Object.assign(globalThis, {
     uni: {
+      stopPullDownRefresh: () => {},
       pageScrollTo: (options: (typeof scrolls)[number] | { scrollTop: number }) =>
         'scrollTop' in options ? restoredScrolls.push(options.scrollTop) : scrolls.push(options),
       getStorageSync: (key: string) => storage.get(key),
@@ -111,6 +113,7 @@ async function setup(
     },
     __detailRequest: async (options: (typeof calls)[number]) => {
       calls.push(options)
+      if (!options.method && options.auth !== false && scopedFailure) throw scopedFailure
       return options.method
         ? command()
         : options.auth === false
@@ -190,7 +193,9 @@ async function setup(
       rewards,
       wishStateLabels,
       wishContentNotice,
-      onPullDownRefresh: () => {},
+      onPullDownRefresh: (fn: () => Promise<void>) => {
+        hooks.pull = fn
+      },
       onPageScroll: (fn: NonNullable<typeof scrollListener>) => {
         scrollListener = fn
       },
@@ -208,14 +213,12 @@ async function setup(
       },
     },
   })
-  const source = readFileSync(
-    new URL('../src/pages/wish-detail/index.vue', import.meta.url),
-    'utf8',
-  )
-    .split('<script setup lang="ts">')[1]!
-    .split('</script>')[0]!
+  const file = readFileSync(new URL('../src/pages/wish-detail/index.vue', import.meta.url), 'utf8')
+  const commentsRef = /<WishComments\b[^>]*\bref="(\w+)"/u.exec(file)?.[1]
+  const source = file.split('<script setup lang="ts">')[1]!.split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState };`,
+    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
+      `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }`,
   )
   hooks.load!(query)
   hooks.show!()
@@ -237,6 +240,10 @@ async function setup(
     },
     loginPending: () => !!continueLogin,
     user,
+    session,
+    setScopedFailure: (status: number) => {
+      scopedFailure = Object.assign(new RequestError('合成读取失败'), { statusCode: status })
+    },
     recovery,
     RequestError,
     storage,
@@ -407,6 +414,210 @@ const actionableWish: WishResult = {
   public: publicWish,
   allowed_actions: ['postWishesIdApplications'],
 }
+
+test('分享心愿二次读取被拒绝时收起已展示的正文、应愿和原生分享', async () => {
+  for (const status of [401, 403, 404]) {
+    const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
+    await s.page.openSharedAction('share')
+    assert.equal(s.page.shareOpen.value, true)
+    s.setScopedFailure(status)
+    await s.hooks.pull!()
+    assert.equal(s.page.currentWish.value, null)
+    assert.equal(s.page.content.value, null)
+    assert.equal(s.page.commentsAvailable.value, false)
+    assert.equal(s.page.sharedActions.value, false)
+    assert.equal(s.page.shareOpen.value, false)
+    assert.equal(s.shareHooks.friend!(), null)
+    assert.match(s.page.error.value, /该心愿暂不可查看/)
+  }
+})
+
+test('分享心愿个性化读取短暂失败仍可阅读本轮公开正文，清除旧的申请状态', async () => {
+  const s = await setup(
+    { id: sample.id, shared: '1' },
+    { ...actionableWish, application_in_progress: true },
+  )
+  assert.equal(s.page.applicationInProgress.value, true)
+  s.setScopedFailure(503)
+  await s.hooks.pull!()
+  assert.equal(s.page.content.value.body, publicWish.body)
+  assert.equal(s.page.applicationInProgress.value, false)
+})
+
+async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: boolean) {
+  const props = reactive({
+    wishId: sample.id,
+    version: actionableWish.version,
+    contentVersion: 1,
+    commentsEpoch: 1,
+    commentsOpen: true,
+    browseOnly,
+  })
+  // 模拟父模板对子组件标量 props 的更新，并让 Vue 按实际调度次序运行其侦听器。
+  watchEffect(() => {
+    const wish = s.page.currentWish.value
+    const publicContent = s.page.publicContent.value
+    if (wish) {
+      props.contentVersion = wish.content_version ?? publicContent?.content_version
+      props.commentsEpoch = wish.comments_epoch ?? publicContent?.comments_epoch
+    }
+  })
+  const listing = {
+    first: ['old'],
+    more: ['old', 'second'],
+    pause: undefined as Promise<void> | undefined,
+  }
+  const calls: { cursor?: string; anonymous: boolean }[] = []
+  let ownReads = 0
+  let supplementReads = 0
+  const comments = await loadRuntime(
+    pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
+      '\nexport { roots, more, body, composerOpen, toggleComposer }',
+    {
+      defineProps: () => props,
+      defineEmits: () => () => {},
+      defineExpose: (surface: unknown) => s.page.mountComments(surface),
+      onUnmounted: () => {},
+      useUserStore: () => ({
+        get user() {
+          return s.user.validated ? s.user.user : null
+        },
+        get isLoggedIn() {
+          return !!s.session.getToken()
+        },
+      }),
+      session: s.session,
+      listOwnWishComments: async () => {
+        ownReads++
+        return { items: [], next_cursor: null }
+      },
+      listWishComments: async (
+        _id: string,
+        options: { kind?: string; cursor?: string } | undefined,
+        anonymous: boolean,
+      ) => {
+        if (options?.kind === 'author_supplement') {
+          supplementReads++
+          return { items: [], next_cursor: null }
+        }
+        calls.push({ cursor: options?.cursor, anonymous })
+        if (listing.pause) await listing.pause
+        const ids = options?.cursor ? listing.more : listing.first
+        return {
+          items: ids.map((id) => ({ id, body: id })),
+          next_cursor: options?.cursor ? null : 'page-two',
+        }
+      },
+    },
+  )
+  await settle()
+  const ids = () => comments.roots.value.map((row: { id: string }) => row.id)
+  return {
+    comments,
+    props,
+    ids,
+    listing,
+    calls,
+    ownReads: () => ownReads,
+    supplementReads: () => supplementReads,
+  }
+}
+
+test('游客和朋友圈只读详情下拉同步评论数和楼层，后续分页去重且不读取本人记录', async () => {
+  for (const browseOnly of [false, true]) {
+    const s = await setup(
+      browseOnly ? { id: sample.id, shared: '1' } : { id: sample.id },
+      { ...actionableWish, public: { ...publicWish, comment_count: 2 } },
+      undefined,
+      browseOnly,
+    )
+    if (!browseOnly) {
+      s.setToken('')
+      s.user.validated = false
+    }
+    const list = await mountComments(s, browseOnly)
+    await list.comments.more('comment')
+    assert.deepEqual(list.ids(), ['old', 'second'])
+    assert.equal(s.page.stats.value.comments, 2)
+    s.setRow({ ...actionableWish, public: { ...publicWish, comment_count: 3 } })
+    list.listing.first = ['fresh']
+    list.listing.more = ['fresh', 'last', 'third']
+    await s.hooks.pull!()
+    assert.equal(s.page.stats.value.comments, 3)
+    assert.deepEqual(list.ids(), ['fresh'])
+    await list.comments.more('comment')
+    assert.deepEqual(list.ids(), ['fresh', 'last', 'third'])
+    assert.equal(
+      list.calls.every((call) => call.anonymous === browseOnly),
+      true,
+    )
+    assert.equal(list.ownReads(), 0)
+  }
+})
+
+test('同账号资格复核和手动刷新保留评论草稿，换号或切换正文版本时清理', async () => {
+  const s = await setup({ id: sample.id }, actionableWish)
+  const { comments, props, calls } = await mountComments(s, false)
+  await comments.toggleComposer()
+  comments.body.value = '合成草稿'
+  s.user.refresh = async () => {
+    s.user.user = { ...s.user.user }
+  }
+  await s.page.openSharedAction('share')
+  assert.equal(comments.body.value, '合成草稿')
+  assert.equal(comments.composerOpen.value, true)
+  assert.equal(calls.length, 1)
+  await s.hooks.pull!()
+  assert.equal(calls.length, 2)
+  assert.equal(comments.body.value, '合成草稿')
+  s.user.user = { ...s.user.user, id: 'other' }
+  assert.equal(comments.body.value, '')
+  assert.equal(comments.composerOpen.value, false)
+  await comments.toggleComposer()
+  comments.body.value = '另一份草稿'
+  props.contentVersion = 2
+  assert.equal(comments.body.value, '')
+  assert.equal(comments.composerOpen.value, false)
+})
+
+test('下拉遇正文版本、评论设置或两者一起变化时等待同一组评论读取', async () => {
+  for (const [contentVersion, epoch] of [
+    [2, 1],
+    [1, 2],
+    [2, 2],
+  ] as const) {
+    const row = { ...actionableWish, comments_epoch: 1 }
+    const s = await setup({ id: sample.id }, row)
+    const list = await mountComments(s, false)
+    await list.comments.toggleComposer()
+    list.comments.body.value = '旧上下文草稿'
+
+    s.setRow({
+      ...row,
+      content_version: contentVersion,
+      comments_epoch: epoch,
+      public: { ...publicWish, content_version: contentVersion, comment_count: 1 },
+    })
+    list.listing.first = ['updated']
+    let release!: () => void
+    list.listing.pause = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let finished = false
+    const pull = Promise.resolve(s.hooks.pull!()).then(() => {
+      finished = true
+    })
+    await settle()
+    assert.equal(finished, false)
+    release()
+    await pull
+    assert.deepEqual(list.ids(), ['updated'])
+    assert.equal(s.page.stats.value.comments, 1)
+    assert.equal(list.comments.body.value, '')
+    assert.equal(list.comments.composerOpen.value, false)
+    assert.deepEqual([list.calls.length, list.supplementReads(), list.ownReads()], [2, 2, 2])
+  }
+})
 
 test('同一心愿的不看此内容可切换，换账号后不继承原账号状态', async () => {
   const s = await setup({ id: sample.id, shared: '1' }, actionableWish)

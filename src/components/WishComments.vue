@@ -94,6 +94,7 @@ function revokeOnDenied(failure: unknown) {
 }
 let generation = 0
 let readGeneration = 0
+let contextRead: Promise<void> = Promise.resolve()
 let mounted = true
 let visible = true
 const commentOpen = computed(() => props.commentsOpen !== false)
@@ -425,20 +426,25 @@ function clear() {
   reply.value = null
   editing.value = null
 }
+// 同账号复核会替换用户对象，只有身份、正文版本或评论设置实际变化时才清空草稿。
 watch(
-  () => [
-    props.wishId,
-    props.contentVersion,
-    props.commentsEpoch,
-    props.browseOnly,
-    user.user?.id,
-    session.getEpoch(),
+  [
+    () => props.wishId,
+    () => props.contentVersion,
+    () => props.commentsEpoch,
+    () => props.browseOnly,
+    () => user.user?.id,
+    () => session.getEpoch(),
   ],
   () => {
     clear()
     if (visible) {
       restoreCommand()
-      void load()
+      const active = ticket()
+      // 同一次父组件渲染可能同时更新正文版本和评论设置，等属性更新完成再读一组。
+      contextRead = nextTick(async () => {
+        if (active()) await load()
+      })
     }
   },
   { immediate: true, flush: 'sync' },
@@ -457,6 +463,12 @@ onUnmounted(() => {
   mounted = false
   clear()
 })
+function prepareRefresh() {
+  const previous = contextRead
+  // 父详情复核后，若版本或账号已变，等待新上下文正在进行的读取。
+  return () => (contextRead === previous ? load() : contextRead)
+}
+defineExpose({ prepareRefresh })
 </script>
 <template>
   <view class="card wish-comments"

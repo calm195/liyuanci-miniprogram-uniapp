@@ -30,6 +30,7 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     ...(source.includes('import { restoreHashtagOrigin }')
       ? { restoreHashtagOrigin: async () => {} }
       : {}),
+    defineExpose: () => {},
     onHide: () => {},
     onUnload: () => {},
     onPullDownRefresh: () => {},

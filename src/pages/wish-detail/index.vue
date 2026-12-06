@@ -168,6 +168,7 @@ const moderationAvailable = computed(
   () => !config.useMock && !!publicContent.value && !isOwner.value,
 )
 const commentsRequested = ref(false)
+const commentsSection = ref<{ prepareRefresh: () => () => Promise<void> } | null>(null)
 const commentsAvailable = computed(() => !config.useMock && publicAvailable.value)
 async function openComments() {
   if (!visible || busy.value || !commentsAvailable.value) return
@@ -396,7 +397,12 @@ async function load() {
     const owner = user.user?.id
     const scoped =
       sharedEntry.value && !browseOnly.value && owner && user.validated
-        ? await getWish(targetId, false, true).catch(() => null)
+        ? await getWish(targetId, false, true).catch((failure: unknown) => {
+            // 第二次读取若已明确撤权或下架，第一次读到的公开正文也必须收起。
+            if (failure instanceof RequestError && [401, 403, 404].includes(failure.statusCode))
+              throw failure
+            return null
+          })
         : null
     if (!isCurrent()) return
     if (
@@ -422,6 +428,7 @@ async function load() {
     snapshotEpoch.value = epoch
     snapshotOwner.value = owner || ''
     if (!config.useMock && projection) void recordView(targetId)
+    return true
   } catch (failure) {
     if (!isCurrent()) return
     clearProjection()
@@ -805,7 +812,13 @@ onUnload(() => {
 })
 onPullDownRefresh(async () => {
   try {
-    if (!openingAction.value) await load()
+    if (openingAction.value) return
+    const section = commentsSection.value
+    const refresh = section?.prepareRefresh()
+    if (!(await load()) || !refresh) return
+    await nextTick()
+    // 新挂载的评论区会自行首次读取；复用的组件需要显式刷新列表。
+    if (visible && commentsAvailable.value && section === commentsSection.value) await refresh()
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -1107,6 +1120,7 @@ onPullDownRefresh(async () => {
       >
       <view v-if="commentsAvailable && currentWish" id="wish-comments" class="wish-comment-section">
         <WishComments
+          ref="commentsSection"
           :key="currentWish.id"
           :wish-id="currentWish.id"
           :version="currentWish.version"
