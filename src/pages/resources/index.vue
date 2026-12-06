@@ -187,7 +187,8 @@ function switchTab(value: 'learn' | 'plaza') {
   if (tab.value === value) return
   tab.value = value
   contribution.value = false
-  return page.reload(true)
+  // 切换即时完成，列表用页面代次独立刷新，已显示的投稿入口可立即操作。
+  void page.reload(true)
 }
 const courseTypeOptions = [
   { value: '', name: '全部课程类型' },

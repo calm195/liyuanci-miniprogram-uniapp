@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import { WeappTailwindcss } from 'weapp-tailwindcss/vite'
 import { weixinSharePages } from './scripts/weixin-share-pages'
+import { assertReleaseApi } from './scripts/weixin-release.mts'
 
 // DCloud 插件使用 CommonJS；显式读取 default，兼容 ESM 配置。
 const require = createRequire(import.meta.url)
@@ -13,6 +14,14 @@ const projectRoot = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   plugins: [
+    {
+      name: 'weixin-release-api',
+      apply: 'build',
+      configResolved({ env }) {
+        if (process.env.UNI_PLATFORM === 'mp-weixin' && env.PROD)
+          assertReleaseApi(env.VITE_API_BASE_URL)
+      },
+    },
     weixinSharePages(),
     uni(),
     // 小程序不能直接使用浏览器 CSS，插件负责转换选择器与尺寸单位。

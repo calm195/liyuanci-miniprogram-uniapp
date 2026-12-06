@@ -3,10 +3,12 @@ import { log } from 'node:console'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { env } from 'node:process'
+import { cwd, env } from 'node:process'
 import { setImmediate } from 'node:timers/promises'
 import { URL } from 'node:url'
 import { baseParse } from '@vue/compiler-core'
+import { loadEnv } from 'vite'
+import { assertReleaseApi } from './weixin-release.mts'
 
 const build = createRequire(
   env.UNI_OUTPUT_DIR
@@ -14,6 +16,18 @@ const build = createRequire(
     : new URL('../dist/build/mp-weixin/app.js', import.meta.url),
 )
 const manifest = build('./app.json')
+const compiled = build('./config/index.js').config
+const expectedApi = loadEnv('production', cwd()).VITE_API_BASE_URL
+assertReleaseApi(compiled.apiBaseUrl)
+assert.equal(compiled.apiBaseUrl, expectedApi, '微信制品必须使用本次构建配置的 API')
+assert.equal(compiled.isDev, false, '微信制品必须使用生产模式')
+assert.equal(compiled.useMock, false, '微信制品必须关闭合成模式')
+const project = build('./project.config.json')
+assert.equal(project.setting.urlCheck, true, '微信制品必须校验合法域名')
+const sourceManifest = JSON.parse(
+  readFileSync(new URL('../src/manifest.json', import.meta.url), 'utf8'),
+)
+assert.equal(project.appid, sourceManifest['mp-weixin'].appid, '微信制品 AppID 与源码清单不一致')
 function registeredRoutes(config, pathOf) {
   return [
     ...config.pages.map(pathOf),

@@ -1,6 +1,7 @@
 import { replaceDictionaries } from '../src/features/dictionaries/catalog.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { session } from '../src/utils/session.ts'
 import { resourceSchemas, resourceOperations } from '../src/utils/resource-contract.ts'
@@ -16,7 +17,8 @@ import {
   resourceId,
   categoryId,
 } from './support/resources-runtime.ts'
-import { settle } from './support/page-runtime.ts'
+import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
+import { reactive } from 'vue'
 import type { Input } from './support/resources-runtime.ts'
 import { beijingTime } from '../src/utils/capsules.ts'
 
@@ -242,7 +244,8 @@ test('REQ-023：分类完整翻页、搜索交集、晚到结果与循环游标'
     }
     return envelope(sample('resourcesList'))
   })
-  await s.runtime.switchTab('plaza')
+  s.runtime.switchTab('plaza')
+  await setImmediate()
   assert.equal(categoryCalls, 2)
   assert.equal(s.runtime.categories.value.length, 2)
   s.runtime.category.value = categoryId
@@ -392,7 +395,7 @@ test('资料反馈遭限流后保留原始请求并在重试时复用', async ()
   assert.deepEqual(writes[0], writes[1])
   assert.equal(s.runtime.pending.value, null)
 })
-test('REQ-023：403清空敏感详情，401清会话，投稿仅固定图且缺图可关闭', async () => {
+test('REQ-023：403清空敏感详情，401清会话，投稿入口离页关闭', async () => {
   const s = await setupResourcePage('detail')
   s.transport(async () => ({
     statusCode: 403,
@@ -417,7 +420,7 @@ test('REQ-023：403清空敏感详情，401清会话，投稿仅固定图且缺�
   assert.match(source, /mode="widthFix"/)
   assert.doesNotMatch(source, /uploadFile|sendMessage|navigateTo/)
   const index = await setupResourcePage('index')
-  await index.runtime.switchTab('plaza')
+  index.runtime.switchTab('plaza')
   index.runtime.openContribution()
   assert.equal(index.runtime.contribution.value, true)
   index.hide()
@@ -433,45 +436,98 @@ test('REQ-023：403清空敏感详情，401清会话，投稿仅固定图且缺�
   assert.match(requestSource, /validateResponse/)
 })
 
-test('REQ-023：固定二维码缺图不预览、加载失败可重试、查看大图只使用固定路径', async () => {
-  const source = readFileSync(
-    new URL('../src/components/ResourceContribution.vue', import.meta.url),
-    'utf8',
+test('投稿二维码只读取当前 API 的版本化图片，游客和登录账号共用一份公开配置', async () => {
+  let data: unknown
+  const adapter = await loadRuntime(
+    readFileSync(new URL('../src/api/resource-submission-qr.ts', import.meta.url), 'utf8'),
+    {
+      config: { apiBaseUrl: 'https://campus.example/api/v1/' },
+      request(options: { url: string; auth: boolean }) {
+        assert.equal(options.url, '/resource-submission-qr')
+        assert.equal(options.auth, false)
+        return data
+      },
+    },
   )
-    .split('<script setup lang="ts">')[1]!
-    .split('</script>')[0]!
-  const { loadRuntime } = await import('./support/page-runtime.ts')
-  const views: unknown[] = []
-  let fail: () => void = () => {}
-  async function component(image: string) {
-    return loadRuntime(source + '\nexport {preview,retry,failed,attempt}', {
-      resourceContributionImage: image,
-      defineProps: () => ({ open: true }),
+  data = { version: 0, image_url: null }
+  assert.equal(await adapter.getResourceSubmissionQr(), null)
+  data = { version: 2, image_url: '/api/v1/resource-submission-qr/images/2' }
+  assert.equal(
+    await adapter.getResourceSubmissionQr(),
+    'https://campus.example/api/v1/resource-submission-qr/images/2',
+  )
+  for (const invalid of [
+    null,
+    {},
+    { version: 2, image_url: 'https://other.example/qr' },
+    { version: 2, image_url: '/api/v1/resource-submission-qr/images/1' },
+    { version: 0, image_url: '' },
+  ]) {
+    data = invalid
+    await assert.rejects(adapter.getResourceSubmissionQr())
+  }
+})
+
+test('投稿二维码每次打开重新读取，区分空态与失败；更换后可预览，新旧请求不会串用', async () => {
+  const props = reactive({ open: false })
+  const replies: Array<(url: string | null) => void> = []
+  const failures: Array<(error: Error) => void> = []
+  const views: string[] = []
+  const component = await loadRuntime(
+    pageScript(new URL('../src/components/ResourceContribution.vue', import.meta.url)) +
+      '\nexport {imageUrl,state,load,imageFailed,preview}',
+    {
+      getResourceSubmissionQr: () =>
+        new Promise<string | null>((resolve, reject) => {
+          replies.push(resolve)
+          failures.push(reject)
+        }),
+      defineProps: () => props,
       defineEmits: () => () => {},
+      onUnmounted() {},
       uni: {
-        previewImage(options: { fail: () => void }) {
-          views.push(options)
-          fail = options.fail
+        previewImage(options: { urls: string[]; current: string }) {
+          assert.deepEqual(options.urls, [options.current])
+          views.push(options.current)
         },
       },
-    })
-  }
-  const missing = await component('')
-  missing.preview()
-  assert.equal(views.length, 0)
-  const ready = await component('/static/synthetic-test-qr.png')
-  ready.preview()
-  assert.equal(views.length, 1)
-  assert.deepEqual((views[0] as { urls: string[] }).urls, ['/static/synthetic-test-qr.png'])
-  fail()
-  assert.equal(ready.failed.value, true)
-  ready.preview()
-  assert.equal(views.length, 1)
-  ready.retry()
-  assert.equal(ready.failed.value, false)
-  assert.equal(ready.attempt.value, 1)
-  ready.preview()
-  assert.equal(views.length, 2)
+    },
+  )
+  assert.equal(replies.length, 0)
+  props.open = true
+  assert.equal(component.state.value, 'loading')
+  replies[0]!(null)
+  await settle()
+  assert.equal(component.state.value, 'empty')
+  component.preview()
+  assert.deepEqual(views, [])
+  props.open = false
+  props.open = true
+  failures[1]!(new Error('网络不可用'))
+  await settle()
+  assert.equal(component.state.value, 'failed')
+  const retry = component.load()
+  replies[2]!('first')
+  await retry
+  component.imageFailed('first')
+  replies[3]!('replacement')
+  await settle()
+  component.imageFailed('first')
+  component.preview()
+  assert.deepEqual(views, ['replacement'])
+  component.imageFailed('replacement')
+  replies[4]!('replacement')
+  await settle()
+  assert.equal(component.state.value, 'failed')
+  assert.equal(replies.length, 5)
+  props.open = false
+  props.open = true
+  props.open = false
+  props.open = true
+  replies[6]!('latest')
+  replies[5]!('outdated')
+  await settle()
+  assert.equal(component.imageUrl.value, 'latest')
 })
 
 test('资料四类固定点评独立于展示字典，改选与取消响应保持个人版本', async () => {

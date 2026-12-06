@@ -52,7 +52,7 @@ Tailwind CSS 4 由现有 `weapp-tailwindcss` Vite 插件适配小程序，入口
 
 学习平台的「我的申请」展示本人提交的教师、课程和任课关系。完成学生认证且当前允许投稿的用户可从名录或详情发起申请，审批通过后打开正式记录。任课申请可选填计分占比、课室周数和实验周数。选填的风格票在已有开课提交成功时计入，新开课在获批后计入。重提默认跳过风格票。表单仅在当前账号会话内存中保留待核实请求，可用原幂等键重试。
 
-资料广场右下角的“+”使用 `src/config/resources.ts` 中的固定图片路径作为投稿联系入口。负责人提供正式 PNG/JPEG 后，将原图放入 `src/static`，将 `resourceContributionImage` 改为对应 `/static/...` 路径，再重新构建和发布。当前空路径显示“投稿二维码暂未配置”，不会创建替代联系人图；二维码完整显示和可识别性须在微信真机核验。
+资料广场右下角的“+”向公开接口 `GET /api/v1/resource-submission-qr` 读取管理端当前设置的负责人二维码，游客也可查看。图片使用同一 API 域名的版本化地址。管理员更换图片后，下次打开即可查看新图。尚未上传时显示“投稿二维码暂未配置”，网络失败可重试。微信公众平台需登记 API 源站的 request 和 downloadFile 合法域名。
 
 ## 3. 项目启动方式
 
@@ -80,11 +80,11 @@ VITE_API_BASE_URL=http://127.0.0.1:8080/api/v1
 VITE_USE_MOCK=false
 ```
 
-开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`；公网 HTTP 会在发请求前被拒绝。生产构建仍只允许 HTTPS，此规则由构建模式决定，不受 Mock 开关控制。修改环境配置后需重启开发构建。
+开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`；公网 HTTP 会在发请求前被拒绝。正式构建默认读取 `.env.production` 中的 `https://kurous.cn/api/v1`。可在命令环境中显式设置 `VITE_API_BASE_URL` 或通过 `.env.production.local` 选择已登记的其他 HTTPS 域名。修改环境配置后需重启开发构建。
 
 微信开发者工具本地 HTTP 联调需在“详情 → 本地设置”勾选“不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书”。真机的回环地址指手机自身，应改填电脑的局域网 IP，并确保同网、后端监听局域网接口且防火墙放行端口；真机还需按微信调试能力配置，正式环境使用 HTTPS 合法域名。
 
-人工验证：开发模式填写本机或私网 HTTP，点击登录确认请求抵达测试后端；改为公网 HTTP 应提示配置错误且无网络请求。使用同一本地 HTTP 配置运行 `npm run build:mp-weixin` 并导入生产产物，点击登录应提示必须配置 HTTPS；生产真实联调需改回可用的 HTTPS 地址。
+发布验证覆盖实际生成的 API 地址、正式模式、Mock 关闭、微信 AppID 和合法域名校验。显式传入空地址、本机或 HTTP 地址时，微信正式构建会报错退出。
 
 排查微信头像和昵称时，可为真机调试构建设置 `VITE_WECHAT_PROFILE_DEBUG=true`。用有该 AppID 调试权限的手机微信扫描开发者工具「真机调试」码，并在调试器查看「微信资料」日志与头像上传、个人资料更新请求。日志仅包含能力、授权和事件结果，正式打包保持默认关闭。
 
@@ -111,7 +111,7 @@ npm run build:mp-weixin
 - 业务源码修改后运行 `npm run check`；格式检查失败时运行 `npm run format`，再重跑完整检查。修改页面、样式、依赖或构建配置后还须运行 `npm run build:mp-weixin`。纯文档整理执行格式、链接、固定输入及差异检查。不得关闭规则、忽略源码或删除测试绕过检查。
 - 保持 `@dcloudio/*` 编译相关包版本一致，不单独升级 Vite/Vue 破坏官方依赖组合。
 - 当前编译链采用 [DCloud 官方 Vue3 TypeScript 稳定模板](https://github.com/dcloudio/uni-preset-vue/tree/vite-ts)的 `3.0.0-5030420261029002`，配套 Vite `5.2.8` 与 Vue `3.4.21`。升级时先核对官方模板，再同步更新编译包与锁文件，完整执行 `npm run check` 和微信构建；不要直接运行 `npm audit fix --force`，其建议可能降级 DCloud 或破坏编译器组合。
-- `package.json` 的 `overrides` 固定已验证的传递依赖安全补丁，涉及 Babel、ZIP、Express、图像解码、国际化消息解析、路径/样式解析和 WebSocket；`yaml` 显式满足新版 PostCSS 配置加载器的可选 peer。每次更新依赖使用 `npm audit --registry=https://registry.npmjs.org` 复查，待官方依赖吸收补丁后再逐项移除覆盖。Vite/esbuild、Vue 服务端渲染、vue-i18n 和 DCloud 自动化工具的旧下载器仍存在上游审计项；现有编译通过不表示这些风险已修复。H5 开发服务器仅监听 `127.0.0.1` 并关闭 CORS，不应对外暴露。
+- `package.json` 的 `overrides` 固定已验证的传递依赖安全补丁，涉及 Babel、ZIP、Express、图像解码、国际化消息解析、路径/样式解析和 WebSocket；`yaml` 显式满足新版 PostCSS 配置加载器的可选 peer。每次更新依赖使用 `npm audit --registry=https://registry.npmjs.org` 复查，待官方依赖吸收补丁后再逐项移除覆盖。官方编译器固定的 Vite、esbuild、Vue 服务端渲染、旧版 Intlify 核心和微信自动化图片读取器仍有上游公告。升级 Vite 或 Vue 时须同步其编译器和渲染器。H5 开发服务器仅监听 `127.0.0.1` 并关闭 CORS，不应对外暴露。
 - 禁止写入密钥、真实密码或真实用户数据；AppSecret 仅由服务端持有。新增环境变量同步 `.env.example` 与本说明。
 - 源码与 docs 的本地和远程仅保留 `develop`、`main`，日常开发均使用 `develop`；仅在用户授权范围内提交，不自动 push、发布、部署或创建远程仓库。
 - README 仅维护项目介绍、选项与目录、启动方式、开发规范与须知；本工程不保留阶段文档，现状、缺陷与后续计划在docs工程滚动维护。

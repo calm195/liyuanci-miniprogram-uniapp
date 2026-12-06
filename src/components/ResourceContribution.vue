@@ -1,51 +1,87 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { resourceContributionImage } from '@/config/resources'
-defineProps<{ open: boolean }>()
+import { onUnmounted, ref, watch } from 'vue'
+import { getResourceSubmissionQr } from '@/api/resource-submission-qr'
+const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const failed = ref(false)
-const attempt = ref(0)
+const imageUrl = ref('')
+const state = ref<'loading' | 'empty' | 'ready' | 'failed'>('loading')
+let generation = 0
+async function load(failedUrl?: string) {
+  if (!props.open) return
+  const current = ++generation
+  imageUrl.value = ''
+  state.value = 'loading'
+  try {
+    const next = await getResourceSubmissionQr()
+    if (!props.open || current !== generation) return
+    imageUrl.value = next || ''
+    state.value = !next ? 'empty' : next === failedUrl ? 'failed' : 'ready'
+  } catch {
+    if (props.open && current === generation) state.value = 'failed'
+  }
+}
+// 图片取回时运营可能已替换版本。重读配置，只有图片确实已更新才自动重新加载。
+function imageFailed(url?: string) {
+  if (url && url === imageUrl.value && state.value === 'ready') void load(url)
+}
+function onImageError(event: { currentTarget: unknown }) {
+  const target = event.currentTarget as { dataset?: { url?: string } } | null
+  imageFailed(target?.dataset?.url)
+}
 function preview() {
-  if (!resourceContributionImage || failed.value) return
+  if (!props.open || state.value !== 'ready' || !imageUrl.value) return
+  const url = imageUrl.value
+  const current = generation
   uni.previewImage({
-    urls: [resourceContributionImage],
-    current: resourceContributionImage,
+    urls: [url],
+    current: url,
     fail: () => {
-      failed.value = true
+      if (current === generation) imageFailed(url)
     },
   })
 }
-function retry() {
-  failed.value = false
-  attempt.value++
-}
+watch(
+  () => props.open,
+  (open) => {
+    if (open) void load()
+    else {
+      generation++
+      imageUrl.value = ''
+    }
+  },
+  { immediate: true, flush: 'sync' },
+)
+onUnmounted(() => {
+  generation++
+})
 </script>
 <template>
   <view v-if="open" class="contribution-mask" @tap.self="emit('close')">
     <view class="contribution-panel">
       <text class="ui-copy title">资料投稿</text>
-      <text class="ui-copy">添加资料负责人微信，备注“资料投稿”</text>
-      <text v-if="!resourceContributionImage" class="ui-copy">投稿二维码暂未配置</text>
-      <template v-else>
-        <AppNotice :message="failed ? '二维码加载失败，请重试。' : ''" kind="error" />
-        <image
-          v-if="!failed"
-          :key="attempt"
-          :src="resourceContributionImage"
-          class="contribution-image"
-          mode="widthFix"
-          @error="failed = true"
-        />
+      <text v-if="state === 'loading'" class="ui-copy">正在读取投稿二维码…</text>
+      <text v-else-if="state === 'empty'" class="ui-copy">投稿二维码暂未配置</text>
+      <template v-else-if="state === 'failed'">
+        <AppNotice message="二维码加载失败，请重试。" kind="error" />
         <button
-          v-if="failed"
           class="ui-button"
           :loading="isPageActionPending('components-ResourceContribution-button-1')"
-          @click="runPageAction(() => retry(), 'components-ResourceContribution-button-1')"
+          @click="runPageAction(() => load(), 'components-ResourceContribution-button-1')"
         >
           重试加载
         </button>
+      </template>
+      <template v-else>
+        <text class="ui-copy">添加资料负责人微信，备注“资料投稿”</text>
+        <image
+          :key="imageUrl"
+          :src="imageUrl"
+          :data-url="imageUrl"
+          class="contribution-image"
+          mode="widthFix"
+          @error="onImageError"
+        />
         <button
-          v-else
           class="ui-button"
           :loading="isPageActionPending('components-ResourceContribution-button-2')"
           @click="runPageAction(() => preview(), 'components-ResourceContribution-button-2')"

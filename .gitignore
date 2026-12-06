@@ -24,5 +24,6 @@ Thumbs.db
 dist/
 .env*
 !.env.example
+!.env.production
 *.local
 coverage/

@@ -3,6 +3,13 @@ import { test } from 'node:test'
 import { computed, reactive } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { createPageInteractionMixin } from '../src/utils/page-interaction.ts'
+import {
+  envelope,
+  learningEnvelope,
+  sample,
+  setupResourcePage,
+} from './support/resources-runtime.ts'
+import { setImmediate } from 'node:timers/promises'
 
 function setup() {
   let stack: unknown[] = []
@@ -31,6 +38,37 @@ function setup() {
       mixin.methods.isPageActionPending.call(vm, key),
   }
 }
+
+test('切到资料广场后分类尚在读取时，第一次点投稿就能打开，列表返回后保留弹窗', async () => {
+  const resource = await setupResourcePage('index')
+  const s = setup()
+  const vm = s.page()
+  s.stack([vm])
+  s.mixin.onShow.call(vm)
+  let release = () => {}
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  resource.transport(async ({ url }) => {
+    if (url.includes('/learning/entries')) return learningEnvelope({ items: [], next_cursor: null })
+    if (url.includes('/resource-categories')) {
+      await delayed
+      return envelope(sample('resourceCategoriesList'))
+    }
+    return envelope(sample('resourcesList'))
+  })
+  s.run(vm, () => resource.runtime.switchTab('plaza'), 'resource-tab')
+  await setImmediate()
+  assert.equal(resource.runtime.page.busy.value, true)
+  s.run(vm, resource.runtime.openContribution, 'learning-contribute')
+  assert.equal(resource.runtime.contribution.value, true)
+  release()
+  await setImmediate()
+  assert.equal(resource.runtime.page.busy.value, false)
+  assert.equal(resource.runtime.contribution.value, true)
+  resource.hide()
+  assert.equal(resource.runtime.contribution.value, false)
+})
 
 test('REQ-018：前后台页面同时收到点击时仅栈顶执行，返回后恢复交互', () => {
   const s = setup()
