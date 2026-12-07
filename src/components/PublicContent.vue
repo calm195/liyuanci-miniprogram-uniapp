@@ -74,7 +74,7 @@ const displayedBody = computed(() =>
         }}</text
       >
       <text v-if="content.author.identity_tags?.grade"
-        >年级：{{ content.author.identity_tags.grade }}</text
+        >年级：{{ content.author.grade_label || content.author.identity_tags.grade }}</text
       >
     </view>
     <view v-if="kind && !readOnly" class="content-actions">

@@ -35,10 +35,11 @@ export function whisperIdentityPreview(
   approvedLabel?: string,
   hidden?: boolean,
   profileNickname?: string,
+  hiddenLabel = '小鲤鱼',
 ) {
   if (mode === 'named') return approvedLabel || '树洞昵称暂不可用'
   if (mode === 'anonymous') return '小鲤鱼 · 跨帖重新分配匿名身份'
-  if (hidden) return '小鲤鱼 · 全局隐藏已开启'
+  if (hidden) return `${hiddenLabel} · 全局隐藏已开启`
   const labels = Object.values(whisperTagLabels(tags, config)).filter(Boolean)
   if (!labels.length) return '请选择要展示的标签'
   return [profileNickname?.trim(), ...labels].filter(Boolean).join(' · ')
@@ -87,8 +88,17 @@ export function identityFor(
     if (!nickname?.active) throw new Error('请先设置并等待树洞昵称审核通过。')
     return { mode, nickname_version: nickname.active.nickname_version }
   }
-  if (!tags.campus && !tags.grade && !tags.gender) throw new Error('保留至少一项，或选择完全匿名。')
+  return semiIdentityFor(tags, config)
+}
+
+export function semiIdentityFor(
+  tags: WhisperTagsDraft,
+  config: ModuleConfig | null,
+  emptyMessage = '保留至少一项，或选择完全匿名。',
+): Extract<IdentityInput, { mode: 'semi' }> {
+  if (!tags.campus && !tags.grade && !tags.gender) throw new Error(emptyMessage)
   if (
+    !config ||
     !semiReady(config) ||
     (tags.grade && !config.grade_dictionary.items.some((item) => item.code === tags.grade))
   )
@@ -100,7 +110,7 @@ export function identityFor(
   }
   if (!matchesSchema(whisperSchemas.IdentityInput!, input, whisperSchemas))
     throw new Error('请从受控选项选择身份标签。')
-  return input as IdentityInput
+  return input as Extract<IdentityInput, { mode: 'semi' }>
 }
 export function mergeWhisperPage<T extends { id: string }>(
   old: T[],

@@ -4,7 +4,7 @@ import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-
 import { whisperIdentityPreview, whisperStates, whisperTagsDraft } from '@/utils/whisper-content'
 import CommentComposer from '@/components/CommentComposer.vue'
 import WhisperIdentity from '@/components/WhisperIdentity.vue'
-import WhisperIdentityPreview from '@/components/WhisperIdentityPreview.vue'
+import IdentityDisplayPreview from '@/components/IdentityDisplayPreview.vue'
 import { useUserStore } from '@/stores/user'
 import type { IdentityInput } from '@/types/whispers'
 const props = defineProps<{ editor: ReturnType<typeof useWhisperCommentEditor> }>()
@@ -115,7 +115,7 @@ watch(
     >
       <template v-if="canSubmit" #identity>
         <text class="comment-identity-caption">本条暖评身份 · {{ modeNames[mode] }}</text>
-        <WhisperIdentityPreview v-if="!adjusting" :value="preview" />
+        <IdentityDisplayPreview v-if="!adjusting" :value="preview" />
         <view v-else class="comment-identity-settings">
           <WhisperIdentity
             v-model:mode="draftMode"

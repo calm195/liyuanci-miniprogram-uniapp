@@ -1,0 +1,54 @@
+.identity-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  min-width: 0;
+  padding: 28rpx;
+  border: 1px solid var(--theme-line);
+  border-radius: 34rpx;
+  background: var(--theme-surface);
+}
+.identity-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64rpx;
+  color: var(--theme-ink);
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+}
+.identity-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.identity-choices .identity-option {
+  flex: 1 0 26%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 8rpx;
+  border: 1px solid var(--theme-line);
+  border-radius: 20rpx;
+  background: var(--theme-surface);
+  color: var(--theme-ink);
+  font-size: 25rpx;
+  line-height: 1.4;
+}
+.identity-option::after {
+  border: 0;
+}
+.identity-choices .identity-selected {
+  border-color: var(--theme-teal);
+  background: var(--theme-mint);
+  color: var(--theme-teal);
+  font-weight: 650;
+}
+.identity-hint {
+  margin: 0;
+  color: var(--theme-muted);
+  font-size: 24rpx;
+  line-height: 1.5;
+}

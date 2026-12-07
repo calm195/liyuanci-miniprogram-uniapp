@@ -8,7 +8,7 @@ import {
   whisperTagLabels,
   whisperTagsDraft,
 } from '@/utils/whisper-content'
-import WhisperIdentityPreview from '@/components/WhisperIdentityPreview.vue'
+import IdentityDisplayPreview from '@/components/IdentityDisplayPreview.vue'
 import WhisperNicknameSetup from '@/components/WhisperNicknameSetup.vue'
 import type { IdentityInput, ModuleConfig, NicknameState } from '@/types/whispers'
 import { useUserStore } from '@/stores/user'
@@ -21,6 +21,7 @@ const props = defineProps<{
   profileDefaults?: boolean
   comment?: boolean
   originalNicknameUnavailable?: boolean
+  wish?: { locked?: boolean; namedPreview: string }
 }>()
 const user = useUserStore()
 const identityCampuses = campuses.filter((item) => item.value !== 'any')
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 }>()
 const semi = computed(() => semiReady(props.config))
 const nicknameOpen = ref(false)
+const displayedMode = computed(() => (nicknameOpen.value ? 'named' : props.mode))
 const profileTags = computed<WhisperTagsDraft | null>(() => {
   if (!props.profileDefaults || !user.validated || user.user?.verification !== 'verified')
     return null
@@ -61,23 +63,35 @@ const modes = [
   { value: 'semi', label: '半匿名' },
   { value: 'named', label: '树洞昵称' },
 ] as const
+const availableModes = computed(() =>
+  props.wish
+    ? ([
+        { value: 'named', label: '公开署名' },
+        { value: 'semi', label: '半匿名' },
+      ] as const)
+    : modes,
+)
 const noTags = computed(() => !props.tags.campus && !props.tags.gender && !props.tags.grade)
 const preview = computed(() =>
-  whisperIdentityPreview(
-    props.mode,
-    props.tags,
-    props.config,
-    props.originalNicknameUnavailable ? undefined : props.nickname?.active?.label,
-    user.user?.hide_identity_tags,
-    props.comment ? user.user?.nickname : undefined,
-  ),
+  props.wish && props.mode === 'named'
+    ? props.wish.namedPreview
+    : whisperIdentityPreview(
+        props.mode,
+        props.tags,
+        props.config,
+        props.originalNicknameUnavailable ? undefined : props.nickname?.active?.label,
+        user.user?.hide_identity_tags,
+        props.comment ? user.user?.nickname : undefined,
+        props.wish ? '心愿匿名编号' : undefined,
+      ),
 )
 function unavailable(mode: IdentityInput['mode']) {
+  if (props.wish) return !!props.wish.locked || (mode === 'semi' && !semi.value)
   return (mode === 'semi' && !semi.value) || (mode === 'named' && !props.config?.enabled)
 }
 function choose(mode: IdentityInput['mode']) {
   if (props.disabled || unavailable(mode)) return
-  nicknameOpen.value = mode === 'named' && !props.nickname?.active
+  nicknameOpen.value = !props.wish && mode === 'named' && !props.nickname?.active
   if (nicknameOpen.value) return
   if (props.mode === 'semi' || !noTags.value) selectedSemi = true
   if (mode === 'semi' && !selectedSemi && profileTags.value) {
@@ -92,7 +106,8 @@ function tag(field: keyof WhisperTagsDraft, value: string) {
 function toggleTag(field: keyof WhisperTagsDraft, event: unknown) {
   const checked = (event as { detail?: { value: boolean } }).detail?.value
   if (props.disabled || typeof checked !== 'boolean') return
-  if (!checked) Object.assign(uncheckedTags, { [field]: props.tags[field] })
+  if (!checked)
+    Object.assign(uncheckedTags, { [field]: labels.value[field] ? props.tags[field] : '' })
   tag(field, checked ? (candidates.value[field] ?? '') : '')
 }
 function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | number } }) {
@@ -109,36 +124,43 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
 </script>
 <template>
   <view class="identity-card">
-    <text class="identity-title">身份展示</text>
+    <view class="identity-title" role="heading"><text>身份展示</text></view>
     <view class="identity-choices">
       <button
-        v-for="item in modes"
+        v-for="item in availableModes"
         :key="item.value"
         class="identity-option"
-        :class="{ 'identity-selected': mode === item.value }"
-        :aria-pressed="mode === item.value"
-        :aria-expanded="item.value === 'named' && !nickname?.active ? nicknameOpen : undefined"
+        :class="{ 'identity-selected': displayedMode === item.value }"
+        :aria-pressed="displayedMode === item.value"
+        :aria-expanded="
+          !wish && item.value === 'named' && !nickname?.active ? nicknameOpen : undefined
+        "
         :disabled="disabled || unavailable(item.value)"
         @click="choose(item.value)"
       >
         {{ item.label }}
       </button>
     </view>
-    <text v-if="!semi" class="identity-hint">身份标签暂不可用，仍可选择其他身份。</text>
+    <text v-if="wish?.locked" class="identity-hint">首次公开后身份模式固定。</text>
+    <text v-if="!semi && !wish" class="identity-hint">身份标签暂不可用，仍可选择其他身份。</text>
     <text
-      v-if="!nickname?.active && !nicknameOpen && !(comment && mode === 'semi')"
+      v-if="!wish && !nickname?.active && !nicknameOpen && !(comment && mode === 'semi')"
       class="identity-hint"
     >
       点击树洞昵称可配置或查看审核进度。
     </text>
-    <WhisperNicknameSetup
-      v-if="nicknameOpen"
-      :initial-state="nickname"
-      :disabled="disabled"
-      @update:state="emit('update:nickname', $event)"
-      @close="nicknameOpen = false"
-    />
-    <view v-if="mode === 'semi' && semi && profileTags" class="tag-settings">
+    <template v-if="nicknameOpen">
+      <WhisperNicknameSetup
+        :initial-state="nickname"
+        :disabled="disabled"
+        @update:state="emit('update:nickname', $event)"
+        @close="nicknameOpen = false"
+      />
+      <text v-if="mode !== 'named'" class="identity-hint">
+        选用已审核的树洞昵称前，当前身份仍为{{ mode === 'semi' ? '半匿名' : '完全匿名' }}。
+      </text>
+    </template>
+    <view v-else-if="displayedMode === 'semi' && semi && profileTags" class="tag-settings">
       <text class="identity-hint">
         {{
           Object.values(profileTags).some(Boolean)
@@ -161,7 +183,7 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
         />
       </view>
     </view>
-    <view v-else-if="mode === 'semi' && semi">
+    <view v-else-if="displayedMode === 'semi' && semi">
       <text class="ui-copy">选择希望展示的标签。</text>
       <picker
         class="ui-picker"
@@ -197,57 +219,17 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
         ></picker
       >
     </view>
-    <text v-if="mode === 'semi' && noTags" class="identity-hint identity-warning">
-      保留至少一项，或选择完全匿名。
+    <text v-if="displayedMode === 'semi' && noTags" class="identity-hint identity-warning">
+      {{ wish ? '请至少选择一项身份标签。' : '保留至少一项，或选择完全匿名。' }}
     </text>
-    <WhisperIdentityPreview :value="preview" />
+    <slot />
+    <IdentityDisplayPreview v-if="!nicknameOpen" :value="preview" />
   </view>
 </template>
 
-<style scoped>
-.identity-card {
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
-  min-width: 0;
-  padding: 28rpx;
-  border: 1px solid var(--theme-line);
-  border-radius: 34rpx;
-  background: var(--theme-surface);
-}
-.identity-title {
-  margin: 0;
-  color: var(--theme-ink);
-  font-size: 32rpx;
-  font-weight: 700;
-}
-.identity-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10rpx;
-}
-.identity-choices .identity-option {
-  flex: 1 0 26%;
-  min-width: 0;
-  min-height: 44px;
-  margin: 0;
-  padding: 8rpx;
-  border: 1px solid var(--theme-line);
-  border-radius: 20rpx;
-  background: var(--theme-surface);
-  color: var(--theme-ink);
-  font-size: 25rpx;
-  line-height: 1.4;
-}
-.identity-option::after {
-  border: 0;
-}
-.identity-choices .identity-selected {
-  border-color: var(--theme-teal);
-  background: var(--theme-mint);
-  color: var(--theme-teal);
-  font-weight: 650;
-}
+<style scoped lang="scss">
+@use '../styles/identity-editor';
+
 .tag-settings {
   display: flex;
   flex-direction: column;
@@ -267,14 +249,8 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
   min-width: 0;
   font-size: 27rpx;
 }
-.tag-caption text,
-.identity-hint {
+.tag-caption text {
   margin: 0;
-}
-.identity-hint {
-  color: var(--theme-muted);
-  font-size: 24rpx;
-  line-height: 1.5;
 }
 .identity-warning {
   color: var(--theme-danger);

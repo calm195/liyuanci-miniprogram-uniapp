@@ -849,7 +849,10 @@ onPullDownRefresh(async () => {
                 ><text class="content-text author-name">{{
                   publicContent.author.nickname || '查看公开主页'
                 }}</text>
-                <IdentityTags :tags="publicContent.author.identity_tags" />
+                <IdentityTags
+                  :tags="publicContent.author.identity_tags"
+                  :grade-label="publicContent.author.grade_label"
+                />
                 <text v-if="publicContent.author.display_id" class="content-text author-id"
                   >ID {{ publicContent.author.display_id }}</text
                 >

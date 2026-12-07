@@ -81,6 +81,10 @@ function allowed(wish: WishResult, action: WishAction) {
   )
 }
 const form = ref(emptyWish())
+const identityEditor = ref<{
+  prepare: () => Partial<WishInput>
+  refresh: () => Promise<void>
+} | null>(null)
 const topicEditor = ref<{ finish: () => boolean } | null>(null)
 const imagesBusy = ref(false)
 const imagesPicking = ref(false)
@@ -177,7 +181,8 @@ function edit(wish?: WishResult) {
           wish.own_content.title_topics,
         ),
         image_ids: [...(wish.own_content.image_ids ?? [])],
-        identity_tags: { ...wish.own_content.identity_tags },
+        identity_tags:
+          wish.own_content.identity_mode === 'semi' ? { ...wish.own_content.identity_tags } : {},
       }
     : emptyWish()
 }
@@ -187,9 +192,16 @@ async function save() {
     error.value = '请等待图片上传完成，或移除失败图片。'
     return
   }
-  error.value = validateWish(form.value)
-  if (error.value) return
   try {
+    const identity = identityEditor.value?.prepare()
+    const input: WishInput = JSON.parse(JSON.stringify({ ...form.value, ...identity }))
+    if (input.identity_mode !== 'semi') {
+      input.identity_tags_from_profile = true
+      delete input.identity_tags
+      delete input.identity_dictionary_version
+    }
+    error.value = validateWish(input)
+    if (error.value) return
     if (!config.useMock) {
       if (!config.wishWritesReady || commandLocked.value) return
       const wish = editingWish.value
@@ -202,7 +214,6 @@ async function save() {
         })
         if (!result.confirm || !allowed(wish, 'putWishesIdContent')) return
       }
-      const input: WishInput = JSON.parse(JSON.stringify(form.value))
       const target = wish ? { ...wish } : null
       await write(async (key) => {
         if (target) await updateWish(target, input, false, key)
@@ -210,7 +221,7 @@ async function save() {
       })
       return
     }
-    store.save(form.value, editingId.value)
+    store.save(input, editingId.value)
     editing.value = false
     own.value = true
     form.value = emptyWish()
@@ -301,6 +312,15 @@ async function retryWrite() {
     await load()
   } catch (failure) {
     if (!isCurrent()) return
+    if (
+      failure instanceof RequestError &&
+      ['DICTIONARY_CHANGED', 'MODE_UNAVAILABLE'].includes(failure.error_code ?? '')
+    ) {
+      pendingWrite.value = null
+      error.value = '身份标签已更新，请重新确认标签并保存草稿。'
+      await identityEditor.value?.refresh()
+      return
+    }
     const safetyMessage = contentSafetyMessage(failure)
     if (safetyMessage) {
       pendingWrite.value = null
@@ -585,6 +605,7 @@ useLoginRefresh(() => load())
         @picking="imagesPicking = $event"
       />
       <WishIdentityEditor
+        ref="identityEditor"
         :mode="form.identity_mode ?? 'named'"
         :tags="form.identity_tags ?? {}"
         :disabled="commandLocked"

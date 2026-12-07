@@ -430,7 +430,7 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
   const events: unknown[][] = []
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WhisperIdentity.vue', import.meta.url)) +
-      '\nexport { choose,pick,preview,semi,identityCampuses,nicknameOpen }',
+      '\nexport { choose,pick,preview,semi,identityCampuses,nicknameOpen,displayedMode }',
     {
       useUserStore: () => ({ validated: false }),
       campuses,
@@ -485,10 +485,23 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
   runtime.choose('semi')
   assert.equal(runtime.nicknameOpen.value, false)
   assert.deepEqual(events[2], ['update:mode', 'semi'])
+  props.mode = 'semi'
+  props.tags = { campus: 'wushan', gender: '', grade: 'first' }
+  runtime.choose('named')
+  assert.equal(runtime.displayedMode.value, 'named')
+  assert.equal(props.mode, 'semi')
+  assert.equal(events.length, 3)
+  runtime.nicknameOpen.value = false
+  assert.equal(runtime.displayedMode.value, 'semi')
+  assert.deepEqual(props.tags, { campus: 'wushan', gender: '', grade: 'first' })
+  runtime.choose('named')
+  runtime.choose('semi')
+  assert.equal(runtime.displayedMode.value, 'semi')
+  assert.equal(runtime.nicknameOpen.value, false)
   props.nickname = { active: { label: '已审昵称', nickname_version: 2 }, candidate: null }
   runtime.choose('named')
   assert.equal(runtime.nicknameOpen.value, false)
-  assert.deepEqual(events[3], ['update:mode', 'named'])
+  assert.deepEqual(events.at(-1), ['update:mode', 'named'])
 })
 test('公开旧帖身份版本更新时，未修改不写入，修改后须确认当前身份', async () => {
   const s = await setup('editor', { id: postId })

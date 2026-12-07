@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive } from 'vue'
 import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
-import { identityFor, whisperTagsDraft } from '../src/utils/whisper-content.ts'
+import * as identity from '../src/utils/whisper-content.ts'
+import { campuses, genders } from '../src/types/wish.ts'
 import { matchesSchema } from '../src/utils/whispers-schema.ts'
 import { whisperSchemas } from '../src/utils/whispers-contract-extensions.ts'
 import { emptyWish, validateWish } from '../src/utils/wish.ts'
+const { identityFor, whisperTagsDraft } = identity
 
 test('浏览事件每页面实例独立、并发不重报、失败使用同一个事件键', async () => {
   const calls: string[] = []
@@ -288,6 +290,60 @@ test('半匿名标签可从已选性别改为不公开，保留其他已选标�
   )
   runtime.pick('gender', { detail: { value: 0 } })
   assert.deepEqual(events, [['update:tags', { campus: 'wushan', gender: '', grade: '' }]])
+})
+
+test('许愿沿用两档身份，半匿名可从个人资料选标签并即时预览隐藏结果', async () => {
+  const props = reactive({
+    mode: 'named',
+    tags: whisperTagsDraft(),
+    config: {
+      enabled: false,
+      semi_available: true,
+      grade_dictionary: { version: 2, items: [{ code: 'first', label: '大一' }] },
+    },
+    wish: { namedPreview: '公开主页', locked: false },
+    profileDefaults: true,
+    nickname: null,
+  })
+  const profile = reactive({
+    verification: 'verified',
+    identity_tags: { campus: 'wushan', gender: 'female', grade: 'retired' },
+    hide_identity_tags: false,
+  })
+  const runtime = await loadRuntime(
+    pageScript(new URL('../src/components/WhisperIdentity.vue', import.meta.url)) +
+      '\nexport { availableModes, choose, toggleTag, preview }',
+    {
+      ...identity,
+      campuses,
+      genders,
+      useUserStore: () => ({ validated: true, user: profile }),
+      defineProps: () => props,
+      defineEmits: () => (event: string, value: never) => {
+        if (event === 'update:tags') props.tags = value
+        if (event === 'update:mode') props.mode = value
+      },
+    },
+  )
+  assert.deepEqual(
+    runtime.availableModes.value.map((item: { value: string }) => item.value),
+    ['named', 'semi'],
+  )
+  assert.equal(runtime.preview.value, '公开主页')
+  runtime.choose('semi')
+  assert.deepEqual(props.tags, { campus: 'wushan', gender: 'female', grade: '' })
+  runtime.toggleTag('gender', { detail: { value: false } })
+  assert.equal(runtime.preview.value, campuses.find((item) => item.value === 'wushan')?.label)
+  assert.deepEqual(identity.semiIdentityFor(props.tags, props.config as never), {
+    mode: 'semi',
+    tags: { campus: 'wushan' },
+    dictionary_version: 2,
+  })
+  profile.hide_identity_tags = true
+  assert.equal(runtime.preview.value, '心愿匿名编号 · 全局隐藏已开启')
+  props.wish.locked = true
+  runtime.choose('named')
+  assert.equal(props.mode, 'semi')
 })
 
 test('详情点赞和收藏在登录后复核同一目标并按首次选定的方向提交', async () => {

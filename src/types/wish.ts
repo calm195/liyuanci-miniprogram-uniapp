@@ -55,6 +55,8 @@ export interface WishInput {
   title: string
   reward_text?: string
   identity_tags?: IdentityTags
+  identity_tags_from_profile?: boolean
+  identity_dictionary_version?: number
   category: (typeof categories)[number]['value']
   body: string
   campus: (typeof campuses)[number]['value']
@@ -126,6 +128,7 @@ export interface WishPublicContent extends Partial<WishSupport> {
     id: string
     nickname: string
     identity_tags?: IdentityTags
+    grade_label?: string
     display_id?: string
     avatar_url?: string
     profile_available?: boolean

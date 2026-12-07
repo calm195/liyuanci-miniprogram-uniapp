@@ -82,7 +82,10 @@ const author = computed(() =>
           origin="wish"
           :range="range"
       /></view>
-      <IdentityTags :tags="wish.public?.author?.identity_tags" />
+      <IdentityTags
+        :tags="wish.public?.author?.identity_tags"
+        :grade-label="wish.public?.author?.grade_label"
+      />
       <view v-if="displayedBody" class="wish-body"
         ><HashtagText
           :value="displayedBody"

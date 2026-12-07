@@ -6,7 +6,12 @@ import { useUserStore } from '@/stores/user'
 import { useWhispersStore } from '@/stores/whispers'
 import { dictionaryLabel } from '@/features/dictionaries/catalog'
 defineOptions({ options: { virtualHost: true } })
-const props = defineProps<{ tags?: IdentityTags | null; compact?: boolean; byline?: boolean }>()
+const props = defineProps<{
+  tags?: IdentityTags | null
+  gradeLabel?: string
+  compact?: boolean
+  byline?: boolean
+}>()
 const user = useUserStore()
 const whispers = useWhispersStore()
 const labels = computed(() => {
@@ -15,7 +20,7 @@ const labels = computed(() => {
   const grade = tags.grade
     ? (user.user?.grade_options?.find((item) => item.code === tags.grade)?.label ??
       whispers.config?.grade_dictionary.items.find((item) => item.code === tags.grade)?.label ??
-      dictionaryLabel('grade', tags.grade, tags.grade))
+      dictionaryLabel('grade', tags.grade, props.gradeLabel ?? tags.grade))
     : ''
   const campus = campuses.find((item) => item.value === tags.campus)?.label
   const gender = genders.find((item) => item.value === tags.gender)?.label

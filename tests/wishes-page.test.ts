@@ -187,7 +187,7 @@ test('B14 / I2-A01：默认入口关闭，缺失/错误投影/跨目标和会话
   await page.act(wish, 'publish')
   assert.equal(writes(calls).length, 0)
 })
-test('实际页面提交心愿标题和自定义报答，未选身份标签保持省略', async () => {
+test('公开署名保存时使用个人资料，提交不携带逐项身份标签', async () => {
   const { page, config, calls } = await setup()
   config.wishWritesReady = true
   page.edit()
@@ -198,9 +198,10 @@ test('实际页面提交心愿标题和自定义报答，未选身份标签保�
   await page.save()
   assert.equal(writes(calls)[0]?.data?.title, '一起看书')
   assert.equal(writes(calls)[0]?.data?.reward_text, '分享读书笔记')
+  assert.equal(writes(calls)[0]?.data?.identity_tags_from_profile, true)
   assert.equal(Object.prototype.hasOwnProperty.call(writes(calls)[0]?.data, 'identity_tags'), false)
 })
-test('B14 / I2-01/02：实际API绑定资源及正文版本，原有身份标签随版本保留', async () => {
+test('实际 API 绑定正文版本，半匿名继续提交逐项选择的标签', async () => {
   const { page, config, calls } = await setup()
   config.wishWritesReady = true
   page.edit(page.items.value[0])
@@ -210,11 +211,13 @@ test('B14 / I2-01/02：实际API绑定资源及正文版本，原有身份标签
   assert.equal(writes(calls)[0]?.url, '/wishes/synthetic-wish-a/content')
   assert.equal(writes(calls)[0]?.data?.expected_version, 9)
   page.items.value[0].own_content.title = '合成标题'
+  page.items.value[0].own_content.identity_mode = 'semi'
   page.items.value[0].own_content.identity_tags = { gender: 'male' }
   page.edit(page.items.value[0])
   await page.save()
   assert.equal(writes(calls).length, 2)
   assert.deepEqual(writes(calls)[1]?.data?.identity_tags, { gender: 'male' })
+  assert.equal(writes(calls)[1]?.data?.identity_tags_from_profile, undefined)
 })
 test('B14 / I2-02–05：送审/上架/删草稿使用正式动作和目标版本', async () => {
   for (const action of ['submit', 'publish', 'delete'] as const) {
