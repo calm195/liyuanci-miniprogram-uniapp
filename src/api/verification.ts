@@ -68,7 +68,11 @@ async function resizeImage(
 export async function uploadStudentCard(
   filePath: string,
   key: string,
-  options?: { resize: ResizeImage; isCurrent: () => boolean },
+  options?: {
+    resize: ResizeImage
+    isCurrent: () => boolean
+    onUploaded?: (asset: StudentCardAsset, preparedPath: string) => void
+  },
 ) {
   const epoch = session.getEpoch()
   if (!session.getToken() || !key) throw new Error('请先登录后重新上传学生卡')
@@ -118,7 +122,7 @@ export async function uploadStudentCard(
     })
     const multipart = studentCardMultipart(new Uint8Array(data), image.type)
     ensureCurrent()
-    return request<StudentCardAsset>({
+    const asset = await request<StudentCardAsset>({
       url: '/me/student-card-assets',
       timeout: 45_000,
       silent: true,
@@ -126,6 +130,10 @@ export async function uploadStudentCard(
       data: multipart.body,
       header: { 'Content-Type': multipart.contentType, 'Idempotency-Key': key },
     })
+    if (epoch === session.getEpoch() && options?.isCurrent()) {
+      options.onUploaded?.(asset, image.filePath)
+    }
+    return asset
   }
 }
 // 查询提示由认证页统一展示。

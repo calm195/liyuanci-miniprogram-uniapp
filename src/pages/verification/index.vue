@@ -34,6 +34,8 @@ const candidate = ref<StudentCardAsset | null>(null)
 const updatingPhoto = ref(false)
 const readingDraft = ref(false)
 const cardPreview = ref('')
+const localUploadPreview = ref<{ assetId: string; path: string; epoch: number } | null>(null)
+const previewLoading = ref(false)
 const photoRecordOpen = ref(false)
 type VerificationSubmission = { input: ReturnType<typeof verificationInput>; key: string }
 const pendingSubmission = ref<VerificationSubmission | null>(null)
@@ -42,7 +44,9 @@ const uploading = ref(false)
 const resizeCanvas = shallowRef<{ width: number; height: number } | null>(null)
 const submitting = ref(false)
 // 各动作单独显示进度；共享互斥只用于禁止并行写入，不能让无关按钮同时转圈。
-const busy = computed(() => uploading.value || submitting.value || updatingPhoto.value)
+const busy = computed(
+  () => uploading.value || submitting.value || updatingPhoto.value || previewLoading.value,
+)
 const currentReview = ref<Verification | null>(null)
 const reviewState = ref<'unknown' | 'absent' | 'present'>('unknown')
 const refreshing = ref(false)
@@ -102,6 +106,18 @@ const canFillApplication = computed(() =>
       (reviewState.value === 'absent' || currentReview.value?.status === 'rejected'),
 )
 const scanDate = computed(() => (asset.value?.scanned_at ? scanTime(asset.value.scanned_at) : ''))
+const canPreviewCurrent = computed(
+  () =>
+    !config.useMock &&
+    asset.value?.scan_status === 'approved' &&
+    assetEpoch.value === session.getEpoch(),
+)
+const canPreviewCandidate = computed(
+  () =>
+    candidate.value?.scan_status === 'pending' &&
+    localUploadPreview.value?.assetId === candidate.value.asset_id &&
+    localUploadPreview.value?.epoch === session.getEpoch(),
+)
 const photoBusy = computed(
   () => busy.value || querying.value || readingDraft.value || !!pendingSubmission.value,
 )
@@ -148,6 +164,8 @@ function forgetPreview() {
 function clearPrivateData() {
   forgetPreview()
   previewingCard = false
+  localUploadPreview.value = null
+  previewLoading.value = false
   photoRecordOpen.value = false
   pendingSubmission.value = null
   stopScanPolling()
@@ -186,6 +204,7 @@ function acceptReview(review: Verification, epoch: number) {
     studentNumber.value = ''
     photoRecordOpen.value = false
     forgetPreview()
+    localUploadPreview.value = null
   }
 }
 // 审核记录独立读取；本人资格和资产扫描都不能替代审核记录版本。
@@ -242,10 +261,12 @@ async function refreshDraft(reportError = true) {
     if (!active()) return
     if (asset.value?.asset_id !== draft.active?.asset_id) {
       photoRecordOpen.value = false
+      photoPreviewError.value = ''
       forgetPreview()
     }
     asset.value = draft.active
     candidate.value = draft.candidate
+    if (!canPreviewCandidate.value) localUploadPreview.value = null
     assetEpoch.value = epoch
     scanNotice.value = ''
     if (candidate.value?.scan_status === 'pending') startScanPolling()
@@ -347,6 +368,7 @@ async function chooseCard() {
     if (!path) return
     // 保留通过的照片，服务端只会在新照片通过时替换。
     stopScanPolling()
+    photoPreviewError.value = ''
     const uploaded = await uploadStudentCard(
       path,
       `card-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -356,6 +378,10 @@ async function chooseCard() {
           return resizeCardWithCanvas(path, width, height)
         },
         isCurrent,
+        onUploaded: (photo, preparedPath) => {
+          // 待扫照片只预览本次实际上传的本机临时文件，不请求服务端原图。
+          localUploadPreview.value = { assetId: photo.asset_id, path: preparedPath, epoch }
+        },
       },
     )
     if (isCurrent()) {
@@ -434,18 +460,19 @@ function openPhotoRecord() {
 }
 async function previewCard() {
   const photo = asset.value
-  if (!photo || busy.value || photo.scan_status !== 'approved') return
+  if (!visible || !photo || previewingCard || photoBusy.value || !canPreviewCurrent.value) return
   const current = generation
   const epoch = session.getEpoch()
+  const isCurrent = () =>
+    visible &&
+    current === generation &&
+    epoch === session.getEpoch() &&
+    photo.asset_id === asset.value?.asset_id
   photoPreviewError.value = ''
-  updatingPhoto.value = true
+  previewLoading.value = true
   try {
     const path = await downloadVerificationPhoto(photo.asset_id)
-    if (
-      current !== generation ||
-      epoch !== session.getEpoch() ||
-      photo.asset_id !== asset.value?.asset_id
-    ) {
+    if (!isCurrent()) {
       // #ifdef MP-WEIXIN
       uni.getFileSystemManager().unlink({ filePath: path, fail: () => {} })
       // #endif
@@ -453,18 +480,37 @@ async function previewCard() {
     }
     forgetPreview()
     cardPreview.value = path
-    // #ifdef MP-WEIXIN
-    previewingCard = true
-    // #endif
-    await uni.previewImage({ urls: [path], current: path })
+    await showCardPreview(path)
   } catch {
-    if (current === generation) {
-      previewingCard = false
+    if (isCurrent()) {
       forgetPreview()
       photoPreviewError.value = '暂时无法查看照片，请重试。'
     }
   } finally {
-    if (current === generation) updatingPhoto.value = false
+    if (current === generation) previewLoading.value = false
+  }
+}
+async function showCardPreview(path: string) {
+  // #ifdef MP-WEIXIN
+  previewingCard = true
+  // #endif
+  try {
+    await uni.previewImage({ urls: [path], current: path })
+  } catch (failure) {
+    previewingCard = false
+    throw failure
+  }
+}
+async function previewCandidate() {
+  const photo = localUploadPreview.value
+  if (!visible || !photo || previewingCard || photoBusy.value || !canPreviewCandidate.value) return
+  const current = generation
+  photoPreviewError.value = ''
+  try {
+    await showCardPreview(photo.path)
+  } catch {
+    if (current === generation && localUploadPreview.value === photo && canPreviewCandidate.value)
+      photoPreviewError.value = '本次上传的临时照片已不可用，扫描通过后可查看当前照片。'
   }
 }
 async function queryAsset() {
@@ -729,11 +775,17 @@ onPullDownRefresh(async () => {
             :no-upload="!config.useMock && !canUpload"
             :uploading="uploading"
             :querying="querying"
+            :preview-loading="previewLoading"
+            :can-preview-current="canPreviewCurrent"
+            :can-preview-candidate="canPreviewCandidate"
+            :preview-error="photoPreviewError"
             :scan-message="scanNotice"
             :choose-card="chooseCard"
             :query-asset="queryAsset"
             :cancel-replacement="() => removeCard(candidate)"
             @show-record="openPhotoRecord"
+            @preview-current="previewCard"
+            @preview-candidate="previewCandidate"
           />
           <view class="verification-card verification-fields">
             <text class="verification-title">学生信息</text>
@@ -810,7 +862,7 @@ onPullDownRefresh(async () => {
         <button
           class="ui-button ui-button-primary"
           :disabled="busy"
-          :loading="updatingPhoto"
+          :loading="previewLoading"
           @click="previewCard"
         >
           查看原图

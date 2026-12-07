@@ -13,13 +13,23 @@ async function setup(fromWish = false) {
   let epoch = 1
   const scheduled = new Map<number, () => void>()
   const sent: unknown[] = []
+  const downloaded: string[] = []
+  const previewed: string[] = []
   const modals: { title: string; content: string }[] = []
   const showModal = (modal: (typeof modals)[number]) => modals.push(modal)
   const $emit = (_event: string, value: { message: string; description?: string }) => {
     const [title, ...parts] = value.message.split('：')
     modals.push({ title: title!, content: value.description ?? parts.join('：') })
   }
-  Object.assign(globalThis, { uni: { showModal, $emit } })
+  Object.assign(globalThis, {
+    uni: {
+      showModal,
+      $emit,
+      previewImage: async ({ current }: { current: string }) => previewed.push(current),
+      getFileSystemManager: () => ({ unlink: () => {} }),
+    },
+  })
+  let download = async (id: string) => `approved-${id}`
   let submit: (input: unknown, key?: string) => Promise<unknown> = async (input) => {
     sent.push(input)
     return { request_id: 'synthetic-review', version: 1, status: 'pending' }
@@ -96,8 +106,17 @@ async function setup(fromWish = false) {
       useUserStore: () => store,
       getVerification: () => read(),
       RequestError,
-      uploadStudentCard: async () => {
+      downloadVerificationPhoto: (id: string) => {
+        downloaded.push(id)
+        return download(id)
+      },
+      uploadStudentCard: async (
+        _path: string,
+        _key: string,
+        options?: { onUploaded?: (asset: StudentCardAsset, path: string) => void },
+      ) => {
         candidatePhoto = { asset_id: 'synthetic-upload', scan_status: 'pending' }
+        options?.onUploaded?.(candidatePhoto, 'prepared-upload')
         return candidatePhoto
       },
       session: { getEpoch: () => epoch, getToken: () => (store.isLoggedIn ? 'synthetic' : '') },
@@ -122,7 +141,7 @@ async function setup(fromWish = false) {
     .replace(/^import \{\n(?: {2}[^\n]*\n)+\} from '[^']+'\n/gm, '')
     .replace(/^import .* from '(?!vue')[^']+'\n/gm, '')
     .replace("from 'vue'", `from '${import.meta.resolve('vue')}'`)
-  const source = `const { config, createVisiblePoller, useWishActionReturn, useUserStore, getVerification, RequestError, canMeAction, validStudentNumber, verificationInput, submitVerification, getStudentCardAsset, uploadStudentCard, getVerificationDraft, session, onPullDownRefresh, onShow, onHide, onUnload } = globalThis.__verificationPage;\n${script}\nexport { refreshReview, refreshDraft, candidate, currentReview, reviewState, refreshing, name, studentNumber, asset, assetEpoch, error, submitReal, queryAsset, canSubmitReal, canUpload, chooseCard, uploading, submitting, querying, busy, retrySubmission, pendingSubmission, applicationInReview };`
+  const source = `const { config, createVisiblePoller, useWishActionReturn, useUserStore, getVerification, RequestError, canMeAction, validStudentNumber, verificationInput, submitVerification, getStudentCardAsset, uploadStudentCard, downloadVerificationPhoto, getVerificationDraft, session, onPullDownRefresh, onShow, onHide, onUnload } = globalThis.__verificationPage;\n${script}\nexport { refreshReview, refreshDraft, candidate, currentReview, reviewState, refreshing, name, studentNumber, asset, assetEpoch, error, submitReal, queryAsset, canSubmitReal, canUpload, chooseCard, uploading, submitting, querying, busy, retrySubmission, pendingSubmission, applicationInReview, previewCard, previewCandidate, canPreviewCandidate };`
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
   }).outputText
@@ -136,6 +155,11 @@ async function setup(fromWish = false) {
     config,
     store,
     sent,
+    downloaded,
+    previewed,
+    setDownload: (fn: typeof download) => {
+      download = fn
+    },
     modals,
     showModal,
     $emit,
@@ -168,6 +192,49 @@ async function setup(fromWish = false) {
 async function settle() {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
+
+test('认证草稿分别预览当前卡和本次正在扫描的图片', async () => {
+  const { page, hooks, setDraft, downloaded, previewed } = await setup()
+  setDraft({ asset_id: 'synthetic-current', scan_status: 'approved' })
+  hooks.show!()
+  await settle()
+  Object.assign(uni, {
+    chooseImage: (options: { success: (result: { tempFilePaths: string[] }) => void }) => {
+      options.success({ tempFilePaths: ['unprepared-local'] })
+    },
+  })
+
+  await page.chooseCard()
+  await page.previewCandidate()
+  assert.deepEqual(previewed, ['prepared-upload'])
+  assert.deepEqual(downloaded, [])
+  hooks.show!()
+
+  await page.previewCard()
+  assert.deepEqual(downloaded, ['synthetic-current'])
+  assert.deepEqual(previewed, ['prepared-upload', 'approved-synthetic-current'])
+  hooks.show!()
+
+  await page.queryAsset()
+  assert.equal(page.canPreviewCandidate.value, false)
+  await page.previewCard()
+  assert.deepEqual(downloaded, ['synthetic-current', 'synthetic-upload'])
+})
+
+test('下载当前照片期间换号时丢弃返回的预览', async () => {
+  const { page, hooks, setDraft, setDownload, previewed, store } = await setup()
+  setDraft({ asset_id: 'synthetic-current', scan_status: 'approved' })
+  hooks.show!()
+  await settle()
+  let complete!: (path: string) => void
+  setDownload(() => new Promise((resolve) => (complete = resolve)))
+  const pending = page.previewCard()
+  setDraft(null)
+  store.user.id = 'synthetic-other'
+  complete('obsolete-temp-file')
+  await pending
+  assert.deepEqual(previewed, [])
+})
 
 test('分享详情进入待审认证时只轮询资格，状态变化后更新审核记录，离开后停止', async () => {
   const { page, hooks, setRead, store, nextScan } = await setup(true)

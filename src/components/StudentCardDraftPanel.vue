@@ -9,12 +9,16 @@ defineProps<{
   noUpload: boolean
   uploading: boolean
   querying: boolean
+  previewLoading: boolean
+  canPreviewCurrent: boolean
+  canPreviewCandidate: boolean
+  previewError: string
   scanMessage: string
   chooseCard: () => Promise<void>
   queryAsset: () => Promise<void>
   cancelReplacement: () => Promise<void>
 }>()
-const emit = defineEmits<{ 'show-record': [] }>()
+const emit = defineEmits<{ 'show-record': []; 'preview-current': []; 'preview-candidate': [] }>()
 </script>
 <template>
   <view class="student-photo-card">
@@ -32,12 +36,21 @@ const emit = defineEmits<{ 'show-record': [] }>()
     >
     <view class="student-photo-actions">
       <button
+        v-if="canPreviewCurrent"
+        class="ui-button"
+        :disabled="disabled"
+        :loading="previewLoading"
+        @click="emit('preview-current')"
+      >
+        查看当前照片
+      </button>
+      <button
         v-if="photo?.scan_status === 'approved'"
         class="ui-button"
         :disabled="disabled"
         @click="emit('show-record')"
       >
-        查看照片与记录
+        扫描记录
       </button>
       <button
         class="ui-button"
@@ -57,13 +70,22 @@ const emit = defineEmits<{ 'show-record': [] }>()
       </button>
     </view>
     <text v-if="candidate?.scan_status === 'pending'" class="student-photo-caption">
-      新照片正在扫描，可以离开后再查看。
+      {{ photo ? '新照片正在扫描，通过后才会替换当前照片。' : '照片正在扫描。' }}
     </text>
     <text v-else-if="candidate?.scan_status === 'rejected'" class="student-photo-warning">
       新照片未通过安全扫描。{{ photo ? '原照片仍可使用。' : '请重新选择。' }}
     </text>
     <text v-if="scanMessage" class="student-photo-caption">{{ scanMessage }}</text>
+    <text v-if="previewError" class="student-photo-warning">{{ previewError }}</text>
     <view v-if="candidate || scanMessage" class="student-photo-actions">
+      <button
+        v-if="canPreviewCandidate"
+        class="ui-button"
+        :disabled="disabled"
+        @click="emit('preview-candidate')"
+      >
+        查看刚上传的照片
+      </button>
       <button
         v-if="candidate?.scan_status === 'pending'"
         class="ui-button"
