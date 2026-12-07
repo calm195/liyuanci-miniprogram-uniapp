@@ -1,14 +1,14 @@
 import { isIP } from 'node:net'
 import { URL } from 'node:url'
 
-// 微信正式包使用已登记的 HTTPS 域名和固定 API 前缀，防止本机联调地址进入制品。
+// 微信发布制品只使用 HTTPS 域名和已支持的正式、体验 API 路径。
 export function assertReleaseApi(value: unknown): asserts value is string {
-  const error = new Error('微信正式构建需要 HTTPS 域名和 /api/v1 路径，请检查 VITE_API_BASE_URL')
+  const error = new Error('微信构建需要 HTTPS 域名及 /api/v1 或 /preview/api/v1 路径')
   if (
     typeof value !== 'string' ||
     value.trim() !== value ||
     !value.startsWith('https://') ||
-    !/^https:\/\/(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z](?:[a-z\d-]*[a-z\d])?(?::\d+)?\/api\/v1\/?$/i.test(
+    !/^https:\/\/(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z](?:[a-z\d-]*[a-z\d])?(?::\d+)?\/(?:preview\/)?api\/v1\/?$/i.test(
       value,
     )
   )
@@ -21,7 +21,7 @@ export function assertReleaseApi(value: unknown): asserts value is string {
   }
   if (
     isIP(endpoint.hostname) ||
-    !['/api/v1', '/api/v1/'].includes(endpoint.pathname) ||
+    !/^\/(?:preview\/)?api\/v1\/?$/.test(endpoint.pathname) ||
     /\.(?:localhost|local)$/.test(endpoint.hostname) ||
     endpoint.port === '0'
   )

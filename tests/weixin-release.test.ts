@@ -3,7 +3,12 @@ import { test } from 'node:test'
 import { assertReleaseApi } from '../scripts/weixin-release.mts'
 
 test('微信生产地址只接受 HTTPS 域名及业务 API 前缀', () => {
-  for (const url of ['https://kurous.cn/api/v1', 'https://api.campus.example:8443/api/v1/'])
+  for (const url of [
+    'https://kurous.cn/api/v1',
+    'https://api.campus.example:8443/api/v1/',
+    'https://kurous.cn/preview/api/v1',
+    'https://kurous.cn/preview/api/v1/',
+  ])
     assert.doesNotThrow(() => assertReleaseApi(url))
   for (const url of [
     undefined,
@@ -17,6 +22,10 @@ test('微信生产地址只接受 HTTPS 域名及业务 API 前缀', () => {
     'https://user@kurous.cn/api/v1',
     'https://kurous.cn/',
     'https://kurous.cn/api/v1/users',
+    'https://kurous.cn/preview/api/v1/users',
+    'https://kurous.cn/preview/../api/v1',
+    'https://kurous.cn/other/api/v1',
+    'https://kurous.cn/PREVIEW/api/v1',
     'https://kurous.cn:99999/api/v1',
     'https://kurous.cn/api/v1?x=1',
     'https://kurous.cn/api/v1#',

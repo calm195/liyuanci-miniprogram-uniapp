@@ -80,7 +80,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8080/api/v1
 VITE_USE_MOCK=false
 ```
 
-开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`；公网 HTTP 会在发请求前被拒绝。正式构建默认读取 `.env.production` 中的 `https://kurous.cn/api/v1`。可在命令环境中显式设置 `VITE_API_BASE_URL` 或通过 `.env.production.local` 选择已登记的其他 HTTPS 域名。修改环境配置后需重启开发构建。
+开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。公网 HTTP 会在发请求前被拒绝。正式构建默认读取 `.env.production` 中的 `https://kurous.cn/api/v1`。可显式设置 `VITE_API_BASE_URL` 使用已登记的 HTTPS 域名。同域体验包使用 `https://kurous.cn/preview/api/v1`，两版会话按完整 API 地址分别保存。修改环境配置后需重启开发构建。
 
 微信开发者工具本地 HTTP 联调需在“详情 → 本地设置”勾选“不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书”。真机的回环地址指手机自身，应改填电脑的局域网 IP，并确保同网、后端监听局域网接口且防火墙放行端口；真机还需按微信调试能力配置，正式环境使用 HTTPS 合法域名。
 
