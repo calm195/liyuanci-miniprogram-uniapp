@@ -12,6 +12,8 @@
     "build": "npm run check && npm run build:mp-weixin",
     "build:mp-weixin": "uni build -p mp-weixin",
     "postbuild:mp-weixin": "node --experimental-strip-types scripts/check-mp-share.mjs",
+    "build:mp-weixin:preview": "uni build -p mp-weixin --mode preview --outDir dist/build/mp-weixin-preview",
+    "postbuild:mp-weixin:preview": "node --experimental-strip-types scripts/check-mp-share.mjs --preview",
     "dev:h5": "uni",
     "build:h5": "uni build",
     "lint": "eslint . --max-warnings=0",

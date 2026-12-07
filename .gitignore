@@ -25,5 +25,6 @@ dist/
 .env*
 !.env.example
 !.env.production
+!.env.preview
 *.local
 coverage/

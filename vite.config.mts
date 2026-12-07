@@ -17,9 +17,9 @@ export default defineConfig({
     {
       name: 'weixin-release-api',
       apply: 'build',
-      configResolved({ env }) {
+      configResolved({ env, mode }) {
         if (process.env.UNI_PLATFORM === 'mp-weixin' && env.PROD)
-          assertReleaseApi(env.VITE_API_BASE_URL)
+          assertReleaseApi(env.VITE_API_BASE_URL, mode === 'preview')
       },
     },
     weixinSharePages(),
