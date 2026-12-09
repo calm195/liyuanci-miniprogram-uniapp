@@ -59,6 +59,7 @@ export interface MessageStatus {
 export interface AppNotification {
   created_at?: string
   target_kind?:
+    | 'feedback'
     | 'post'
     | 'capsule'
     | 'conversation'

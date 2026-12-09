@@ -2,7 +2,7 @@ import { editableArticle } from '../../src/utils/topic-editor.ts'
 import { pageTicket } from '../../src/utils/page-scope.ts'
 import { readFileSync } from 'node:fs'
 import { reactive } from 'vue'
-import { defineStore, createPinia, setActivePinia } from 'pinia'
+import { defineStore, createPinia } from 'pinia'
 import { session } from '../../src/utils/session.ts'
 import * as capsules from '../../src/utils/capsules.ts'
 import * as content from '../../src/utils/whisper-content.ts'
@@ -10,6 +10,7 @@ import { matchesSchema } from '../../src/utils/whispers-schema.ts'
 import { whisperSchemas } from '../../src/utils/whispers-contract-extensions.ts'
 import { loadRuntime, pageScript, settle } from './page-runtime.ts'
 import { whispersRuntime, WhisperTestError as RequestError } from './whispers-runtime.ts'
+import { shareReference } from '../../src/utils/share.ts'
 const fixture = JSON.parse(
   readFileSync(new URL('../fixtures/whispers.json', import.meta.url), 'utf8'),
 ) as { fixtures: { schema: string; valid: boolean; body: unknown }[] }
@@ -25,12 +26,31 @@ type Input = {
   method: string
   data?: Record<string, unknown>
   header?: Record<string, string>
+  auth?: boolean
 }
-export async function setup(name: string, query: Record<string, string> = {}, guest = false) {
-  setActivePinia(createPinia())
+export async function setup(
+  name: string,
+  query: Record<string, string> = {},
+  guest = false,
+  browseOnly = false,
+) {
+  const pinia = createPinia()
   if (guest) session.clear()
   else session.setToken('synthetic-whisper-pages')
-  const user = reactive({ user: guest ? null : { id: 'synthetic-owner' }, validated: true })
+  const user = reactive<{
+    user: { id: string; verification?: string } | null
+    validated: boolean
+    refresh: () => Promise<void>
+  }>({
+    user: guest ? null : { id: 'synthetic-owner', verification: 'verified' },
+    validated: true,
+    refresh: async () => {},
+  })
+  const policy = reactive({ whisper: true, comment: false })
+  const useContentPublishingPolicyStore = () => ({
+    requiresVerification: (kind: 'whisper' | 'comment') => policy[kind],
+    refresh: async () => {},
+  })
   const calls: Input[] = []
   const config = { useMock: false, apiBaseUrl: 'https://synthetic.invalid/api/v1' }
   const preferenceStorage = new Map<string, string>()
@@ -279,7 +299,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     readFileSync(new URL('../../src/stores/whispers.ts', import.meta.url), 'utf8'),
     { defineStore, session, useUserStore: () => user, callWhisper: api.callWhisper },
   )
-  const module = storeRuntime.useWhispersStore()
+  const module = storeRuntime.useWhispersStore(pinia)
   const controller = await loadRuntime(
     readFileSync(new URL('../../src/composables/use-whisper-page.ts', import.meta.url), 'utf8'),
     {
@@ -304,6 +324,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
       editableArticle,
       session,
       useWhispersStore: () => module,
+      useContentPublishingPolicyStore,
       useWhisperPage: controller.useWhisperPage,
     },
   )
@@ -320,6 +341,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
       useUserStore: () => user,
       session,
       useWhispersStore: () => module,
+      useContentPublishingPolicyStore,
       useWhisperPage: controller.useWhisperPage,
     },
   )
@@ -343,7 +365,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
       acknowledgeGuide: async () => ({}),
     },
   )
-  const entry = entryModule.useEntryStore()
+  const entry = entryModule.useEntryStore(pinia)
   const login = await loadRuntime(
     readFileSync(new URL('../../src/composables/use-login.ts', import.meta.url), 'utf8'),
     {
@@ -376,7 +398,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     'capsules/create': 'body,date,time,second,accepted,receipt,canCreate,load,submit,page',
     'capsules/detail': 'id,record,allowed,load,command,page',
     editor:
-      'id,record,title,body,topics,titleTopics,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,withdraw,commentsSetting,page',
+      'id,record,title,body,topics,titleTopics,imageIds,imagesPicking,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,withdraw,commentsSetting,page',
     nickname: 'state,label,canSave,load,save,page',
     mine: 'posts,cursor,ready,load,page',
     settings:
@@ -400,10 +422,9 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
   if (name === 'comment-editor')
     source = `const editor = useWhisperCommentEditor(); const { ${exports[name]}, open, close, expanded, rootId, replyId } = editor; onLoad((query) => { id.value = query.id ?? ''; postId.value = query.postId ?? ''; rootId.value = query.rootId ?? ''; replyId.value = query.replyId ?? ''; }); onShow(() => { void load(); }); export { ${exports[name]}, open, close, expanded, rootId, replyId };`
   if (name === 'editor')
-    source = source.replace(
-      'const { id, page, load } = editor',
-      `const { ${exports[name]} } = editor`,
-    )
+    source =
+      source.replace('const { id, page, load } = editor', `const { ${exports[name]} } = editor`) +
+      '\nexport { openPublishingVerification }'
   const runtime = await loadRuntime(source, {
     ...platform,
     uni: { navigateTo: ({ url }: { url: string }) => routes.push(url) },
@@ -416,6 +437,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     session,
     RequestError,
     useWhispersStore: () => module,
+    useContentPublishingPolicyStore,
     useWhisperPage: controller.useWhisperPage,
     useWhisperFeed: feed.useWhisperFeed,
     useWhisperHug: hugs.useWhisperHug,
@@ -423,6 +445,11 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     useLoginRefresh: login.useLoginRefresh,
     useWhisperPostEditor: postEditor.useWhisperPostEditor,
     useWhisperCommentEditor: commentEditor.useWhisperCommentEditor,
+    isShareBrowseOnly: () => browseOnly,
+    onShareAppMessage: () => {},
+    onShareTimeline: () => {},
+    useWhisperShare: () => ({ friendShare: () => ({}), timelineShare: () => ({}) }),
+    shareReference,
   })
   for (const fn of hooks.load!) fn(query)
   for (const fn of hooks.show!) fn()
@@ -446,6 +473,7 @@ export async function setup(name: string, query: Record<string, string> = {}, gu
     module,
     moduleConfig,
     workspace,
+    policy,
     config,
     owner: () => owner,
     publicPost: () => publicPost,

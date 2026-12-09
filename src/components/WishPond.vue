@@ -14,6 +14,7 @@ import type { ContentSort } from '@/types/content'
 import { computed, ref, watch } from 'vue'
 import { config } from '@/config'
 import { useUserStore } from '@/stores/user'
+import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useWishStore } from '@/stores/wishes'
 import { canMeAction, canWishAction } from '@/utils/actions'
 import { canManageApplications } from '@/utils/application'
@@ -36,6 +37,7 @@ import type { WishInput, WishResult, WishState } from '@/types/wish'
 import { emptyWish, validateWish, wishStateLabels, publicWishBody } from '@/utils/wish'
 const props = defineProps<{ mainTab?: boolean }>()
 const user = useUserStore()
+const publishingPolicy = useContentPublishingPolicyStore()
 const { hidden } = useHiddenWishes()
 const store = useWishStore()
 const own = ref(false)
@@ -68,16 +70,49 @@ const commandLocked = computed(() => writing.value || !!pendingWrite.value)
 const listEpoch = ref(-1)
 const listOwner = ref('')
 let writeGeneration = 0
+let openingVerification = false
 const canCreate = computed(() =>
-  canMeAction(user.user, user.user?.id || '', 'postWishes', user.validated),
+  canMeAction(
+    user.user,
+    user.user?.id || '',
+    'postWishes',
+    user.validated,
+    publishingPolicy.requiresVerification('wish'),
+  ),
 )
+const wishNeedsVerification = computed(
+  () =>
+    user.validated &&
+    !!user.user &&
+    !user.user.penalty_notice &&
+    user.user.verification !== 'verified' &&
+    publishingPolicy.requiresVerification('wish'),
+)
+function openPublishingVerification() {
+  if (!wishNeedsVerification.value || openingVerification || writing.value) return
+  openingVerification = true
+  uni.navigateTo({
+    url: '/pages/verification/index',
+    fail: () => {
+      openingVerification = false
+      error.value = '无法打开学生认证，请重试。'
+    },
+  })
+}
 function allowed(wish: WishResult, action: WishAction) {
   return (
     own.value &&
     listEpoch.value === session.getEpoch() &&
     listOwner.value === user.user?.id &&
     items.value.includes(wish) &&
-    canWishAction(user.user, user.validated, wish, wish.id, action)
+    canWishAction(
+      user.user,
+      user.validated,
+      wish,
+      wish.id,
+      action,
+      publishingPolicy.requiresVerification('wish'),
+    )
   )
 }
 const form = ref(emptyWish())
@@ -205,7 +240,10 @@ async function save() {
     if (!config.useMock) {
       if (!config.wishWritesReady || commandLocked.value) return
       const wish = editingWish.value
-      if (wish ? !allowed(wish, 'putWishesIdContent') : !canCreate.value) return
+      if (wish ? !allowed(wish, 'putWishesIdContent') : !canCreate.value) {
+        if (wishNeedsVerification.value) error.value = '请先完成学生认证再保存心愿。'
+        return
+      }
       if (wish && ['published', 'pending_review', 'ready'].includes(wish.current_state)) {
         const result = await uni.showModal({
           title: '确认修改心愿',
@@ -280,9 +318,9 @@ async function write(command: (key: string) => Promise<unknown>, successMessage 
     epoch: session.getEpoch(),
     owner: user.user?.id || '',
   }
-  await retryWrite()
+  await retryWrite(true)
 }
-async function retryWrite() {
+async function retryWrite(firstAttempt = false) {
   const attempt = pendingWrite.value
   if (
     !visible.value ||
@@ -312,6 +350,12 @@ async function retryWrite() {
     await load()
   } catch (failure) {
     if (!isCurrent()) return
+    if (failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED') {
+      if (firstAttempt) pendingWrite.value = null
+      await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
+      if (isCurrent()) error.value = '请先完成学生认证再提交心愿。'
+      return
+    }
     if (
       failure instanceof RequestError &&
       ['DICTIONARY_CHANGED', 'MODE_UNAVAILABLE'].includes(failure.error_code ?? '')
@@ -396,6 +440,7 @@ function clearProjection() {
   imagesBusy.value = false
   imagesPicking.value = false
   pickerHid = false
+  openingVerification = false
   editingId.value = undefined
   editingWish.value = null
   items.value = []
@@ -412,7 +457,7 @@ function leave() {
   entryGeneration++
   storyWall.value?.hide()
   visible.value = false
-  clearProjection()
+  if (!openingVerification) clearProjection()
 }
 // 资格刷新会替换同一账号对象；仅在账号或会话真正变化时清理草稿。
 watch([() => user.user?.id, () => session.getEpoch()], clearProjection, { flush: 'sync' })
@@ -439,10 +484,14 @@ async function show(query?: Record<string, string | undefined>) {
   if (query) applyNavigationQuery(query)
   visible.value = true
   const entry = ++entryGeneration
+  const returningToDraft = openingVerification
+  openingVerification = false
   const compose = composeRequested
   composeRequested = false
-  if (!config.useMock) await user.refresh(false, true).catch(() => {})
+  if (!config.useMock)
+    await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
   if (!visible.value || entry !== entryGeneration) return
+  if (returningToDraft && editing.value) return
   if (compose) {
     if (config.useMock || (config.wishWritesReady && canCreate.value)) {
       edit()
@@ -477,10 +526,14 @@ async function show(query?: Record<string, string | undefined>) {
     }
     return
   }
-  if (compose) error.value = '登录并通过学生认证后，才可以许愿。若已认证，请刷新资格后重试。'
+  if (compose && user.isLoggedIn)
+    error.value = wishNeedsVerification.value
+      ? '请先完成学生认证再许愿。'
+      : '当前无法发布心愿，请刷新资格后重试。'
 }
 async function refresh() {
   try {
+    await publishingPolicy.refresh()
     if (wall.value) await storyWall.value?.refresh()
     else if (editing.value || pendingWrite.value) {
       // 编辑期间保留当前目标与草稿，保存仍由原始对象版本保护并发更新。
@@ -599,7 +652,7 @@ useLoginRefresh(() => load())
       </EditorHashtagPreview>
       <WishImageEditor
         :model-value="form.image_ids ?? []"
-        :disabled="commandLocked"
+        :disabled="commandLocked || wishNeedsVerification"
         @update:model-value="form.image_ids = $event"
         @busy="imagesBusy = $event"
         @picking="imagesPicking = $event"
@@ -658,6 +711,15 @@ useLoginRefresh(() => load())
         type="number"
       />
       <button
+        v-if="wishNeedsVerification"
+        class="ui-button"
+        :disabled="writing"
+        @click="openPublishingVerification"
+      >
+        完成学生认证后可提交心愿
+      </button>
+      <button
+        v-else
         class="ui-button ui-button-primary"
         :disabled="commandLocked || imagesBusy || (!config.useMock && !config.wishWritesReady)"
         :loading="isPageActionPending('pages-wishes-index-button-3')"
@@ -896,12 +958,12 @@ useLoginRefresh(() => load())
       ＋ 许个心愿
     </button>
     <navigator
-      v-else-if="!editing && !wall && user.isLoggedIn"
+      v-else-if="!editing && !wall && wishNeedsVerification"
       class="floating-compose pond-compose"
       url="/pages/verification/index"
       >认证后许愿</navigator
     ><LoginLink
-      v-else-if="!editing && !wall"
+      v-else-if="!editing && !wall && !user.isLoggedIn"
       class="floating-compose pond-compose"
       target="/pages/wishes/shortcut?compose=1"
       >登录后许愿</LoginLink

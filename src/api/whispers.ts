@@ -32,14 +32,16 @@ export function listWhisperPosts(
 export function callWhisper<K extends WhisperOperation>(
   operation: K,
   input: WhisperInputs[K],
+  { anonymous = false } = {},
 ): Promise<WhisperOutputs[K]> {
-  return requestWhisper(operation, input)
+  return requestWhisper(operation, input, '', anonymous)
 }
 
 async function requestWhisper<K extends WhisperOperation>(
   operation: K,
   input: WhisperInputs[K],
   searchParams = '',
+  anonymous = false,
 ): Promise<WhisperOutputs[K]> {
   const spec = whisperOperations[operation]
   if (!spec || !matchesSchema(spec.input, input, whisperSchemas))
@@ -63,12 +65,18 @@ async function requestWhisper<K extends WhisperOperation>(
   const params = [query, searchParams].filter(Boolean).join('&')
   if (params) url += '?' + params
   const publicRead = !spec.private && spec.method === 'GET'
+  if (anonymous && !publicRead)
+    throw new RequestError('当前操作需要登录', 401, 'UNAUTHENTICATED', '', 401)
   const response = await request<unknown>({
     url,
     method: spec.method,
     data: snapshot.data,
-    header: snapshot.key ? { 'Idempotency-Key': snapshot.key } : undefined,
+    header: {
+      'X-Whisper-Media-Version': '1',
+      ...(snapshot.key ? { 'Idempotency-Key': snapshot.key } : {}),
+    },
     publicRead,
+    ...(anonymous ? { auth: false } : {}),
     silent: true,
   })
   // 公开读取由请求层管理过期后的游客重试；私有结果仍按原会话校验。

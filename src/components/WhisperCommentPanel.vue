@@ -12,12 +12,14 @@ const props = defineProps<{
   comments: PublicComment[]
   editor: ReturnType<typeof useWhisperCommentEditor>
   canWrite: boolean
+  needsVerification: boolean
   canBlock: boolean
   loading: boolean
   hasMore: boolean
   disabled: boolean
   error: string
   openComment: (rootId?: string, replyId?: string) => Promise<void>
+  openVerification: () => void
   loadMore: () => Promise<void>
   reload: () => Promise<void>
   block: (comment: PublicComment) => Promise<void>
@@ -40,6 +42,14 @@ const commentLocated = computed(
       >
         写暖评
       </button>
+      <button
+        v-else-if="needsVerification"
+        class="whisper-comment-write"
+        :disabled="disabled"
+        @click="openVerification"
+      >
+        认证后写暖评
+      </button>
     </view>
     <text v-if="!post.comments_open" class="whisper-comment-meta">
       评论已关闭，已公开的暖评仍可查看。
@@ -52,6 +62,7 @@ const commentLocated = computed(
       :body="comment.body"
       :content-notice="comment.notice_text"
       :author="comment.identity.is_author"
+      :author-unverified="comment.author_unverified"
       :time="comment.published_at"
       :tags="comment.identity.tags"
     >
@@ -59,6 +70,7 @@ const commentLocated = computed(
         :post="post"
         :root="comment"
         :editor="editor"
+        :can-write="canWrite"
         :report-url="
           canWhisperAction('PublicComment', comment, 'whisperReportCreate')
             ? `/pages/whispers/report?kind=whisper_comment&id=${encodeURIComponent(comment.id)}&postId=${encodeURIComponent(comment.post_id)}`
@@ -121,7 +133,7 @@ const commentLocated = computed(
   font-size: 34rpx;
   font-weight: 700;
 }
-button.whisper-comment-write {
+.whisper-comment-write {
   flex: none;
   min-height: 44px;
   margin: 0;

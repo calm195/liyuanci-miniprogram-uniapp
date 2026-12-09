@@ -4,6 +4,7 @@ import AppPage from '@/components/AppPage.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import ContentStats from '@/components/ContentStats.vue'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
@@ -167,6 +168,7 @@ onPullDownRefresh(async () => {
           <text class="ui-section-title">{{
             item.content.title || (item.kind === 'wish' ? '一份心愿' : '一个还愿故事')
           }}</text>
+          <UnverifiedBadge v-if="item.kind === 'wish' && item.content.author_unverified" />
           <text class="ui-text-reset category-pill">{{
             item.kind === 'wish' ? '心愿' : '还愿故事'
           }}</text>

@@ -15,7 +15,7 @@ export function whisperFailure(failure: unknown): string {
   const safetyMessage = contentSafetyMessage(failure)
   if (safetyMessage) return safetyMessage
   if (failure.statusCode === 401) return '登录已过期，请重新登录。'
-  if (failure.error_code === 'VERIFICATION_REQUIRED') return '发帖需要有效学生认证，请先认证。'
+  if (failure.error_code === 'VERIFICATION_REQUIRED') return '请先完成学生认证再提交内容。'
   if (failure.statusCode === 403) return '当前无法执行此操作，请核对账号与内容状态。'
   if (failure.statusCode === 404) return '内容不存在或当前不可访问。'
   if (failure.error_code === 'CLIENT_UPGRADE_REQUIRED') return '请更新客户端后再操作。'
@@ -33,7 +33,17 @@ export function whisperFailure(failure: unknown): string {
 export function useWhisperPage(
   clear: () => void,
   reloadAsGuest?: () => void,
-  { embedded = false } = {},
+  {
+    embedded = false,
+    choosingImage,
+    openingVerification,
+    onVerificationRequired,
+  }: {
+    embedded?: boolean
+    choosingImage?: () => boolean
+    openingVerification?: () => boolean
+    onVerificationRequired?: () => Promise<void>
+  } = {},
 ) {
   const user = useUserStore()
   const busy = ref(false)
@@ -44,6 +54,8 @@ export function useWhisperPage(
   const retryReady = ref(false)
   // 表单内的按需面板可在页面 onShow 之后挂载。
   let visible = embedded
+  let imagePickerHid = false
+  let returnedFromImagePicker = false
   let generation = 0
   let scope: ReturnType<typeof createWhisperScope> | null = null
   let acceptRetry: ((result: unknown) => void | Promise<void>) | null = null
@@ -55,6 +67,8 @@ export function useWhisperPage(
       () => session.getEpoch(),
     )
   function reset() {
+    imagePickerHid = false
+    returnedFromImagePicker = false
     generation++
     scope?.close()
     scope = null
@@ -103,6 +117,7 @@ export function useWhisperPage(
   ) {
     const active = ticket()
     let refresh = false
+    let refreshVerification = false
     let refreshReason = ''
     writing.value = true
     error.value = ''
@@ -122,7 +137,12 @@ export function useWhisperPage(
           acceptRetry = null
           reloadRetry = undefined
         }
-        refresh = failure instanceof RequestError && [403, 404, 409].includes(failure.statusCode)
+        refreshVerification =
+          failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED'
+        refresh =
+          !refreshVerification &&
+          failure instanceof RequestError &&
+          [403, 404, 409].includes(failure.statusCode)
         if (refresh) {
           refreshReason =
             failure instanceof RequestError && failure.error_code === 'CAPSULE_LIMIT'
@@ -135,6 +155,7 @@ export function useWhisperPage(
       if (active()) {
         writing.value = false
         retryReady.value = !!scope?.pending.value
+        if (refreshVerification) await onVerificationRequired?.().catch(() => {})
         if (refresh && reload) {
           const loading = reload()
           const refreshed = ticket()
@@ -180,6 +201,15 @@ export function useWhisperPage(
     })
   }
   onShow(() => {
+    if (openingVerification?.()) {
+      visible = true
+      return
+    }
+    if (imagePickerHid) {
+      imagePickerHid = false
+      returnedFromImagePicker = true
+      return
+    }
     reset()
     visible = true
     scope = createWhisperScope()
@@ -188,7 +218,17 @@ export function useWhisperPage(
     visible = false
     reset()
   }
-  onHide(leave)
+  onHide(() => {
+    if (openingVerification?.()) {
+      visible = false
+      return
+    }
+    if (choosingImage?.()) {
+      imagePickerHid = true
+      return
+    }
+    leave()
+  })
   onUnload(leave)
   if (embedded) onUnmounted(leave)
   watch([() => session.getEpoch(), () => user.user?.id], reset, { flush: 'sync' })
@@ -212,6 +252,7 @@ export function useWhisperPage(
     write,
     retry,
     reset,
+    returnedFromImagePicker: () => returnedFromImagePicker,
     onRefresh,
   }
 }

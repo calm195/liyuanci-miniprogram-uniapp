@@ -2,20 +2,25 @@ import { ref, computed } from 'vue'
 import { editableArticle } from '@/utils/topic-editor'
 import { session } from '@/utils/session'
 import { callWhisper } from '@/api/whispers'
+import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useWhispersStore } from '@/stores/whispers'
 import { useWhisperPage } from '@/composables/use-whisper-page'
 import { canWhisperAction, whisperKey } from '@/utils/whispers'
 import { identityFor, whisperTagsDraft, whisperText, whisperStates } from '@/utils/whisper-content'
 import type { IdentityInput, NicknameState, OwnerPost } from '@/types/whispers'
 
-export function useWhisperPostEditor() {
+export function useWhisperPostEditor(openingVerification?: () => boolean) {
   const module = useWhispersStore()
+  const publishingPolicy = useContentPublishingPolicyStore()
   const id = ref('')
   const record = ref<OwnerPost | null>(null)
   const title = ref('')
   const body = ref('')
   const topics = ref<string[]>([])
   const titleTopics = ref<string[]>([])
+  const imageIds = ref<string[]>([])
+  const imagesBusy = ref(false)
+  const imagesPicking = ref(false)
   const mode = ref<IdentityInput['mode']>('anonymous')
   const tags = ref(whisperTagsDraft())
   const nickname = ref<NicknameState | null>(null)
@@ -27,18 +32,39 @@ export function useWhisperPostEditor() {
     body.value = ''
     topics.value = []
     titleTopics.value = []
+    imageIds.value = []
+    imagesBusy.value = false
+    imagesPicking.value = false
     mode.value = 'anonymous'
     tags.value = whisperTagsDraft()
     nickname.value = null
     identityNotice.value = ''
     identityConfirmed.value = false
   }
-  const page = useWhisperPage(clear)
+  const page = useWhisperPage(clear, undefined, {
+    choosingImage: () => imagesPicking.value,
+    openingVerification,
+    onVerificationRequired: async () => {
+      await Promise.all([publishingPolicy.refresh(), module.refresh()])
+    },
+  })
   const { busy, writing, error, notice, retryReady } = page
   const locked = computed(() => busy.value || writing.value || retryReady.value)
+  const needsVerification = computed(
+    () =>
+      !!module.config?.enabled &&
+      !!module.workspace &&
+      !module.workspace.write_restricted &&
+      (!id.value ||
+        (record.value &&
+          !['privacy_hold', 'isolated', 'restricted'].includes(record.value.status))) &&
+      module.workspace.verification !== 'verified' &&
+      publishingPolicy.requiresVerification('whisper'),
+  )
   const canSave = computed(
     () =>
       !!module.config?.enabled &&
+      !needsVerification.value &&
       (id.value
         ? canWhisperAction('OwnerPost', record.value, 'whisperPostUpdate')
         : canWhisperAction('Workspace', module.workspace, 'whisperPostCreate')),
@@ -74,10 +100,13 @@ export function useWhisperPostEditor() {
       saved.value.body !== body.value ||
       JSON.stringify(saved.value.topics) !== JSON.stringify(topics.value) ||
       JSON.stringify(saved.value.title_topics) !== JSON.stringify(titleTopics.value) ||
+      JSON.stringify(record.value.images?.map((image) => image.id) ?? []) !==
+        JSON.stringify(imageIds.value) ||
       identityChanged.value ||
       identityConfirmed.value,
   )
   function allowed(action: string) {
+    if (action === 'whisperPostSubmit' && needsVerification.value) return false
     return !!module.config?.enabled && canWhisperAction('OwnerPost', record.value, action)
   }
   function applyRecord(result: OwnerPost) {
@@ -89,6 +118,7 @@ export function useWhisperPostEditor() {
     body.value = article.body
     topics.value = article.topics
     titleTopics.value = article.title_topics
+    imageIds.value = result.images?.map((image) => image.id) ?? []
     const identity = result.identity_input
     mode.value = identity?.mode ?? 'anonymous'
     tags.value = whisperTagsDraft(identity)
@@ -114,6 +144,7 @@ export function useWhisperPostEditor() {
       body: body.value,
       topics: [...topics.value],
       titleTopics: [...titleTopics.value],
+      imageIds: [...imageIds.value],
       mode: mode.value,
       tags: { ...tags.value },
       identityConfirmed: identityConfirmed.value,
@@ -124,6 +155,7 @@ export function useWhisperPostEditor() {
     body.value = draft.body
     topics.value = draft.topics
     titleTopics.value = draft.titleTopics
+    imageIds.value = draft.imageIds
     mode.value = draft.mode
     tags.value = draft.tags
     identityConfirmed.value = draft.identityConfirmed
@@ -133,7 +165,7 @@ export function useWhisperPostEditor() {
     const draft =
       preserveDraft && changed.value ? { ...draftFields(), version: record.value?.version } : null
     await page.read(async (active) => {
-      await module.refresh()
+      await Promise.all([publishingPolicy.refresh(), module.refresh()])
       if (!active()) return
       if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
       try {
@@ -150,7 +182,7 @@ export function useWhisperPostEditor() {
           if (
             draft &&
             result.body !== null &&
-            canWhisperAction('OwnerPost', result, 'whisperPostUpdate')
+            (canWhisperAction('OwnerPost', result, 'whisperPostUpdate') || needsVerification.value)
           ) {
             restoreDraft({ ...draft, identityConfirmed: false })
             if (draft.version !== undefined && draft.version !== result.version) {
@@ -163,7 +195,7 @@ export function useWhisperPostEditor() {
     })
   }
   async function save() {
-    if (!canSave.value || locked.value || !changed.value) return
+    if (!canSave.value || locked.value || imagesBusy.value || !changed.value) return
     try {
       if (identityNeedsConfirmation.value) throw new Error('请确认当前身份或重新选择。')
       const data = {
@@ -171,6 +203,7 @@ export function useWhisperPostEditor() {
         body: whisperText(body.value),
         topics: [...topics.value],
         title_topics: [...titleTopics.value],
+        ...(module.config?.media_enabled ? { image_ids: [...imageIds.value] } : {}),
         identity: identityFor(mode.value, tags.value, module.config, nickname.value),
       }
       if (record.value) {
@@ -205,9 +238,9 @@ export function useWhisperPostEditor() {
     }
   }
   async function submit() {
-    if (!record.value || !allowed('whisperPostSubmit') || locked.value) return
+    if (!record.value || !allowed('whisperPostSubmit') || locked.value || imagesBusy.value) return
     if (changed.value) {
-      error.value = '请先保存当前标题、正文、话题与身份选择，再单独提交审核。'
+      error.value = '请先保存当前修改，再单独提交审核。'
       return
     }
     await page.write(
@@ -259,6 +292,9 @@ export function useWhisperPostEditor() {
     body,
     topics,
     titleTopics,
+    imageIds,
+    imagesBusy,
+    imagesPicking,
     mode,
     tags,
     nickname,
@@ -271,6 +307,7 @@ export function useWhisperPostEditor() {
     retryReady,
     locked,
     canSave,
+    needsVerification,
     identityNeedsConfirmation,
     confirmIdentity,
     changed,

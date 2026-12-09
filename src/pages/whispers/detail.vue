@@ -7,29 +7,40 @@ import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import WhisperContent from '@/components/WhisperContent.vue'
+import WishImages from '@/components/WishImages.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import { useContentView } from '@/composables/use-content-view'
 import WhisperPostEditor from '@/components/WhisperPostEditor.vue'
 import { useWhisperPostEditor } from '@/composables/use-whisper-post-editor'
-import { computed, ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { computed, ref, watch } from 'vue'
+import { onLoad, onShow, onShareAppMessage } from '@dcloudio/uni-app'
+import { useWhisperShare } from '@/composables/use-whisper-share'
+import { openWishActionGate, type WishActionReady } from '@/composables/use-wish-action-return'
+import { useUserStore } from '@/stores/user'
+import { isShareBrowseOnly } from '@/utils/shared-wish-navigation'
+import { shareReference } from '@/utils/share'
 import { session } from '@/utils/session'
 import { callWhisper } from '@/api/whispers'
 import { useWhispersStore } from '@/stores/whispers'
+import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useWhisperPage } from '@/composables/use-whisper-page'
 import { useWhisperHug } from '@/composables/use-whisper-hug'
 import { mergeWhisperPage, whisperStates } from '@/utils/whisper-content'
 import { canWhisperAction, whisperKey } from '@/utils/whispers'
 import type { OwnerPost, PublicPost, PublicComment } from '@/types/whispers'
 const { requestLogin } = useLogin()
-const commentEditor = useWhisperCommentEditor()
+const user = useUserStore()
+let openingVerification = false
+const commentEditor = useWhisperCommentEditor(() => openingVerification)
 let pendingComment: { id?: string; rootId?: string; replyId?: string } | null = null
 const module = useWhispersStore()
+const publishingPolicy = useContentPublishingPolicyStore()
 const recordView = useContentView('whisper_post')
 const id = ref('')
 const editing = ref(false)
 const manage = ref(false)
-const editor = useWhisperPostEditor()
+const browseOnly = ref(false)
+const editor = useWhisperPostEditor(() => openingVerification)
 const ownerPost = ref<OwnerPost | null>(null)
 const post = ref<PublicPost | null>(null)
 const comments = ref<PublicComment[]>([])
@@ -65,11 +76,69 @@ function clearPublic() {
   commentsError.value = ''
   seen.clear()
 }
-const page = useWhisperPage(clear, () => {
-  if (!manage.value) void load()
-})
+const page = useWhisperPage(
+  clear,
+  () => {
+    if (!manage.value) void load()
+  },
+  {
+    choosingImage: () => editing.value && editor.imagesPicking.value,
+    openingVerification: () => openingVerification,
+  },
+)
 const { busy, writing, error, notice, retryReady, readStatus } = page
 const actionsLocked = computed(() => busy.value || writing.value || retryReady.value)
+const share = useWhisperShare(() =>
+  browseOnly.value || editing.value || manage.value || actionsLocked.value ? null : post.value,
+)
+onShareAppMessage(share.friendShare)
+let shareReturn: { id: string; ready?: WishActionReady } | null = null
+const pendingShare = ref<{ id: string; owner: string; epoch: number } | null>(null)
+watch([post, actionsLocked, pendingShare], () => {
+  const intent = pendingShare.value
+  if (!intent || actionsLocked.value || post.value?.id !== intent.id) return
+  pendingShare.value = null
+  if (intent.owner === user.user?.id && intent.epoch === session.getEpoch()) void requestShare()
+})
+
+async function requestShare() {
+  const target = post.value
+  if (!target || browseOnly.value || editing.value || manage.value || actionsLocked.value) return
+  if (share.open.value) {
+    share.close()
+    return
+  }
+  if (!user.validated || !user.user?.id || !session.getToken()) {
+    requestLogin(async () => {
+      const account = user.user?.id
+      if (!account) return
+      pendingShare.value = { id: target.id, owner: account, epoch: session.getEpoch() }
+      if (!post.value) await load()
+    })
+    return
+  }
+  if (user.user.verification !== 'verified') {
+    const owner = user.user.id
+    const epoch = session.getEpoch()
+    const intent: NonNullable<typeof shareReturn> = { id: target.id }
+    shareReturn = intent
+    try {
+      await openWishActionGate(
+        'verification',
+        (ready) => {
+          if (shareReturn === intent && ready?.owner === owner && ready.epoch === epoch)
+            intent.ready = ready
+        },
+        'whisper',
+      )
+    } catch {
+      if (shareReturn === intent) shareReturn = null
+      error.value = '无法打开学生认证，请重试。'
+    }
+    return
+  }
+  await share.prepare()
+}
 const unavailable = computed(() => readStatus.value === 403 || readStatus.value === 404)
 const canBlock = computed(() =>
   canWhisperAction('Workspace', module.workspace, 'interactionBlockCreate'),
@@ -84,8 +153,33 @@ const canBlockPost = computed(() => !!post.value && !post.value.viewer_is_author
 const canWriteComment = computed(
   () =>
     !!post.value?.comments_open &&
-    (canWhisperAction('PublicPost', post.value, 'whisperCommentCreate') || !session.getToken()),
+    (canWhisperAction('PublicPost', post.value, 'whisperCommentCreate') || !session.getToken()) &&
+    !commentNeedsVerification.value,
 )
+const commentNeedsVerification = computed(
+  () =>
+    !!post.value?.comments_open &&
+    !module.workspace?.write_restricted &&
+    commentEditor.needsVerification.value,
+)
+async function openPublishingVerification() {
+  if (
+    openingVerification ||
+    actionsLocked.value ||
+    editor.busy.value ||
+    editor.writing.value ||
+    commentEditor.busy.value ||
+    commentEditor.writing.value
+  )
+    return
+  openingVerification = true
+  try {
+    await openWishActionGate('verification', () => {}, 'whisper')
+  } catch {
+    openingVerification = false
+    error.value = '无法打开学生认证，请重试。'
+  }
+}
 async function edit() {
   if ((!ownerPost.value && !post.value?.viewer_is_author) || editor.locked.value) return
   editor.id.value = id.value
@@ -109,7 +203,18 @@ async function load(more = false) {
   const previous = more ? cursor.value! : undefined
   const context = post.value
   await page.read(async (active) => {
-    if (!more) await module.refresh()
+    if (browseOnly.value) {
+      const result = await callWhisper(
+        'whisperPostGet',
+        { path: { post_id: id.value } },
+        { anonymous: true },
+      )
+      if (!active()) return
+      if (result.id !== id.value) throw new Error('帖子目标不匹配，请重新打开。')
+      post.value = result
+      return
+    }
+    if (!more) await Promise.all([publishingPolicy.refresh(), module.refresh()])
     if (!active()) return
     if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
     if (manage.value && !more) {
@@ -183,7 +288,8 @@ async function openComment(rootId = '', replyId = '', commentId = '') {
     })
     return
   }
-  await commentEditor.open({ postId: target, rootId, replyId, id: commentId })
+  if (commentId || canWriteComment.value)
+    await commentEditor.open({ postId: target, rootId, replyId, id: commentId })
 }
 const hug = useWhisperHug(
   page,
@@ -230,9 +336,15 @@ function scrollToComments() {
   void uni.pageScrollTo({ selector: '#whisper-comments', duration: 200 })
 }
 onLoad((query) => {
-  id.value = typeof query?.id === 'string' ? query.id : ''
-  manage.value = query?.manage === '1'
-  if (query?.compose === '1')
+  id.value =
+    query?.scene !== undefined
+      ? (shareReference(query) ?? '')
+      : typeof query?.id === 'string'
+        ? query.id
+        : ''
+  browseOnly.value = isShareBrowseOnly()
+  manage.value = !browseOnly.value && query?.manage === '1'
+  if (!browseOnly.value && query?.compose === '1')
     pendingComment = {
       id: typeof query.commentId === 'string' ? query.commentId : '',
       rootId: typeof query.rootId === 'string' ? query.rootId : '',
@@ -241,16 +353,29 @@ onLoad((query) => {
 })
 page.onRefresh(() => (editing.value ? editor.load(true) : load()))
 onShow(() => {
+  if (page.returnedFromImagePicker()) return
+  const returningToDraft = openingVerification
+  openingVerification = false
+  if (returningToDraft && editing.value) {
+    void editor.load(true)
+    return
+  }
+  browseOnly.value = isShareBrowseOnly()
+  const returned = shareReturn
+  shareReturn = null
+  if (returned?.ready) pendingShare.value = { id: returned.id, ...returned.ready }
   void load().then(async () => {
+    if (returningToDraft && commentEditor.expanded.value) await commentEditor.load(true)
     const pending = pendingComment
     pendingComment = null
     if (pending && post.value) await openComment(pending.rootId, pending.replyId, pending.id)
   })
 })
-useLoginRefresh(() => load())
+useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
 </script>
 <template>
-  <AppPage responsive-padding>
+  <AppPage responsive-padding :hide-entry-prompts="browseOnly">
+    <canvas v-if="!browseOnly" :canvas-id="share.canvasId" class="share-canvas" />
     <view v-if="hugCelebrating" class="hug-firework" aria-hidden="true">
       <text class="hug-firework-center">♥</text>
       <text
@@ -276,45 +401,92 @@ useLoginRefresh(() => load())
       >
         取消编辑
       </button>
-      <WhisperPostEditor :editor="editor" />
+      <WhisperPostEditor :editor="editor" :open-verification="openPublishingVerification" />
     </view>
     <view v-else class="whisper-detail">
       <template v-if="post">
         <view class="whisper-detail-card">
-          <WhisperContent :content="post" linked-tags />
-          <view class="post-interactions">
+          <WhisperContent :content="post" :linked-tags="!browseOnly" />
+          <WishImages
+            v-if="post.images?.length"
+            :images="post.images"
+            :whisper-post="{ id: post.id, version: post.content_version }"
+            :anonymous="browseOnly"
+          />
+          <view v-if="!browseOnly" class="post-interactions">
             <WhisperHugButton :post="post" :toggle="hug" :disabled="actionsLocked" />
             <button class="post-action" @click="scrollToComments">
               <AppIcon name="chat" :size="28" /><text>评论 {{ post.comment_count }}</text>
             </button>
-            <view class="post-favorite">
+            <view class="post-tools">
               <FavoriteButton
                 kind="whisper_post"
                 :target-id="post.id"
                 :favorited="post.favorited"
                 compact
               />
+              <button
+                v-if="!manage"
+                class="post-action post-share"
+                :aria-expanded="share.open.value"
+                :disabled="actionsLocked"
+                :loading="isPageActionPending('whisper-share')"
+                @click="runPageAction(requestShare, 'whisper-share')"
+              >
+                <AppIcon name="send" :size="32" /><text>分享</text>
+              </button>
             </view>
           </view>
+          <view v-if="!browseOnly && !manage && share.open.value" class="whisper-share-actions">
+            <button
+              open-type="share"
+              class="ui-button"
+              :disabled="!share.landscape.value || share.preparing.value"
+            >
+              转发给好友
+            </button>
+            <button
+              class="ui-button"
+              :disabled="!share.landscape.value || isPageActionPending('whisper-share-poster')"
+              :loading="isPageActionPending('whisper-share-poster')"
+              @click="runPageAction(share.sharePoster, 'whisper-share-poster')"
+            >
+              分享带码卡片
+            </button>
+            <text v-if="share.preparing.value" class="ui-meta">正在准备分享卡片…</text>
+            <template v-if="share.error.value">
+              <text class="ui-copy">{{ share.error.value }}</text>
+              <button
+                class="ui-button"
+                :loading="isPageActionPending('whisper-share-retry')"
+                @click="runPageAction(share.prepare, 'whisper-share-retry')"
+              >
+                重试
+              </button>
+            </template>
+          </view>
         </view>
-        <view id="whisper-comments">
+        <text v-if="browseOnly" class="ui-copy">点击微信的「前往小程序」可继续浏览。</text>
+        <view v-else id="whisper-comments">
           <WhisperCommentPanel
             :post="post"
             :comments="comments"
             :editor="commentEditor"
             :can-write="canWriteComment"
+            :needs-verification="commentNeedsVerification"
             :can-block="canBlock"
             :has-more="!!cursor"
             :loading="busy"
             :disabled="actionsLocked"
             :error="commentsError"
             :open-comment="openComment"
+            :open-verification="openPublishingVerification"
             :load-more="() => load(true)"
             :reload="() => load(!!cursor)"
             :block="block"
           />
         </view>
-        <view v-if="canReportPost || canBlockPost" class="moderation-actions">
+        <view v-if="!browseOnly && (canReportPost || canBlockPost)" class="moderation-actions">
           <navigator
             v-if="canReportPost"
             class="ui-link moderation-link"
@@ -346,7 +518,12 @@ useLoginRefresh(() => load())
         <view class="whisper-detail-card">
           <text class="whisper-status-title" role="heading">这条心事暂时无法查看</text>
         </view>
-        <navigator url="/pages/whispers/index" open-type="switchTab" class="ui-button">
+        <navigator
+          v-if="!browseOnly"
+          url="/pages/whispers/index"
+          open-type="switchTab"
+          class="ui-button"
+        >
           返回悄悄话列表
         </navigator>
       </template>
@@ -365,12 +542,17 @@ useLoginRefresh(() => load())
         >
           重新读取
         </button>
-        <navigator url="/pages/whispers/index" open-type="switchTab" class="ui-button">
+        <navigator
+          v-if="!browseOnly"
+          url="/pages/whispers/index"
+          open-type="switchTab"
+          class="ui-button"
+        >
           返回悄悄话列表
         </navigator>
       </template>
       <button
-        v-if="ownerPost?.allowed_actions.length || post?.viewer_is_author"
+        v-if="!browseOnly && (ownerPost?.allowed_actions.length || post?.viewer_is_author)"
         class="ui-button"
         :disabled="actionsLocked || editor.locked.value"
         :loading="isPageActionPending('whisper-own-edit')"
@@ -397,6 +579,20 @@ useLoginRefresh(() => load())
   </AppPage>
 </template>
 <style scoped>
+.whisper-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+.share-canvas {
+  position: fixed;
+  left: -1000px;
+  top: -1000px;
+  width: 400px;
+  height: 400px;
+  pointer-events: none;
+}
 .whisper-detail,
 .whisper-detail-status {
   display: flex;
@@ -419,18 +615,21 @@ useLoginRefresh(() => load())
   overflow-wrap: anywhere;
 }
 .post-interactions {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  align-items: start;
-  gap: 10rpx;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 10rpx;
   margin-top: 28rpx;
   padding-top: 8rpx;
   border-top: 1px solid var(--theme-line);
 }
-.post-favorite {
+.post-tools {
   display: flex;
+  align-items: flex-start;
   justify-content: flex-end;
+  gap: 12rpx;
   min-width: 0;
+  margin-left: auto;
 }
 button.post-action {
   display: inline-flex;
@@ -452,6 +651,12 @@ button.post-action::after {
 }
 .post-action text {
   margin: 0;
+}
+.post-tools button.post-share {
+  flex: 0 0 auto;
+  gap: 10rpx;
+  color: var(--theme-teal);
+  line-height: 1.5;
 }
 .hug-firework {
   position: fixed;

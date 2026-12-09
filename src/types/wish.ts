@@ -68,6 +68,7 @@ export interface WishSupport {
   supported: boolean
 }
 export interface WishResult {
+  author_unverified?: boolean
   story_topics?: string[]
   inherited_topics?: string[]
   is_owner?: boolean
@@ -87,6 +88,7 @@ export interface WishResult {
   current_state: WishState
   allowed_actions: string[]
   application_in_progress?: boolean
+  application_requires_owner_verification?: boolean
   unread_application_count?: number
   privacy_review_required?: boolean
   story_review_result?: {
@@ -108,6 +110,7 @@ export interface WishResult {
   }
 }
 export interface WishPublicContent extends Partial<WishSupport> {
+  author_unverified?: boolean
   topics?: string[]
   title_topics?: string[]
   inherited_topics?: string[]

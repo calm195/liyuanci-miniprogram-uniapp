@@ -52,6 +52,7 @@ async function setup() {
   const hooks: Record<string, () => void> = {}
   let epoch = 1
   const config = reactive({ useMock: false, wishWritesReady: false })
+  const policy = reactive({ wish: true })
   const user = reactive({
     isLoggedIn: true,
     validated: true,
@@ -103,6 +104,10 @@ async function setup() {
       config,
       useLoginRefresh: () => {},
       useUserStore: () => user,
+      useContentPublishingPolicyStore: () => ({
+        requiresVerification: () => policy.wish,
+        refresh: async () => {},
+      }),
       useWishStore: () => ({}),
       useHiddenWishes: () => ({ hidden: reactive({ value: new Set<string>() }) }),
       canMeAction,
@@ -128,7 +133,7 @@ async function setup() {
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const names =
-    'restoreHashtagOrigin, useLoginRefresh, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
+    'restoreHashtagOrigin, useLoginRefresh, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useContentPublishingPolicyStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
   const page = await moduleFrom(
     `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { own, load, search, items, edit, save, act, form, selectFormOption, error, editing, writing, rows, category, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking };`,
   )
@@ -151,6 +156,7 @@ async function setup() {
     page,
     config,
     user,
+    policy,
     hooks,
     calls,
     RequestError,
@@ -172,6 +178,23 @@ async function settle() {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 const writes = (calls: Transport[]) => calls.filter((call) => call.method)
+
+test('允许列表确认免认证后的心愿草稿创建与送审', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  s.user.user.verification = 'unverified'
+  await s.page.show({ compose: '1' })
+  assert.equal(s.page.editing.value, false)
+
+  s.policy.wish = false
+  await s.page.show({ compose: '1' })
+  assert.equal(s.page.editing.value, true)
+  s.page.form.value = { ...emptyWish(), title: '合成新标题', body: '合成新正文' }
+  await s.page.save()
+  assert.equal(writes(s.calls).at(-1)?.url, '/wishes')
+  await s.page.act(s.page.items.value[0], 'submit')
+  assert.equal(writes(s.calls).at(-1)?.url, `/wishes/${sample.id}/submit-review`)
+})
 
 test('B14 / I2-A01：默认入口关闭，缺失/错误投影/跨目标和会话变化不写入', async () => {
   const { page, config, calls, changeSession } = await setup()

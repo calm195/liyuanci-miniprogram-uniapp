@@ -45,7 +45,14 @@ export function withPageShare(page: WeixinPage) {
           })
           firstShow = false
         }
-        uni.showShareMenu?.({ menus: ['shareAppMessage', 'shareTimeline'] })
+        const pages = getCurrentPages()
+        const route = pages[pages.length - 1]?.route
+        uni.showShareMenu?.({
+          menus:
+            route === 'pages/whispers/detail'
+              ? ['shareAppMessage']
+              : ['shareAppMessage', 'shareTimeline'],
+        })
       })
       return (...renderArgs: unknown[]) => ({
         ...renderPage?.(...renderArgs),

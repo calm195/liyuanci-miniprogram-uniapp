@@ -19,6 +19,7 @@ test('REQ-009：保存只创建草稿，提交单独授权，更新取本人版�
   assert.match(r.page.notice.value, /尚未提交/)
   const save = s.calls.find((x) => x.method === 'POST')!
   assert.equal(save.data?.body, '  合成😀正文  ')
+  assert.equal(Object.prototype.hasOwnProperty.call(save.data, 'image_ids'), false)
   r.body.value = '修改后未保存'
   await r.submit()
   assert.equal(s.calls.filter((x) => x.url.endsWith('/submit')).length, 0)
@@ -29,6 +30,102 @@ test('REQ-009：保存只创建草稿，提交单独授权，更新取本人版�
   assert.equal(r.record.value.status, 'scanning')
   assert.match(r.page.notice.value, /扫描中/)
   assert.equal(s.calls.find((x) => x.url.endsWith('/submit'))!.data?.expected_version, 10)
+})
+test('悄悄话选图返回保留草稿与已选图片，按顺序保存并支持显式清空', async () => {
+  const s = await setup('editor', { id: postId })
+  Object.assign(s.moduleConfig, { media_enabled: true })
+  const original = s.defaultTransport()
+  s.transport(async (input) => {
+    const result = await original(input)
+    if (input.method !== 'PUT') return result
+    const ids = input.data!.image_ids as string[]
+    return Object.assign({}, result, {
+      images: ids.map((id, position) => ({
+        id,
+        position,
+        url: `/api/v1/me/whispers/images/${id}`,
+        scan_state: 'approved',
+      })),
+    })
+  })
+  const r = s.runtime
+  await r.load()
+  const firstImage = '6c500000-0000-4000-8000-000000000003'
+  const secondImage = '6c500000-0000-4000-8000-000000000004'
+  const requestCount = s.calls.length
+  r.body.value = '选图前编辑的正文'
+  r.imageIds.value = [firstImage]
+  r.imagesPicking.value = true
+  s.hide()
+  r.imagesPicking.value = false
+  r.imageIds.value = [secondImage, firstImage]
+  await s.show()
+  assert.equal(s.calls.length, requestCount)
+  assert.equal(r.body.value, '选图前编辑的正文')
+  await r.save()
+  assert.deepEqual(r.imageIds.value, [secondImage, firstImage])
+  assert.equal(r.changed.value, false)
+  r.imageIds.value = []
+  await r.save()
+  const writes = s.calls.filter((call) => call.method === 'PUT')
+  assert.deepEqual(
+    writes.map((call) => call.data?.image_ids),
+    [[secondImage, firstImage], []],
+  )
+  assert.equal(writes[0]?.header?.['X-Whisper-Media-Version'], '1')
+  assert.deepEqual(r.imageIds.value, [])
+  r.imagesPicking.value = true
+  s.hide()
+  s.unload()
+  assert.equal(r.body.value, '')
+})
+test('悄悄话图片有待检回执即可关联，后续显示权威审核状态且仍可移除', async () => {
+  const imageId = '6c500000-0000-4000-8000-000000000007'
+  const props = { modelValue: [], whisper: true, scanStates: {} as Record<string, string> }
+  const output = new Map<string, unknown>()
+  const runtime = await loadRuntime(
+    pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
+      '\nexport { choose, entries, scanState, remove }',
+    {
+      defineProps: () => props,
+      defineEmits: () => (name: string, value: unknown) => output.set(name, value),
+      onUnmounted: () => {},
+      session,
+      interactionKey: () => 'synthetic-image-key',
+      uploadWhisperImage: async () => ({ id: imageId, scan_state: 'pending' }),
+      uni: {
+        chooseImage: async () => ({ tempFilePaths: ['/tmp/synthetic.png'] }),
+        getImageInfo: async () => ({ width: 21, height: 21, type: 'png' }),
+        $emit: () => {},
+      },
+    },
+  )
+  await runtime.choose()
+  assert.deepEqual(output.get('update:modelValue'), [imageId])
+  assert.equal(output.get('busy'), false)
+  assert.equal(runtime.scanState(runtime.entries.value[0]), 'pending')
+  props.scanStates[imageId] = 'rejected'
+  assert.equal(runtime.scanState(runtime.entries.value[0]), 'rejected')
+  runtime.remove(0)
+  assert.deepEqual(output.get('update:modelValue'), [])
+})
+test('悄悄话详情内选图返回时原地保留编辑，换号清除隐藏编辑草稿', async () => {
+  const s = await setup('detail', { id: postId })
+  const r = s.runtime
+  await r.edit()
+  assert.equal(r.editing.value, true)
+  r.editor.body.value = '详情里的未保存正文'
+  r.editor.imagesPicking.value = true
+  s.hide()
+  await s.show()
+  r.editor.imagesPicking.value = false
+  assert.equal(r.editing.value, true)
+  assert.equal(r.editor.body.value, '详情里的未保存正文')
+  r.editor.imagesPicking.value = true
+  s.hide()
+  session.clear()
+  assert.equal(r.editing.value, false)
+  assert.equal(r.editor.body.value, '')
 })
 test('悄悄话仅改话题也须先保存；失败重试同一组话题与原键，回读恢复首次写法及标题来源', async () => {
   const s = await setup('editor')
@@ -89,6 +186,56 @@ test('REQ-009：500码点通过，501／全空白／孤立代理项不发送；�
   await restricted.runtime.save()
   assert.equal(restricted.calls.filter((x) => x.method !== 'GET').length, 0)
 })
+test('悄悄话免认证仍取工作区动作，认证权限收紧时保留当前编辑内容', async () => {
+  const s = await setup('editor')
+  const r = s.runtime
+  s.workspace.verification = 'unverified'
+  await r.load()
+  assert.equal(r.canSave.value, false)
+  s.policy.whisper = false
+  assert.equal(r.canSave.value, true)
+  r.title.value = '保留的标题'
+  r.body.value = '保留的正文'
+  const transport = s.defaultTransport()
+  s.transport(async (input) => {
+    if (input.method === 'POST') {
+      s.policy.whisper = true
+      s.workspace.allowed_actions = []
+      throw new RequestError('需要认证', 403, 'VERIFICATION_REQUIRED', '', 403)
+    }
+    return transport(input)
+  })
+  await r.save()
+  assert.equal(r.canSave.value, false)
+  assert.equal(r.body.value, '保留的正文')
+  assert.match(r.page.error.value, /完成学生认证/)
+  r.openPublishingVerification()
+  assert.deepEqual(s.routes, ['/pages/verification/index'])
+  s.hide()
+  s.workspace.verification = 'verified'
+  s.workspace.allowed_actions = ['whisperPostCreate']
+  await s.show()
+  assert.equal(r.body.value, '保留的正文')
+  assert.equal(r.canSave.value, true)
+  s.hide()
+})
+
+test('暖评政策限制适用于根评论和楼内回复，重新放开后按服务端动作恢复', async () => {
+  const s = await setup('detail', { id: postId })
+  const r = s.runtime
+  s.user.user!.verification = 'unverified'
+  s.policy.comment = true
+  await r.openComment()
+  await r.openComment(commentId, commentId)
+  assert.equal(r.commentEditor.expanded.value, false)
+  assert.equal(r.comments.value.length, 1)
+  s.policy.comment = false
+  await r.openComment(commentId, commentId)
+  assert.equal(r.commentEditor.canSubmit.value, true)
+  assert.equal(r.commentEditor.replyId.value, commentId)
+  s.hide()
+})
+
 test('REQ-009：三档身份只用受控版本，named使用active而非candidate，字典缺失禁止semi', async () => {
   const s = await setup('editor')
   s.runtime.title.value = '合成标题'

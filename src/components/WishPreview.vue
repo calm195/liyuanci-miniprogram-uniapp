@@ -7,6 +7,7 @@ import WishSupportButton from '@/components/WishSupportButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import ContentStats from '@/components/ContentStats.vue'
 import ContentToolbar from '@/components/ContentToolbar.vue'
 import WishImages from '@/components/WishImages.vue'
@@ -65,6 +66,9 @@ const author = computed(() =>
         />
         <view class="author-copy">
           <text class="author-name">{{ author || '心愿暂不可查看' }}</text>
+          <UnverifiedBadge
+            v-if="content && (wish.author_unverified || wish.public?.author_unverified)"
+          />
           <text v-if="!compact" class="author-hint">{{ wishStateLabels[wish.current_state] }}</text>
         </view>
         <text

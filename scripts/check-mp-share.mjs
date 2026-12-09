@@ -103,6 +103,11 @@ function mountPage(route) {
 
 function verifyWxml(route) {
   const template = readFileSync(build.resolve(`./${route}.wxml`), 'utf8')
+  if (route === 'pages/whispers/detail') {
+    assert.match(template, /<button[^>]+open-type="share"/, '悄悄话必须保留微信原生会话转发按钮')
+    assert.match(template, /分享带码卡片/, '悄悄话应保留图片分享入口')
+    assert.doesNotMatch(template, /朋友圈卡片|share-preview-image/, '悄悄话已移除独立朋友圈卡片')
+  }
   const views = baseParse(template).children
   const conditions = views.map(
     (view) => view.props?.find((prop) => prop.name === 'wx:if')?.value?.content,
@@ -201,8 +206,10 @@ for (const route of routes) {
     assert.equal(requests, previousRequests, `${route} 品牌预览发起了业务请求`)
     assert.deepEqual(
       shareMenus,
-      ['shareAppMessage', 'shareTimeline'],
-      `${route} 应提供两个原生分享菜单`,
+      route === 'pages/whispers/detail'
+        ? ['shareAppMessage']
+        : ['shareAppMessage', 'shareTimeline'],
+      `${route} 的原生分享菜单不符合该页面的设置`,
     )
     verifyBrandCard(methods, route)
   } finally {

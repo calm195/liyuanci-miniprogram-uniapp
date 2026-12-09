@@ -95,6 +95,7 @@ export type IdentityInput =
   | { mode: 'semi'; tags: Tags; dictionary_version: number }
   | { mode: 'named'; nickname_version: number }
 export type ModuleConfig = {
+  media_enabled?: boolean
   contract_version: 'whispers/1.0.0'
   enabled: boolean
   server_now: string
@@ -167,7 +168,10 @@ export type OwnerComment = {
   recovery_body: string | null
 }
 export type OwnerCommentPage = { items: OwnerComment[]; next_cursor: string | null }
+export type WhisperImage = { id: string; url: string; position: number; scan_state: string }
 export type OwnerPost = {
+  author_unverified?: boolean
+  images?: WhisperImage[]
   topics?: string[]
   title_topics?: string[]
   id: string
@@ -199,21 +203,16 @@ export type OwnerPost = {
 }
 export type OwnerPostPage = { items: OwnerPost[]; next_cursor: string | null }
 export type PostCreate = {
+  image_ids?: string[]
   body: string
   identity: IdentityInput
   title?: string
   topics?: string[]
   title_topics?: string[]
 }
-export type PostUpdate = {
-  topics?: string[]
-  title_topics?: string[]
-  expected_version: number
-  body: string
-  identity: IdentityInput
-  title?: string
-}
+export type PostUpdate = PostCreate & { expected_version: number }
 export type PublicComment = {
+  author_unverified?: boolean
   root_comment_id?: string | null
   reply_to_comment_id?: string | null
   reply_to_label?: string
@@ -240,6 +239,8 @@ export type PublicIdentity = {
   is_author: boolean
 }
 export type PublicPost = {
+  author_unverified?: boolean
+  images?: WhisperImage[]
   topics?: string[]
   title_topics?: string[]
   view_count?: number

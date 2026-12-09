@@ -526,6 +526,7 @@ test('头像上传的本人版本作为 multipart 文本字段发送', async () 
     'X-Wish-Identity-Version': '2',
     'X-Content-Notice-Version': '2',
     'X-Content-Topics-Version': '2',
+    'X-Author-Verification-Version': '1',
     Authorization: 'Bearer synthetic-avatar-token',
     'Idempotency-Key': 'synthetic-avatar-key',
   })

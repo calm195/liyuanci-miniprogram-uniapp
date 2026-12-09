@@ -200,7 +200,7 @@ async function completeRead(
   }
 }
 async function markRead(notification: AppNotification) {
-  if (!canRead(notification) || notification.read) return
+  if (!canRead(notification) || notification.read || notification.kind === 'feedback_reply') return
   error.value = ''
   notice.value = ''
   await completeRead(notification, session.getEpoch(), user.user?.id)
@@ -213,18 +213,30 @@ async function openNotification(notification: AppNotification) {
   const sameSession = () => epoch === session.getEpoch() && owner === user.user?.id
   opening.value = true
   error.value = ''
+  const feedback = notification.kind === 'feedback_reply'
   try {
     const opened = await new Promise<boolean>((resolve) =>
       uni.navigateTo({
         url: destination.url,
+        ...(feedback
+          ? {
+              events: {
+                feedbackReplyViewed: (id: string) => {
+                  if (sameSession() && id === notification.target_ref)
+                    void completeRead(notification, epoch, owner)
+                },
+              },
+            }
+          : {}),
         success: () => resolve(true),
         fail: () => resolve(false),
       }),
     )
     if (!sameSession()) return
     // 导航成功后原页面可能已隐藏，使用点击时的本人通知继续写入；失败跳转不消除未读。
-    if (opened) await completeRead(notification, epoch, owner)
-    else if (visible) error.value = '暂时无法打开，请重试。'
+    if (opened) {
+      if (!feedback) await completeRead(notification, epoch, owner)
+    } else if (visible) error.value = '暂时无法打开，请重试。'
   } finally {
     if (sameSession()) opening.value = false
   }
@@ -363,7 +375,7 @@ useLoginRefresh(() => load())
           >关联内容暂不可打开。</text
         >
         <button
-          v-if="!notification.read"
+          v-if="!notification.read && notification.kind !== 'feedback_reply'"
           class="ui-button mark-read"
           :disabled="busy || writing"
           :loading="isPageActionPending('pages-inbox-index-button-6' + ':' + notification.id)"

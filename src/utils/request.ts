@@ -148,6 +148,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
           'X-Wish-Identity-Version': '2',
           'X-Content-Notice-Version': '2',
           'X-Content-Topics-Version': '2',
+          'X-Author-Verification-Version': '1',
           ...(options.filePath ? {} : { 'Content-Type': 'application/json' }),
           ...options.header,
           ...(options.auth !== false && token ? { Authorization: `Bearer ${token}` } : {}),

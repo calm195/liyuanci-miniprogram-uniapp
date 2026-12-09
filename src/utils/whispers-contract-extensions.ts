@@ -8,6 +8,45 @@ import type { Schema, OperationSpec } from './whispers-schema.ts'
 export const whisperSchemas: Record<string, Schema> = { ...baseSchemas }
 const reference: Schema = { type: 'string', format: 'uuid' }
 const nullableReference: Schema = { oneOf: [reference, { type: 'null' }] }
+whisperSchemas.ModuleConfig = {
+  ...baseSchemas.ModuleConfig,
+  properties: {
+    ...baseSchemas.ModuleConfig?.properties,
+    media_enabled: { type: 'boolean' },
+  },
+}
+for (const name of ['PostCreate', 'PostUpdate']) {
+  whisperSchemas[name] = {
+    ...baseSchemas[name],
+    properties: {
+      ...baseSchemas[name]?.properties,
+      image_ids: { type: 'array', items: reference, uniqueItems: true, maxItems: 3 },
+    },
+  }
+}
+for (const name of ['OwnerPost', 'PublicPost']) {
+  whisperSchemas[name] = {
+    ...baseSchemas[name],
+    properties: {
+      ...baseSchemas[name]?.properties,
+      images: {
+        type: 'array',
+        maxItems: 3,
+        items: {
+          type: 'object',
+          properties: {
+            id: reference,
+            url: { type: 'string' },
+            position: { type: 'integer', minimum: 0 },
+            scan_state: { type: 'string' },
+          },
+          required: ['id', 'url', 'position', 'scan_state'],
+          additionalProperties: false,
+        },
+      },
+    },
+  }
+}
 for (const name of ['CommentCreate', 'CommentUpdate'])
   whisperSchemas[name] = {
     ...baseSchemas[name],
@@ -30,9 +69,9 @@ for (const name of ['PublicComment', 'OwnerComment'])
     },
   }
 whisperSchemas.PublicPost = {
-  ...baseSchemas.PublicPost,
+  ...whisperSchemas.PublicPost,
   properties: {
-    ...baseSchemas.PublicPost?.properties,
+    ...whisperSchemas.PublicPost?.properties,
     view_count: { type: 'integer', minimum: 0 },
     favorited: { type: 'boolean' },
   },
@@ -61,8 +100,9 @@ const publicNotice: Schema = {
     },
   ],
 }
-for (const name of ['PublicPost', 'PublicComment']) {
+for (const name of ['OwnerPost', 'PublicPost', 'PublicComment']) {
   const schema = whisperSchemas[name]!
+  schema.properties = { ...schema.properties, author_unverified: { type: 'boolean' } }
   schema.allOf = schema.allOf?.map((rule) =>
     rule.if?.properties?.school_related ? publicNotice : rule,
   )

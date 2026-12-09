@@ -3,6 +3,7 @@ import DetailTopics from '@/components/DetailTopics.vue'
 import { computed } from 'vue'
 import { articleTopics } from '@/utils/hashtags'
 import IdentityTags from '@/components/IdentityTags.vue'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import type { OwnerPost, PublicPost } from '@/types/whispers'
 const props = defineProps<{
   content: PublicPost | OwnerPost
@@ -39,6 +40,7 @@ const displayedBody = computed(() =>
       }}</view>
       <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
     </template>
+    <UnverifiedBadge v-if="content.author_unverified" />
     <view v-if="displayedBody" class="whisper-body" :class="{ 'whisper-preview-body': preview }">{{
       displayedBody
     }}</view>

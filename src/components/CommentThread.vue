@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import IdentityTags from '@/components/IdentityTags.vue'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import type { IdentityTags as Tags } from '@/types/wish'
 defineProps<{
   label: string
   body?: string | null
   contentNotice?: string | null
   author?: boolean
+  authorUnverified?: boolean
   time?: string | null
   replyTo?: string
   nested?: boolean
@@ -17,8 +19,9 @@ defineProps<{
     ><view class="comment-heading"
       ><view class="comment-avatar" aria-hidden="true">{{ Array.from(label || '同学')[0] }}</view
       ><text class="comment-name">{{ label || '同学' }}</text
-      ><text v-if="author" class="author-label">帖主</text
-      ><text v-if="time" class="comment-time">{{ time.slice(0, 10) }}</text></view
+      ><text v-if="author" class="author-label">帖主</text>
+      <UnverifiedBadge v-if="authorUnverified" />
+      <text v-if="time" class="comment-time">{{ time.slice(0, 10) }}</text></view
     ><view class="comment-content"
       ><IdentityTags v-if="tags" :tags="tags" /><text v-if="replyTo" class="reply-label"
         >回复 {{ replyTo }}</text

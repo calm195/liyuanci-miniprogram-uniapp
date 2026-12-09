@@ -2,10 +2,17 @@
 import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { requestWishImage } from '@/api/wish-images'
+import { requestWhisperImage, type WhisperImagePost } from '@/api/whisper-images'
 import { session } from '@/utils/session'
 import type { ImageDownload } from '@/utils/image-download-queue'
 import type { WishImage } from '@/types/wish'
-const props = defineProps<{ images: WishImage[]; wishId?: string; compact?: boolean }>()
+const props = defineProps<{
+  images: Pick<WishImage, 'id'>[]
+  wishId?: string
+  compact?: boolean
+  whisperPost?: WhisperImagePost
+  anonymous?: boolean
+}>()
 const paths = ref<{ id: string; path: string }[]>([])
 const failed = ref(false)
 const previewing = ref(false)
@@ -17,6 +24,12 @@ let active = true
 let visible = false
 let observation = 0
 let observer: ReturnType<typeof uni.createIntersectionObserver> | undefined
+
+function download(id: string, variant: 'original' | 'thumbnail') {
+  return props.whisperPost
+    ? requestWhisperImage(id, props.whisperPost, variant, props.anonymous)
+    : requestWishImage(id, props.wishId, variant === 'original' ? undefined : variant)
+}
 
 function clear() {
   generation++
@@ -34,11 +47,11 @@ function load() {
   const selected = props.compact ? props.images.slice(0, 1) : props.images
   paths.value = selected.map((item) => ({ id: item.id, path: '' }))
   for (const item of selected) {
-    const download = requestWishImage(item.id, props.wishId, 'thumbnail')
-    downloads.add(download)
-    void download.promise.then(
+    const task = download(item.id, 'thumbnail')
+    downloads.add(task)
+    void task.promise.then(
       (path) => {
-        downloads.delete(download)
+        downloads.delete(task)
         if (current !== generation) return
         paths.value = paths.value.map((entry) =>
           entry.id === item.id ? { ...entry, path } : entry,
@@ -80,7 +93,15 @@ function observe() {
 }
 
 watch(
-  [() => props.images, () => props.wishId, () => props.compact, () => session.getEpoch()],
+  [
+    () => props.images,
+    () => props.wishId,
+    () => props.compact,
+    () => props.whisperPost?.id,
+    () => props.whisperPost?.version,
+    () => props.anonymous,
+    () => session.getEpoch(),
+  ],
   () => {
     clear()
     if (visible) load()
@@ -117,7 +138,7 @@ async function preview(id: string) {
   const ordered = [id, ...selected.filter((item) => item !== id)]
   const originals = ordered.map((item) => ({
     id: item,
-    download: requestWishImage(item, props.wishId),
+    download: download(item, 'original'),
   }))
   for (const item of originals) downloads.add(item.download)
   try {

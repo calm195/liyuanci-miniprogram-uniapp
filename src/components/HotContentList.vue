@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HotContentEntry } from '@/api/hot-content'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 
 defineProps<{ items: HotContentEntry[]; busy: boolean; error: string }>()
 </script>
@@ -15,6 +16,7 @@ defineProps<{ items: HotContentEntry[]; busy: boolean; error: string }>()
     >
       <text class="hot-rank">{{ index + 1 }}</text>
       <text class="hot-title">{{ item.title }}</text>
+      <UnverifiedBadge v-if="item.authorUnverified" />
       <text class="hot-arrow">›</text>
     </navigator>
     <text v-if="busy || error || !items.length" class="hot-state">{{

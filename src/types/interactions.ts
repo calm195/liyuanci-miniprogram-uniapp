@@ -11,6 +11,7 @@ export interface FavoritePage {
   next_cursor: string | null
 }
 export interface WishComment {
+  author_unverified?: boolean
   id: string
   wish_id: string
   version: number

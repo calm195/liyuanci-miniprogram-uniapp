@@ -30,6 +30,8 @@ const props = defineProps<{
   contentVersion?: number
   commentsEpoch?: number
   commentsOpen?: boolean
+  canCreateComment?: boolean
+  requiresVerification?: boolean
   owner?: boolean
   browseOnly?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
@@ -97,9 +99,47 @@ let readGeneration = 0
 let contextRead: Promise<void> = Promise.resolve()
 let mounted = true
 let visible = true
+let openingVerification = false
 const commentOpen = computed(() => props.commentsOpen !== false)
-const canWrite = computed(() => !props.browseOnly && user.isLoggedIn && commentOpen.value)
+const needsVerification = computed(
+  () =>
+    !props.browseOnly &&
+    commentOpen.value &&
+    user.isLoggedIn &&
+    !user.user?.penalty_notice &&
+    !!props.requiresVerification &&
+    user.user?.verification !== 'verified',
+)
+const canWrite = computed(
+  () =>
+    !props.browseOnly &&
+    user.isLoggedIn &&
+    !user.user?.penalty_notice &&
+    commentOpen.value &&
+    !needsVerification.value &&
+    props.canCreateComment !== false,
+)
+const canSubmit = computed(
+  () =>
+    canWrite.value &&
+    (!editing.value || editing.value.allowed_actions?.includes('wishCommentUpdate') === true),
+)
+function openVerification() {
+  if (!needsVerification.value || writing.value || openingVerification) return
+  openingVerification = true
+  uni.navigateTo({
+    url: '/pages/verification/index',
+    fail: () => {
+      openingVerification = false
+      error.value = '无法打开学生认证，请重试。'
+    },
+  })
+}
 async function toggleComposer() {
+  if (needsVerification.value) {
+    openVerification()
+    return
+  }
   if (pending.value || canWrite.value) {
     composerOpen.value = !composerOpen.value
     return
@@ -109,6 +149,7 @@ async function toggleComposer() {
     uni.$emit('app:notice', { message: '请先点击微信的「前往小程序」，再继续操作。', kind: 'info' })
     return
   }
+  if (user.isLoggedIn) return
   const id = props.wishId
   requestLogin(async () => {
     if (props.refreshTarget && !(await props.refreshTarget(id))) return
@@ -277,8 +318,9 @@ function cancel() {
   kind.value = 'comment'
 }
 async function submit() {
-  if (!visible || writing.value || pendingControl.value || (!canWrite.value && !pending.value))
+  if (!visible || writing.value || pendingControl.value || (!canSubmit.value && !pending.value))
     return
+  const resolving = !!pending.value
   error.value = ''
   if (!pending.value) {
     if (!body.value.trim() || Array.from(body.value).length > 500) {
@@ -333,6 +375,15 @@ async function submit() {
     await load()
   } catch (failure) {
     if (!active()) return
+    if ((failure as { error_code?: string }).error_code === 'VERIFICATION_REQUIRED') {
+      if (!resolving) {
+        pending.value = null
+        rememberCommand()
+      }
+      error.value = '请先完成学生认证再发表评论。'
+      emit('refresh')
+      return
+    }
     const safetyMessage = contentSafetyMessage(failure)
     if (safetyMessage) {
       pending.value = null
@@ -451,11 +502,12 @@ watch(
 )
 onHide(() => {
   visible = false
-  clear()
+  if (!openingVerification) clear()
 })
 onShow(() => {
   if (visible) return
   visible = true
+  openingVerification = false
   restoreCommand()
   void load()
 })
@@ -478,11 +530,14 @@ defineExpose({ prepareRefresh })
     ><view class="comment-title"
       ><text class="section-title">聊聊这个心愿</text
       ><button
-        v-if="commentOpen || pending"
+        v-if="
+          pending ||
+          (commentOpen && (canWrite || needsVerification || !user.isLoggedIn || browseOnly))
+        "
         :loading="isPageActionPending('wish-toggle-composer')"
         @click="runPageAction(toggleComposer, 'wish-toggle-composer')"
       >
-        {{ composerOpen ? '收起输入' : '写评论' }}</button
+        {{ needsVerification ? '认证后写评论' : composerOpen ? '收起输入' : '写评论' }}</button
       ><button v-if="owner && !browseOnly" :disabled="locked" @click="toggleOpen">
         {{ commentsOpen === false ? '开放评论' : '关闭评论' }}
       </button></view
@@ -493,6 +548,7 @@ defineExpose({ prepareRefresh })
         v-for="item in supplements"
         :key="item.id"
         :label="label(item)"
+        :author-unverified="item.author_unverified"
         :body="item.body"
         author
         :time="item.published_at"
@@ -505,6 +561,7 @@ defineExpose({ prepareRefresh })
       v-for="item in roots"
       :key="item.id"
       :label="label(item)"
+      :author-unverified="item.author_unverified"
       :body="item.body"
       :author="isAuthor(item)"
       :time="item.published_at"
@@ -532,6 +589,7 @@ defineExpose({ prepareRefresh })
           :key="child.id"
           nested
           :label="label(child)"
+          :author-unverified="child.author_unverified"
           :body="child.body"
           :author="isAuthor(child)"
           :time="child.published_at"
@@ -548,7 +606,7 @@ defineExpose({ prepareRefresh })
     ><button v-if="rootCursor" :disabled="busy" @click="more('comment')">
       {{ failedRead === 'comment' ? '重试加载更多评论' : '更多评论' }}</button
     ><CommentComposer
-      v-if="canWrite || pending"
+      v-if="canSubmit || composerOpen || pending"
       v-model="body"
       :expanded="composerOpen"
       :title="
@@ -561,6 +619,7 @@ defineExpose({ prepareRefresh })
               : '留下一句鼓励'
       "
       :disabled="locked"
+      :editable="canSubmit || !!pending"
       :submit-disabled="writing || !!pendingControl"
       :loading="isPageActionPending('wish-comment-submit')"
       :submit-label="pending ? '核实原请求' : editing ? '保存修改' : '发送'"
@@ -587,7 +646,7 @@ defineExpose({ prepareRefresh })
         ><text>{{ item.body || '内容暂不可查看' }}</text
         ><view class="own-actions"
           ><button
-            v-if="item.allowed_actions.some((action) => /update/i.test(action))"
+            v-if="canWrite && item.allowed_actions.includes('wishCommentUpdate')"
             :disabled="locked"
             @click="beginEdit(item)"
           >

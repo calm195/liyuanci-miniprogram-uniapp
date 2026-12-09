@@ -4,6 +4,13 @@ import { contentSafetyMessage } from '../../src/utils/content-safety.ts'
 
 // 执行实际页面脚本及API适配器，仅替换平台、会话与传输边界。
 export async function loadRuntime(source: string, context: Record<string, unknown>) {
+  if (source.includes("from '@/utils/share-poster'")) {
+    const helpers = await loadRuntime(
+      readFileSync(new URL('../../src/utils/share-poster.ts', import.meta.url), 'utf8'),
+      { uni: context.uni, wx: context.wx },
+    )
+    context = { ...helpers, ...context }
+  }
   if (
     source.includes('const recovery = useWishCommentCommands()') &&
     !context.useWishCommentCommands

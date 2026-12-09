@@ -10,6 +10,7 @@ export interface HotContentEntry {
   id: string
   title: string
   url: string
+  authorUnverified?: boolean
 }
 
 function wishEntry(item: WishPublicContent): HotContentEntry {
@@ -17,6 +18,7 @@ function wishEntry(item: WishPublicContent): HotContentEntry {
     id: item.id,
     title: (typeof item.title === 'string' && item.title.trim()) || '未命名心愿',
     url: '/pages/wish-detail/index?id=' + encodeURIComponent(item.id),
+    ...(item.author_unverified === true ? { authorUnverified: true } : {}),
   }
 }
 function whisperEntry(item: PublicPost): HotContentEntry {
@@ -24,6 +26,7 @@ function whisperEntry(item: PublicPost): HotContentEntry {
     id: item.id,
     title: item.title?.trim() || '未命名悄悄话',
     url: '/pages/whispers/detail?id=' + encodeURIComponent(item.id),
+    ...(item.author_unverified === true ? { authorUnverified: true } : {}),
   }
 }
 

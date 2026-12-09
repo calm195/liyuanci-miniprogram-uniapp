@@ -118,7 +118,19 @@ export function createWhisperScope() {
     const previous = pending.value
     if (busy.value || !previous) throw new Error('没有可重试的待确认操作')
     pending.value = null
-    return send(previous.operation, previous.input)
+    try {
+      return await send(previous.operation, previous.input)
+    } catch (failure) {
+      // 无法通过当前认证规则查询时，第一次写入仍可能已经成功。
+      if (
+        active &&
+        epoch === session.getEpoch() &&
+        failure instanceof RequestError &&
+        failure.error_code === 'VERIFICATION_REQUIRED'
+      )
+        pending.value = previous
+      throw failure
+    }
   }
   return { draft, pending, busy, send, retry, close }
 }

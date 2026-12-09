@@ -28,6 +28,7 @@ export function canMeAction(
   targetId: string,
   action: string,
   validated: boolean,
+  wishRequiresVerification = true,
 ): boolean {
   if (
     !validated ||
@@ -39,7 +40,7 @@ export function canMeAction(
     return false
   if (!Array.isArray(me.allowed_actions) || !me.allowed_actions.includes(action)) return false
   return action === 'postWishes'
-    ? me.verification === 'verified'
+    ? !wishRequiresVerification || me.verification === 'verified'
     : ['unverified', 'rejected'].includes(me.verification)
 }
 export function canWishAction(
@@ -48,11 +49,18 @@ export function canWishAction(
   wish: WishResult | null,
   targetId: string,
   action: string,
+  wishRequiresVerification = true,
 ): boolean {
+  const publishing = [
+    'putWishesIdContent',
+    'postWishesIdSubmitReview',
+    'postWishesIdPublish',
+  ].includes(action)
+  const removing = ['deleteWishesIdDraft', 'postWishesIdWithdraw'].includes(action)
   return (
     !!me &&
     validated &&
-    me.verification === 'verified' &&
+    (me.verification === 'verified' || removing || (publishing && !wishRequiresVerification)) &&
     !!wish &&
     !!targetId &&
     wish.id === targetId &&

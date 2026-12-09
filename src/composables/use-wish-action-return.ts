@@ -11,10 +11,11 @@ const readyEvent = 'wishActionReady'
 export function openWishActionGate(
   gate: WishActionGate,
   onReady: (result: WishActionReady | null) => void,
+  origin: 'wish' | 'whisper' = 'wish',
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     uni.navigateTo({
-      url: `/pages/${gate}/index?returnToWish=1`,
+      url: `/pages/${gate}/index?${origin === 'wish' ? 'returnToWish' : 'returnToWhisper'}=1`,
       events: { [readyEvent]: onReady },
       success: () => resolve(),
       fail: () => reject(new Error('无法打开所需页面，请重试。')),
@@ -40,7 +41,15 @@ export function useWishActionReturn(gate: WishActionGate) {
 
   onLoad((query) => {
     const pages = getCurrentPages()
-    if (query?.returnToWish !== '1' || pages[pages.length - 2]?.route !== 'pages/wish-detail/index')
+    const previous = pages[pages.length - 2]?.route
+    if (
+      !(query?.returnToWish === '1' && previous === 'pages/wish-detail/index') &&
+      !(
+        gate === 'verification' &&
+        query?.returnToWhisper === '1' &&
+        previous === 'pages/whispers/detail'
+      )
+    )
       return
     // 微信页面的事件通道仅连到本次导航的发起页，不保存跨页面的操作意图。
     const proxy = instance?.proxy as { getOpenerEventChannel?: () => UniApp.EventChannel } | null
@@ -68,7 +77,7 @@ export function useWishActionReturn(gate: WishActionGate) {
       fail: () => {
         if (result) channel?.emit(readyEvent, null)
         returning.value = false
-        uni.$emit?.('app:notice', { message: '无法返回心愿详情，请重试。', kind: 'error' })
+        uni.$emit?.('app:notice', { message: '无法返回详情，请重试。', kind: 'error' })
       },
     })
   }

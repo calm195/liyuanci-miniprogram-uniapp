@@ -9,17 +9,12 @@ import { isPublicContent, shareCard } from '@/utils/story'
 import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
 
-declare const wx: {
-  env: { USER_DATA_PATH: string }
-  getAccountInfoSync(): { miniProgram: { envVersion: 'develop' | 'trial' | 'release' } }
-  showShareImageMenu?: (options: {
-    path: string
-    needShowEntrance: boolean
-    entrancePath: string
-    success: () => void
-    fail: (failure: { errMsg?: string }) => void
-  }) => void
-}
+import {
+  openSharePosterMenu,
+  sharePosterEnvironment,
+  supportsSharePoster,
+  withShareCodeImage,
+} from '@/utils/share-poster'
 
 const props = defineProps<{ kind: ShareKind; content: WishPublicContent }>()
 const user = useUserStore()
@@ -30,24 +25,7 @@ const error = ref('')
 let pending: { identity: string; key: string; link?: ShareLink } | undefined
 
 async function drawPoster(target: ShareTarget, data: string) {
-  if (
-    typeof data !== 'string' ||
-    data.length > 1_398_104 ||
-    !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(data)
-  )
-    throw new Error('小程序码暂不可用，请稍后重试。')
-  const fs = uni.getFileSystemManager()
-  const path = `${wx.env.USER_DATA_PATH}/${canvasId}-${Date.now()}.png`
-  try {
-    await new Promise<void>((resolve, reject) =>
-      fs.writeFile({
-        filePath: path,
-        data,
-        encoding: 'base64',
-        success: () => resolve(),
-        fail: reject,
-      }),
-    )
+  return withShareCodeImage(data, canvasId, async (path) => {
     const canvas = uni.createCanvasContext(canvasId, instance?.proxy)
     canvas.setFillStyle('#edf7f4')
     canvas.fillRect(0, 0, 400, 300)
@@ -96,9 +74,7 @@ async function drawPoster(target: ShareTarget, data: string) {
         ),
       ),
     )
-  } finally {
-    fs.unlink({ filePath: path, fail: () => {} })
-  }
+  })
 }
 
 async function sharePoster() {
@@ -114,7 +90,7 @@ async function sharePoster() {
     content.content_version === props.content.content_version
   notice.value = ''
   error.value = ''
-  if (typeof wx === 'undefined' || !user.validated || user.user?.verification !== 'verified') {
+  if (!supportsSharePoster() || !user.validated || user.user?.verification !== 'verified') {
     error.value = '请在微信中登录并完成学生认证后分享。'
     return
   }
@@ -135,36 +111,14 @@ async function sharePoster() {
       !isPublicContent(target.target)
     )
       throw new Error('分享内容已失效，请刷新详情。')
-    const { image_base64 } = await getShareCode(
-      link.ref,
-      wx.getAccountInfoSync().miniProgram.envVersion,
-    )
+    const { image_base64 } = await getShareCode(link.ref, sharePosterEnvironment())
     if (!active()) return
     const image = await drawPoster(target, image_base64)
     if (!active()) return
-    const showShareImageMenu = wx.showShareImageMenu
-    if (!showShareImageMenu) {
-      await new Promise<void>((resolve, reject) =>
-        uni.saveImageToPhotosAlbum({
-          filePath: image,
-          success: () => resolve(),
-          fail: () => reject(new Error('图片未保存，请检查相册权限后重试。')),
-        }),
-      )
-      if (active()) notice.value = '带码卡片已保存，可从相册分享到朋友圈。'
-      return
-    }
-    await new Promise<void>((resolve, reject) =>
-      showShareImageMenu.call(wx, {
-        path: image,
-        needShowEntrance: true,
-        entrancePath: path,
-        success: () => resolve(),
-        fail: ({ errMsg }) =>
-          errMsg?.includes('cancel') ? resolve() : reject(new Error('分享菜单未打开，请重试。')),
-      }),
-    )
-    if (active()) notice.value = '带码卡片已生成。'
+    const result = await openSharePosterMenu(image, path)
+    if (!active()) return
+    if (result === 'saved') notice.value = '带码卡片已保存，可从相册分享到朋友圈。'
+    if (result === 'shared') notice.value = '带码卡片已生成。'
   } catch (failure) {
     if (!active()) return
     if (failure instanceof RequestError) {

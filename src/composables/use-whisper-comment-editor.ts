@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { callWhisper } from '@/api/whispers'
 import { session } from '@/utils/session'
 import { useWhispersStore } from '@/stores/whispers'
+import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useUserStore } from '@/stores/user'
 import {
   readCommentIdentityPreference,
@@ -13,8 +14,9 @@ import { identityFor, whisperTagsDraft, whisperText, whisperStates } from '@/uti
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import type { IdentityInput, NicknameState, OwnerComment, PublicPost } from '@/types/whispers'
 
-export function useWhisperCommentEditor() {
+export function useWhisperCommentEditor(openingVerification?: () => boolean) {
   const module = useWhispersStore()
+  const publishingPolicy = useContentPublishingPolicyStore()
   const user = useUserStore()
   const id = ref('')
   const postId = ref('')
@@ -41,14 +43,28 @@ export function useWhisperCommentEditor() {
     identitySnapshot.value = null
     anchor.value = ''
   }
-  const page = useWhisperPage(clear)
+  const page = useWhisperPage(clear, undefined, {
+    openingVerification,
+    onVerificationRequired: async () => {
+      await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
+    },
+  })
   const { busy, writing, error, notice, retryReady } = page
   const locked = computed(() => busy.value || writing.value || retryReady.value)
+  const needsVerification = computed(
+    () =>
+      user.validated &&
+      !!user.user &&
+      !user.user.penalty_notice &&
+      user.user.verification !== 'verified' &&
+      publishingPolicy.requiresVerification('comment'),
+  )
   const canSubmit = computed(
     () =>
       user.validated &&
       !!user.user &&
       !!module.config?.enabled &&
+      !needsVerification.value &&
       !!post.value?.comments_open &&
       canWhisperAction('PublicPost', post.value, 'whisperCommentCreate') &&
       (id.value
@@ -101,9 +117,9 @@ export function useWhisperCommentEditor() {
         }
       : null
     await page.read(async (active) => {
-      if (!session.getToken()) throw new Error('请登录后填写暖评，无需学生认证。')
+      if (!session.getToken()) throw new Error('请先登录再填写暖评。')
       if (!user.validated || !user.user) throw new Error('账号资料尚未确认，请稍后重试。')
-      await module.refresh(false)
+      await Promise.all([publishingPolicy.refresh(), module.refresh(false)])
       if (!active()) return
       if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
       if (id.value) {
@@ -126,7 +142,7 @@ export function useWhisperCommentEditor() {
         if (
           draft &&
           own.body !== null &&
-          canWhisperAction('OwnerComment', own, 'whisperCommentUpdate')
+          (canWhisperAction('OwnerComment', own, 'whisperCommentUpdate') || needsVerification.value)
         ) {
           body.value = draft.body
           mode.value = draft.mode
@@ -265,6 +281,7 @@ export function useWhisperCommentEditor() {
   page.onRefresh(() => (expanded.value ? load(true) : Promise.resolve()))
   return {
     module,
+    needsVerification,
     id,
     postId,
     rootId,

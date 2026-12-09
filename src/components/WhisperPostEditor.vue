@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
 import WhisperIdentity from '@/components/WhisperIdentity.vue'
+import WishImageEditor from '@/components/WishImageEditor.vue'
 import { useUserStore } from '@/stores/user'
 import { whisperStates } from '@/utils/whisper-content'
 import type { useWhisperPostEditor } from '@/composables/use-whisper-post-editor'
 const user = useUserStore()
-const props = defineProps<{ editor: ReturnType<typeof useWhisperPostEditor> }>()
+const props = defineProps<{
+  editor: ReturnType<typeof useWhisperPostEditor>
+  openVerification: () => void
+}>()
 const {
   module,
   record,
@@ -15,6 +19,9 @@ const {
   body,
   topics,
   titleTopics,
+  imageIds,
+  imagesBusy,
+  imagesPicking,
   mode,
   tags,
   nickname,
@@ -29,6 +36,7 @@ const {
   retryReady,
   locked,
   canSave,
+  needsVerification,
   changed,
   allowed,
   save,
@@ -38,6 +46,9 @@ const {
 } = props.editor
 const topicEditor = ref<{ finish: () => boolean } | null>(null)
 const editingTopic = ref(false)
+const imageScanStates = computed(() =>
+  Object.fromEntries(record.value?.images?.map(({ id, scan_state }) => [id, scan_state]) ?? []),
+)
 async function submitPost() {
   if (topicEditor.value?.finish() !== false) await submit()
 }
@@ -70,14 +81,11 @@ async function saveDraft() {
     <LoginLink v-if="!user.isLoggedIn" class="ui-link"
       >登录后{{ id ? '编辑心事' : '写心事' }}</LoginLink
     >
-    <text v-else-if="!id && module.workspace?.verification !== 'verified'" class="ui-copy"
-      >发帖需要有效学生认证。</text
-    >
-    <navigator
-      v-if="user.isLoggedIn && !id && module.workspace?.verification !== 'verified'"
-      class="ui-link"
-      url="/pages/verification/index"
-      >学生认证</navigator
+    <button v-else-if="needsVerification" class="ui-button" @click="openVerification">
+      完成学生认证后可提交心事
+    </button>
+    <text v-else-if="module.workspace?.write_restricted && !canSave" class="ui-copy"
+      >当前账号无法发布心事。</text
     >
     <view v-if="canSave" class="editor-fields">
       <EditorHashtagPreview
@@ -95,6 +103,15 @@ async function saveDraft() {
       />
     </view>
     <text v-else-if="record?.body" class="ui-copy whitespace-pre-wrap">{{ record.body }}</text>
+    <WishImageEditor
+      v-if="canSave && module.config?.media_enabled"
+      v-model="imageIds"
+      whisper
+      :scan-states="imageScanStates"
+      :disabled="locked"
+      @busy="imagesBusy = $event"
+      @picking="imagesPicking = $event"
+    />
     <WhisperIdentity
       v-if="canSave"
       v-model:mode="mode"
@@ -119,7 +136,7 @@ async function saveDraft() {
     <button
       v-if="canSave"
       class="ui-button ui-button-primary"
-      :disabled="locked || (!changed && !editingTopic) || identityNeedsConfirmation"
+      :disabled="locked || imagesBusy || (!changed && !editingTopic) || identityNeedsConfirmation"
       :loading="isPageActionPending('whisper-save-draft')"
       @click="runPageAction(saveDraft, 'whisper-save-draft')"
     >
@@ -129,7 +146,7 @@ async function saveDraft() {
     <button
       v-if="allowed('whisperPostSubmit')"
       class="ui-button"
-      :disabled="locked"
+      :disabled="locked || imagesBusy"
       :loading="isPageActionPending('pages-whispers-editor-button-3')"
       @click="runPageAction(submitPost, 'pages-whispers-editor-button-3')"
     >

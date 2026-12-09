@@ -128,6 +128,7 @@ async function setup(
                   ? structuredClone(row.public ?? publicWish)
                   : undefined,
               privacy_review_required: row.privacy_review_required,
+              application_requires_owner_verification: row.application_requires_owner_verification,
             }
           : structuredClone(row)
     },
@@ -175,6 +176,11 @@ async function setup(
       },
       user,
       useUserStore: () => user,
+      useContentPublishingPolicyStore: () => ({
+        current: null,
+        requiresVerification: (kind: string) => kind !== 'comment',
+        refresh: async () => {},
+      }),
       useWishStore: () => ({}),
       useActionRecoveryStore: () => recovery,
       useHiddenWishes,
@@ -217,7 +223,7 @@ async function setup(
   const commentsRef = /<WishComments\b[^>]*\bref="(\w+)"/u.exec(file)?.[1]
   const source = file.split('<script setup lang="ts">')[1]!.split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
+    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
       `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }`,
   )
   hooks.load!(query)
@@ -264,6 +270,28 @@ async function setup(
     },
   }
 }
+
+test('未认证作者的已公开心愿可浏览和评论，暂不接受应愿', async () => {
+  const row: WishResult = {
+    id: sample.id,
+    version: 3,
+    current_state: 'published',
+    content_version: publicWish.content_version,
+    public: publicWish,
+    allowed_actions: ['wishCommentCreate'],
+    application_requires_owner_verification: true,
+  }
+  const s = await setup({ id: row.id }, row)
+  assert.equal(s.page.content.value.body, publicWish.body)
+  assert.equal(s.page.commentsAvailable.value, true)
+  assert.equal(s.page.sharedActions.value, false)
+  await s.page.openSharedAction('apply')
+  assert.deepEqual(s.pages, [])
+
+  s.setRow({ ...row, application_requires_owner_verification: false })
+  await s.page.load()
+  assert.equal(s.page.sharedActions.value, true)
+})
 test('心愿详情统一使用新浏览入口，旧详情view参数不再发送', async () => {
   const { page, hooks, calls } = await setup()
   assert.equal(calls[0]?.url, '/wishes/synthetic-wish')

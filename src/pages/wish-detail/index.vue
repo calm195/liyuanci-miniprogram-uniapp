@@ -10,6 +10,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import AppPage from '@/components/AppPage.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
+import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import ContentStats from '@/components/ContentStats.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import WishImages from '@/components/WishImages.vue'
@@ -27,6 +28,7 @@ import {
 } from '@dcloudio/uni-app'
 import { config } from '@/config'
 import { useUserStore } from '@/stores/user'
+import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useWishStore } from '@/stores/wishes'
 import { useActionRecoveryStore } from '@/stores/action-recovery'
 import type { WishActionRecovery } from '@/stores/action-recovery'
@@ -50,6 +52,7 @@ import { openWishActionGate, type WishActionReady } from '@/composables/use-wish
 import { isShareBrowseOnly, prepareSharedWishBackStack } from '@/utils/shared-wish-navigation'
 
 const user = useUserStore()
+const publishingPolicy = useContentPublishingPolicyStore()
 const recovery = useActionRecoveryStore()
 const recordView = useContentView('wish')
 const hiddenWishes = useHiddenWishes()
@@ -75,7 +78,11 @@ const snapshotEpoch = ref(-1)
 const snapshotOwner = ref('')
 type ViewerState = Pick<
   WishResult,
-  'allowed_actions' | 'application_in_progress' | 'favorited' | 'support'
+  | 'allowed_actions'
+  | 'application_in_progress'
+  | 'application_requires_owner_verification'
+  | 'favorited'
+  | 'support'
 >
 const sharedViewer = ref<(ViewerState & { owner: string; epoch: number; isOwner: boolean }) | null>(
   null,
@@ -159,7 +166,18 @@ const favorited = computed(
 const publicNotice = computed(() =>
   wishContentNotice(content.value, publicContent.value, currentWish.value?.content_version),
 )
-const sharedActions = computed(() => !config.useMock && publicAvailable.value && !isOwner.value)
+const applicationNeedsOwnerVerification = computed(
+  () =>
+    viewer.value?.application_requires_owner_verification ??
+    currentWish.value?.application_requires_owner_verification === true,
+)
+const sharedActions = computed(
+  () =>
+    !config.useMock &&
+    publicAvailable.value &&
+    !isOwner.value &&
+    !applicationNeedsOwnerVerification.value,
+)
 const applicationInProgress = computed(
   () =>
     viewer.value?.application_in_progress ?? currentWish.value?.application_in_progress === true,
@@ -170,6 +188,13 @@ const moderationAvailable = computed(
 const commentsRequested = ref(false)
 const commentsSection = ref<{ prepareRefresh: () => () => Promise<void> } | null>(null)
 const commentsAvailable = computed(() => !config.useMock && publicAvailable.value)
+const canCreateComment = computed(() =>
+  publishingPolicy.current
+    ? (viewer.value?.allowed_actions ?? currentWish.value?.allowed_actions)?.includes(
+        'wishCommentCreate',
+      ) === true
+    : undefined,
+)
 async function openComments() {
   if (!visible || busy.value || !commentsAvailable.value) return
   const current = generation
@@ -257,6 +282,7 @@ function hasWishAction(operation: string) {
     scope ? { ...value, allowed_actions: scope.allowed_actions } : value,
     value.id,
     operation,
+    publishingPolicy.requiresVerification('wish'),
   )
 }
 const editable = computed(
@@ -277,6 +303,7 @@ const showOwnerApplications = computed(
     !config.useMock &&
     !browseOnly.value &&
     isOwner.value &&
+    !applicationNeedsOwnerVerification.value &&
     !currentWish.value?.privacy_review_required,
 )
 const showMore = computed(() => moderationAvailable.value || canManage.value)
@@ -325,6 +352,7 @@ function publicResult(value: WishResult, projection: WishPublicContent): WishRes
     public: publicFields,
     support: support && { support_count: support.support_count, supported: false },
     application_count,
+    application_requires_owner_verification: value.application_requires_owner_verification,
     comment_count,
     view_count,
   }
@@ -338,6 +366,7 @@ function saveSharedViewer(scoped: WishResult, owner: string, epoch: number) {
     support: scoped.support,
     favorited: scoped.public?.favorited ?? scoped.favorited,
     application_in_progress: scoped.application_in_progress,
+    application_requires_owner_verification: scoped.application_requires_owner_verification,
   }
 }
 async function load() {
@@ -360,7 +389,7 @@ async function load() {
     if (!targetId) throw new Error('心愿链接无效')
     resolvedId.value = targetId
     if (!browseOnly.value && !config.useMock && session.getToken()) {
-      await user.refresh(false, true).catch(() => {})
+      await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
       if (!isCurrent()) return
     }
     const result =
@@ -544,6 +573,11 @@ async function openSharedAction(action: SharedAction) {
       user.user?.id !== account.id
     )
       return
+    if (action === 'apply' && scoped?.application_requires_owner_verification) {
+      await load()
+      if (visible) actionError.value = '发布者完成学生认证后才能接受应愿。'
+      return
+    }
     if (
       scoped?.privacy_review_required ||
       (publicAvailable.value && scoped?.content_version !== publicContent.value?.content_version)
@@ -867,9 +901,14 @@ onPullDownRefresh(async () => {
                 }}</text
                 ><IdentityTags :tags="publicContent.author.identity_tags" /></view
             ></view>
-            <text class="content-text wish-status">{{
-              wishStateLabels[currentWish.current_state] || '未知状态'
-            }}</text>
+            <view class="wish-status-group">
+              <UnverifiedBadge
+                v-if="currentWish.author_unverified || publicContent?.author_unverified"
+              />
+              <text class="content-text wish-status">{{
+                wishStateLabels[currentWish.current_state] || '未知状态'
+              }}</text>
+            </view>
           </view>
           <view class="content-text wish-detail-title">{{ article.title || '未命名心愿' }}</view>
           <view v-if="article.body" class="content-text whitespace-pre-wrap break-words">{{
@@ -962,6 +1001,12 @@ onPullDownRefresh(async () => {
               :url="`/pages/applications/index?wishId=${encodeURIComponent(currentWish.id)}`"
               >查看应愿申请</navigator
             >
+          </view>
+          <view v-if="applicationNeedsOwnerVerification" class="ui-copy">
+            <navigator v-if="isOwner && !browseOnly" url="/pages/verification/index" class="ui-link"
+              >完成学生认证后可接受应愿</navigator
+            >
+            <text v-else>发布者完成学生认证后可接受应愿。</text>
           </view>
           <view
             v-if="publicActionsAvailable || commentsAvailable || showMore"
@@ -1130,6 +1175,8 @@ onPullDownRefresh(async () => {
           :content-version="currentWish.content_version ?? publicContent?.content_version"
           :comments-epoch="currentWish.comments_epoch ?? publicContent?.comments_epoch"
           :comments-open="currentWish.comments_open ?? publicContent?.comments_open"
+          :can-create-comment="canCreateComment"
+          :requires-verification="publishingPolicy.requiresVerification('comment')"
           :owner="isOwner"
           :browse-only="browseOnly"
           :refresh-target="refreshInteractionTarget"
@@ -1212,6 +1259,14 @@ onPullDownRefresh(async () => {
   padding: 0;
   border-radius: 0;
   background: transparent;
+}
+.wish-status-group {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8rpx;
 }
 .wish-status {
   flex-shrink: 0;

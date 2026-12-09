@@ -3,9 +3,15 @@ import { onUnmounted, ref, watch } from 'vue'
 import { contentSafetyMessage } from '@/utils/content-safety'
 import { RequestError } from '@/utils/request'
 import { uploadWishImage, downloadWishImage } from '@/api/wish-images'
+import { uploadWhisperImage, requestWhisperImage } from '@/api/whisper-images'
 import { interactionKey } from '@/api/interactions'
 import { session } from '@/utils/session'
-const props = defineProps<{ modelValue: string[]; disabled?: boolean }>()
+const props = defineProps<{
+  modelValue: string[]
+  disabled?: boolean
+  whisper?: boolean
+  scanStates?: Record<string, string>
+}>()
 const emit = defineEmits<{
   'update:modelValue': [ids: string[]]
   busy: [value: boolean]
@@ -15,6 +21,7 @@ type ImageEntry = {
   key: string
   id?: string
   path: string
+  scanState?: string
   status: 'ready' | 'uploading' | 'reviewing' | 'rejected' | 'failed'
 }
 const entries = ref<ImageEntry[]>([])
@@ -55,7 +62,9 @@ watch(
     entries.value = ids.map((id) => ({ id, key: id, path: '', status: 'ready' }))
     for (const item of entries.value) {
       try {
-        const path = await downloadWishImage(item.id!)
+        const path = props.whisper
+          ? await requestWhisperImage(item.id!, undefined, 'thumbnail').promise
+          : await downloadWishImage(item.id!)
         if (current === generation) item.path = path
       } catch {
         if (current === generation) error.value = '部分图片暂不可预览，保存仍会保留原图。'
@@ -75,6 +84,9 @@ function sync() {
   )
   emit('busy', entries.value.some((item) => item.status !== 'ready') || busy.value)
 }
+function scanState(item: ImageEntry) {
+  return (item.id && props.scanStates?.[item.id]) || item.scanState
+}
 async function upload(item: ImageEntry) {
   if (!mounted || props.disabled || !entries.value.includes(item)) return
   const active = ticket()
@@ -82,9 +94,13 @@ async function upload(item: ImageEntry) {
   item.status = 'uploading'
   sync()
   try {
-    const result = await uploadWishImage(item.path, item.key)
+    const result = await (props.whisper ? uploadWhisperImage : uploadWishImage)(item.path, item.key)
     if (!active() || !entries.value.includes(item)) return
     item.id = result.id
+    item.scanState =
+      'scan_state' in result && typeof result.scan_state === 'string'
+        ? result.scan_state
+        : undefined
     item.status = 'ready'
     uni.$emit('app:notice', { message: '照片上传成功', kind: 'success' })
   } catch (failure) {
@@ -94,7 +110,13 @@ async function upload(item: ImageEntry) {
       } else {
         const safetyMessage = contentSafetyMessage(failure)
         item.status = safetyMessage ? 'rejected' : 'failed'
-        error.value = safetyMessage || '图片上传尚未确认，请重试或移除后继续。'
+        error.value =
+          safetyMessage ||
+          (props.whisper &&
+          failure instanceof RequestError &&
+          [400, 413, 415].includes(failure.statusCode)
+            ? '请使用符合大小和尺寸要求的 JPG 或 PNG 图片。'
+            : '图片上传尚未确认，请重试或移除后继续。')
       }
     }
   } finally {
@@ -111,15 +133,35 @@ async function choose() {
   try {
     const result = await uni.chooseImage({
       count: 3 - entries.value.length,
-      sizeType: ['compressed'],
+      sizeType: [props.whisper ? 'original' : 'compressed'],
       sourceType: ['album', 'camera'],
     })
     // 选图器返回时可能已经离页或换号，旧文件不能上传到新会话。
     if (!active()) return
     emit('picking', false)
     const paths = Array.isArray(result.tempFilePaths) ? result.tempFilePaths : []
-    for (const path of paths.slice(0, 3 - entries.value.length)) {
+    const selected = paths.slice(0, 3 - entries.value.length)
+    for (const [index, path] of selected.entries()) {
       if (!active()) return
+      if (props.whisper) {
+        const file = Array.isArray(result.tempFiles) ? result.tempFiles[index] : undefined
+        if (file && typeof file !== 'string' && file.size > 4 * 1024 * 1024) {
+          error.value = '图片不能超过 4 MiB。'
+          continue
+        }
+        const info = await uni.getImageInfo({ src: path }).catch(() => null)
+        if (!active()) return
+        if (
+          !info ||
+          info.width <= 20 ||
+          info.height <= 20 ||
+          info.width * info.height > 16_777_216 ||
+          (info.type && !['jpeg', 'jpg', 'png'].includes(info.type.toLowerCase()))
+        ) {
+          error.value = '请选择宽高大于 20 像素且像素总数符合要求的 JPG 或 PNG 图片。'
+          continue
+        }
+      }
       const item: ImageEntry = { path, key: interactionKey(), status: 'uploading' }
       entries.value.push(item)
       // 使用响应式条目，上传返回后保持同一资源归属与列表引用。
@@ -158,8 +200,13 @@ function preview(path: string) {
 </script>
 <template>
   <view class="photo-editor"
-    ><text class="section-title">心愿照片（{{ entries.length }}/3）</text
-    ><text class="photo-help">可选，最多三张 JPG / PNG。图片通过审核后随正文公开。</text
+    ><text class="section-title"
+      >{{ whisper ? '悄悄话配图' : '心愿照片' }}（{{ entries.length }}/3）</text
+    ><text class="photo-help">{{
+      whisper
+        ? '最多三张 JPG / PNG，单张不超过 4 MiB，图片与正文同版送审。'
+        : '可选，最多三张 JPG / PNG。图片通过审核后随正文公开。'
+    }}</text
     ><view class="photo-grid"
       ><view v-for="(item, index) in entries" :key="item.key" class="photo-item"
         ><image
@@ -167,8 +214,9 @@ function preview(path: string) {
           :src="item.path"
           mode="aspectFill"
           @click="preview(item.path)"
-        /><text v-else>原图已保留</text><text v-if="item.status === 'uploading'">上传中…</text
-        ><text v-if="item.status === 'reviewing'">审核中</text>
+        /><text v-else>原图已保留</text><text v-if="item.status === 'uploading'">上传中…</text>
+        <text v-if="item.status === 'reviewing' || scanState(item) === 'pending'">审核中</text>
+        <text v-if="scanState(item) === 'rejected'">图片未通过审核，请移除或更换。</text>
         <button
           v-if="item.status === 'reviewing'"
           :disabled="disabled || busy"

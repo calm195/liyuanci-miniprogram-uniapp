@@ -6,14 +6,14 @@ import { createPinia, defineStore } from 'pinia'
 import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
 
 async function setup() {
-  const identity = reactive({ epoch: 1, id: 'synthetic-owner' })
+  const identity = reactive({ epoch: 1, id: 'synthetic-owner', verification: 'unverified' })
   const session = { getEpoch: () => identity.epoch, getToken: () => 'synthetic-token' }
   const user = {
     get isLoggedIn() {
       return !!identity.id
     },
     get user() {
-      return identity.id ? { id: identity.id } : null
+      return identity.id ? { id: identity.id, verification: identity.verification } : null
     },
   }
   const storeModule = await loadRuntime(
@@ -23,12 +23,15 @@ async function setup() {
   const recovery = storeModule.useWishCommentCommands(createPinia())
   const calls: unknown[][] = []
   let status = 408
+  let errorCode = ''
   let readStatus = 0
   const props = reactive({
     wishId: 'synthetic-wish',
     version: 3,
     commentsEpoch: 2,
     commentsOpen: true,
+    canCreateComment: true,
+    requiresVerification: false,
   })
   let nextKey = 0
   Object.assign(globalThis, { uni: { $emit: () => {} } })
@@ -40,7 +43,7 @@ async function setup() {
     }
     const runtime = await loadRuntime(
       pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
-        '\nexport { body, submit, pending, pendingControl, own, withdraw, runControl, load }',
+        '\nexport { body, submit, pending, pendingControl, own, withdraw, runControl, load, canWrite, needsVerification }',
       {
         defineProps: () => props,
         defineEmits: () => () => {},
@@ -61,7 +64,7 @@ async function setup() {
         listOwnWishComments: empty,
         createWishComment: async (...args: unknown[]) => {
           calls.push(args)
-          if (status) throw { statusCode: status }
+          if (status) throw { statusCode: status, error_code: errorCode }
           return { id: 'receipt' }
         },
         updateWishComment: async () => {},
@@ -84,8 +87,9 @@ async function setup() {
     setReadStatus: (value: number) => {
       readStatus = value
     },
-    setStatus: (value: number) => {
+    setStatus: (value: number, nextErrorCode = '') => {
       status = value
+      errorCode = nextErrorCode
     },
   }
 }
@@ -111,6 +115,34 @@ test('评论408/429与页面重建保留同body、版本和key，成功回执后
   assert.deepEqual(s.calls[0], s.calls[1])
   assert.deepEqual(s.calls[1], s.calls[2])
   assert.equal(s.recovery.get('synthetic-wish'), null)
+})
+
+test('评论切到需要认证时保留输入，未知原请求不因认证拒绝换键', async () => {
+  const s = await setup()
+  const { runtime } = await s.mount()
+  runtime.body.value = '保留我的评论内容'
+  s.setStatus(403, 'VERIFICATION_REQUIRED')
+  await runtime.submit()
+  assert.equal(runtime.body.value, '保留我的评论内容')
+  assert.equal(runtime.pending.value, null)
+
+  s.setStatus(408)
+  await runtime.submit()
+  s.props.requiresVerification = true
+  s.props.canCreateComment = false
+  assert.equal(runtime.canWrite.value, false)
+  assert.equal(runtime.needsVerification.value, true)
+  s.setStatus(403, 'VERIFICATION_REQUIRED')
+  await runtime.submit()
+  assert.deepEqual(s.calls[1], s.calls[2])
+  assert.equal(runtime.pending.value.input.body, '保留我的评论内容')
+
+  s.identity.verification = 'verified'
+  s.props.canCreateComment = true
+  s.setStatus(0)
+  await runtime.submit()
+  assert.deepEqual(s.calls[2], s.calls[3])
+  assert.equal(runtime.pending.value, null)
 })
 
 test('评论撤回429保存原版本跨隐藏重试；换号立即清理正文与命令', async () => {

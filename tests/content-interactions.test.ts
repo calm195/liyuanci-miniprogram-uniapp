@@ -248,6 +248,7 @@ test('编辑楼内回复保留原回复目标，撤回未知结果保留原版�
     reply_to_comment_id: 'reply-b',
     body: '楼内回复',
     kind: 'comment',
+    allowed_actions: ['wishCommentUpdate', 'wishCommentWithdraw'],
   }
   runtime.beginEdit(reply)
   runtime.body.value = '补充回应'

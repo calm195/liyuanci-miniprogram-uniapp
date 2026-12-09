@@ -135,6 +135,23 @@ test('当前悄悄话和暖评校验接受人工审核后的涉校内容，拒�
     }
   }
 })
+test('未认证标签与匿名署名独立，兼容认证后省略标识的响应', () => {
+  for (const name of ['OwnerPost', 'PublicPost', 'PublicComment']) {
+    const original = sample(name)
+    const flagged = { ...original, author_unverified: true }
+    assert.equal(matchesSchema(activeSchemas[name]!, flagged, activeSchemas), true)
+    assert.equal(matchesSchema(activeSchemas[name]!, original, activeSchemas), true)
+    assert.equal(matchesSchema(whisperSchemas[name]!, flagged, whisperSchemas), false)
+    assert.equal(
+      matchesSchema(
+        activeSchemas[name]!,
+        { ...original, author_unverified: 'verified' },
+        activeSchemas,
+      ),
+      false,
+    )
+  }
+})
 test('REQ-009/011/018：500码点、不规范化、未知字段枚举、私密屏障和锁定泄漏拒绝', () => {
   const request = { body: '😀'.repeat(500), identity: { mode: 'anonymous' } }
   assert.equal(matchesSchema(whisperSchemas.PostCreate!, request, whisperSchemas), true)

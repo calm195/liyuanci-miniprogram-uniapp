@@ -52,6 +52,7 @@ const wishStates = [
 const groups = [
   [
     { label: '通知中心', icon: 'bell', url: '/pages/inbox/index' },
+    { label: '反馈建议', icon: 'chat', url: '/pages/feedback/index' },
     { label: '我的收藏', icon: 'star', url: '/pages/favorites/index' },
     { label: '聊天', icon: 'chat', url: '/pages/inbox/index?view=conversations' },
     { label: '我的学习申请', icon: 'book', url: '/pages/resources/applications' },

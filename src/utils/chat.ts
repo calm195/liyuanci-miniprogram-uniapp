@@ -72,6 +72,8 @@ export function notificationDestination(notification: AppNotification) {
     return { url: '/pages/inbox/index?view=conversations', label: '查看聊天列表' }
   }
   if (!ref) return null
+  if (notification.kind === 'feedback_reply' && notification.target_kind === 'feedback')
+    return { url: `/pages/feedback/index?id=${ref}`, label: '查看反馈回复' }
   if (notification.kind === 'crisis_care') {
     return { url: `/pages/care/index?id=${ref}`, label: '查看援助资源' }
   }

@@ -14,6 +14,7 @@ const props = defineProps<{
   root: PublicComment
   reportUrl?: string
   canBlock?: boolean
+  canWrite: boolean
   blockDisabled?: boolean
   blockLoading?: boolean
   editor?: ReturnType<typeof useWhisperCommentEditor>
@@ -54,6 +55,7 @@ onShow(() => {
 })
 function canReply(item: PublicComment) {
   return (
+    props.canWrite &&
     props.post.comments_open &&
     item.body &&
     !(item.body === '该评论已删除' && item.identity.label === '已删除')
@@ -203,6 +205,7 @@ async function load() {
         :body="item.body"
         :content-notice="item.notice_text"
         :author="item.identity.is_author"
+        :author-unverified="item.author_unverified"
         :reply-to="item.reply_to_label"
         :time="item.published_at"
         :tags="item.identity.tags"
