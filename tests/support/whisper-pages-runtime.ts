@@ -446,6 +446,8 @@ export async function setup(
     useWhisperPostEditor: postEditor.useWhisperPostEditor,
     useWhisperCommentEditor: commentEditor.useWhisperCommentEditor,
     isShareBrowseOnly: () => browseOnly,
+    prepareSharedContentBackStack: async () => false,
+    sharedContentPath: () => '/pages/whispers/detail',
     onShareAppMessage: () => {},
     onShareTimeline: () => {},
     useWhisperShare: () => ({ friendShare: () => ({}), timelineShare: () => ({}) }),

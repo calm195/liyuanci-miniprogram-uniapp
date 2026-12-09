@@ -442,6 +442,9 @@ test('故事页注册原生分享，扫码打开时忽略额外目标参数并�
       '\nexport { storyId, shareRef, sharedEntry, publicStory, storyWall }',
     {
       shareReference,
+      isShareBrowseOnly: () => false,
+      prepareSharedContentBackStack: async () => false,
+      sharedContentPath: () => '/pages/stories/index',
       useContentShare: (kind: string, getter: () => WishPublicContent | null) => {
         assert.equal(kind, 'story')
         contentForShare = getter
@@ -473,7 +476,7 @@ test('故事页注册原生分享，扫码打开时忽略额外目标参数并�
   assert.equal(page.shareRef.value, reference)
   assert.equal(page.storyId.value, '')
   assert.equal(page.sharedEntry.value, true)
-  show()
+  await show()
   page.publicStory.value = publicStory
   assert.equal(contentForShare(), null)
   page.sharedEntry.value = false

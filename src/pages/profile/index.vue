@@ -41,6 +41,17 @@ function openProfile() {
     uni.navigateTo({ url: '/pages/settings/index' })
   })
 }
+const canOpenVerification = computed(
+  () => user.isLoggedIn && user.validated && user.user?.verification === 'unverified',
+)
+async function openVerification() {
+  if (!canOpenVerification.value) return
+  try {
+    await uni.navigateTo({ url: '/pages/verification/index' })
+  } catch {
+    uni.$emit('app:notice', { message: '无法打开身份认证，请重试。', kind: 'error' })
+  }
+}
 const entry = useEntryStore()
 const states: VerificationState[] = ['unverified', 'pending', 'rejected', 'verified']
 const wishStates = [
@@ -103,26 +114,38 @@ onPullDownRefresh(async () => {
 </script>
 <template>
   <AppPage responsive-padding tab="mine" title="我的">
-    <button
-      class="ui-link profile-heading"
-      hover-class="tap-feedback"
-      :loading="isPageActionPending('profile-open-details')"
-      @click="runPageAction(openProfile, 'profile-open-details')"
-    >
-      <!-- 横排放在原生 view 内，避免公共 navigator 块级样式覆盖微信端布局。 -->
-      <view class="profile-heading-row">
-        <view class="profile-avatar">
-          <ProfileAvatar :src="user.user?.avatar_url" :size="88" />
+    <view class="profile-heading">
+      <button
+        class="ui-link profile-details"
+        hover-class="tap-feedback"
+        :loading="isPageActionPending('profile-open-details')"
+        @click="runPageAction(openProfile, 'profile-open-details')"
+      >
+        <!-- 横排放在原生 view 内，避免微信端公共导航样式覆盖布局。 -->
+        <view class="profile-heading-row">
+          <view class="profile-avatar">
+            <ProfileAvatar :src="user.user?.avatar_url" :size="88" />
+          </view>
+          <text class="ui-text-reset profile-name">{{
+            user.user?.nickname || (user.isLoggedIn ? '一条热心的锦鲤' : '遇见你，真好')
+          }}</text>
+          <text class="ui-text-reset profile-arrow" aria-hidden="true">→</text>
         </view>
-        <text class="ui-text-reset profile-name">{{
-          user.user?.nickname || (user.isLoggedIn ? '一条热心的锦鲤' : '遇见你，真好')
-        }}</text>
-        <text class="ui-text-reset category-pill mint">{{
-          user.isLoggedIn && !user.validated ? '资格待校验' : user.label
-        }}</text>
-        <text class="ui-text-reset profile-arrow" aria-hidden="true">→</text>
-      </view>
-    </button>
+      </button>
+      <button
+        v-if="canOpenVerification"
+        class="ui-text-reset profile-verification category-pill mint"
+        hover-class="tap-feedback"
+        aria-label="打开身份认证"
+        :loading="isPageActionPending('profile-open-verification')"
+        @click="runPageAction(openVerification, 'profile-open-verification')"
+      >
+        {{ user.label }}
+      </button>
+      <text v-else class="ui-text-reset category-pill mint">{{
+        user.isLoggedIn && !user.validated ? '资格待校验' : user.label
+      }}</text>
+    </view>
     <view class="profile-tools">
       <button
         class="ui-button"
@@ -347,8 +370,10 @@ onPullDownRefresh(async () => {
   font-size: 22rpx;
 }
 
-.page .profile-heading {
-  width: 100%;
+.page .profile-details {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   text-align: left;
   background: transparent;
   border: 0;
@@ -377,8 +402,9 @@ onPullDownRefresh(async () => {
 }
 
 .profile-heading {
-  margin: 0;
-  color: var(--theme-ink);
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
 }
 .profile-heading-row {
   display: flex;
@@ -403,12 +429,19 @@ onPullDownRefresh(async () => {
   white-space: nowrap;
   font-size: 34rpx;
 }
-.profile-heading-row .category-pill {
+.profile-heading .category-pill {
   flex-shrink: 0;
   margin: 0;
   white-space: nowrap;
   font-size: 22rpx;
   padding: 8rpx 12rpx;
+}
+.profile-verification {
+  min-height: 44px;
+  border: 0;
+}
+.profile-verification::after {
+  border: 0;
 }
 .profile-heading-row .profile-arrow {
   flex-shrink: 0;

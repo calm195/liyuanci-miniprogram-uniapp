@@ -8,6 +8,7 @@ import { onPullDownRefresh } from '@dcloudio/uni-app'
 import ShareActions from '@/components/ShareActions.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPage from '@/components/AppPage.vue'
+import SharedContentNavigation from '@/components/SharedContentNavigation.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
 import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
@@ -49,7 +50,11 @@ import { shareReference } from '@/utils/share'
 import { useContentShare } from '@/composables/use-content-share'
 import { useHiddenWishes } from '@/composables/use-hidden-wishes'
 import { openWishActionGate, type WishActionReady } from '@/composables/use-wish-action-return'
-import { isShareBrowseOnly, prepareSharedWishBackStack } from '@/utils/shared-wish-navigation'
+import {
+  isShareBrowseOnly,
+  prepareSharedContentBackStack,
+  sharedContentPath,
+} from '@/utils/shared-content-navigation'
 
 const user = useUserStore()
 const publishingPolicy = useContentPublishingPolicyStore()
@@ -638,7 +643,11 @@ async function openSharedAction(action: SharedAction) {
 async function showDetail() {
   visible = true
   browseOnly.value = sharedEntry.value && isShareBrowseOnly()
-  if (sharedEntry.value && (await prepareSharedWishBackStack(reference.value, id.value))) return
+  if (
+    sharedEntry.value &&
+    (await prepareSharedContentBackStack(sharedContentPath('wish', id.value, reference.value)))
+  )
+    return
   if (!visible) return
   const intent = actionReturn
   actionReturn = null
@@ -861,6 +870,7 @@ onPullDownRefresh(async () => {
 
 <template>
   <AppPage responsive-padding hide-entry-guide :hide-entry-prompts="browseOnly">
+    <SharedContentNavigation v-if="sharedEntry && !browseOnly" kind="wish" />
     <view class="wish-experience">
       <text v-if="browseOnly" class="content-text notice"
         >点击微信的「前往小程序」后可登录、认证和操作。</text

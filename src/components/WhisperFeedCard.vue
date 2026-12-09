@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ContentStats from '@/components/ContentStats.vue'
 import WhisperContent from '@/components/WhisperContent.vue'
+import WishImages from '@/components/WishImages.vue'
 import HashtagChips from '@/components/HashtagChips.vue'
 import { articleTopics } from '@/utils/hashtags'
 import WhisperHugButton from '@/components/WhisperHugButton.vue'
@@ -27,6 +28,11 @@ function openPost() {
     <view class="whisper-content-link" role="link" hover-class="tap-feedback" @click="openPost">
       <WhisperContent :content="post" preview feed />
     </view>
+    <WishImages
+      v-if="post.images?.length"
+      :images="post.images"
+      :whisper-post="{ id: post.id, version: post.content_version }"
+    />
     <HashtagChips
       v-if="topics.length"
       :tags="topics"

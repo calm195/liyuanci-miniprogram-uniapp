@@ -188,7 +188,8 @@ async function setup(
       canWishAction,
       canApplyToWish,
       isShareBrowseOnly: () => browseOnly,
-      prepareSharedWishBackStack: async () => false,
+      prepareSharedContentBackStack: async () => false,
+      sharedContentPath: () => '/pages/wish-detail/index',
       openWishActionGate: async (kind: string, ready: (typeof gates)[number]['ready']) => {
         gates.push({ kind, ready })
       },
@@ -223,7 +224,7 @@ async function setup(
   const commentsRef = /<WishComments\b[^>]*\bref="(\w+)"/u.exec(file)?.[1]
   const source = file.split('<script setup lang="ts">')[1]!.split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedWishBackStack, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
+    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedContentBackStack, sharedContentPath, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
       `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }`,
   )
   hooks.load!(query)

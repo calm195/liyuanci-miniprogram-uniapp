@@ -8,7 +8,7 @@ import { useEntryStore } from '@/stores/entry'
 import { useDeletionStore } from '@/stores/deletion'
 import { useThemeStore } from '@/stores/theme'
 import { useUnreadStore } from '@/stores/unread'
-import { isShareBrowseOnly } from '@/utils/shared-wish-navigation'
+import { isShareBrowseOnly } from '@/utils/shared-content-navigation'
 import type { SharePageVisit } from '@/utils/weixin-page-share'
 const theme = useThemeStore()
 const unread = useUnreadStore()

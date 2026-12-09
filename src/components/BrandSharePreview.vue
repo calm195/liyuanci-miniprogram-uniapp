@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useThemeStore } from '@/stores/theme'
-import { isShareBrowseOnly } from '@/utils/shared-wish-navigation'
+import { isShareBrowseOnly } from '@/utils/shared-content-navigation'
 import { mainNavigation } from '@/utils/navigation'
 
 const theme = useThemeStore()

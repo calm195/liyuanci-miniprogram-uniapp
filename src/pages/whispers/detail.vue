@@ -4,6 +4,7 @@ import { useWhisperCommentEditor } from '@/composables/use-whisper-comment-edito
 import WhisperCommentPanel from '@/components/WhisperCommentPanel.vue'
 import WhisperHugButton from '@/components/WhisperHugButton.vue'
 import AppPage from '@/components/AppPage.vue'
+import SharedContentNavigation from '@/components/SharedContentNavigation.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import WhisperContent from '@/components/WhisperContent.vue'
@@ -17,7 +18,11 @@ import { onLoad, onShow, onShareAppMessage } from '@dcloudio/uni-app'
 import { useWhisperShare } from '@/composables/use-whisper-share'
 import { openWishActionGate, type WishActionReady } from '@/composables/use-wish-action-return'
 import { useUserStore } from '@/stores/user'
-import { isShareBrowseOnly } from '@/utils/shared-wish-navigation'
+import {
+  isShareBrowseOnly,
+  prepareSharedContentBackStack,
+  sharedContentPath,
+} from '@/utils/shared-content-navigation'
 import { shareReference } from '@/utils/share'
 import { session } from '@/utils/session'
 import { callWhisper } from '@/api/whispers'
@@ -40,6 +45,7 @@ const id = ref('')
 const editing = ref(false)
 const manage = ref(false)
 const browseOnly = ref(false)
+const sharedEntry = ref(false)
 const editor = useWhisperPostEditor(() => openingVerification)
 const ownerPost = ref<OwnerPost | null>(null)
 const post = ref<PublicPost | null>(null)
@@ -343,8 +349,9 @@ onLoad((query) => {
         ? query.id
         : ''
   browseOnly.value = isShareBrowseOnly()
-  manage.value = !browseOnly.value && query?.manage === '1'
-  if (!browseOnly.value && query?.compose === '1')
+  sharedEntry.value = query?.scene !== undefined || query?.shared === '1'
+  manage.value = !sharedEntry.value && !browseOnly.value && query?.manage === '1'
+  if (!sharedEntry.value && !browseOnly.value && query?.compose === '1')
     pendingComment = {
       id: typeof query.commentId === 'string' ? query.commentId : '',
       rootId: typeof query.rootId === 'string' ? query.rootId : '',
@@ -352,7 +359,7 @@ onLoad((query) => {
     }
 })
 page.onRefresh(() => (editing.value ? editor.load(true) : load()))
-onShow(() => {
+onShow(async () => {
   if (page.returnedFromImagePicker()) return
   const returningToDraft = openingVerification
   openingVerification = false
@@ -361,6 +368,11 @@ onShow(() => {
     return
   }
   browseOnly.value = isShareBrowseOnly()
+  if (
+    sharedEntry.value &&
+    (await prepareSharedContentBackStack(sharedContentPath('whisper', id.value)))
+  )
+    return
   const returned = shareReturn
   shareReturn = null
   if (returned?.ready) pendingShare.value = { id: returned.id, ...returned.ready }
@@ -375,6 +387,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
 </script>
 <template>
   <AppPage responsive-padding :hide-entry-prompts="browseOnly">
+    <SharedContentNavigation v-if="sharedEntry && !browseOnly && !editing" kind="whisper" />
     <canvas v-if="!browseOnly" :canvas-id="share.canvasId" class="share-canvas" />
     <view v-if="hugCelebrating" class="hug-firework" aria-hidden="true">
       <text class="hug-firework-center">♥</text>
@@ -519,7 +532,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           <text class="whisper-status-title" role="heading">这条心事暂时无法查看</text>
         </view>
         <navigator
-          v-if="!browseOnly"
+          v-if="!browseOnly && !sharedEntry"
           url="/pages/whispers/index"
           open-type="switchTab"
           class="ui-button"
@@ -543,7 +556,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           重新读取
         </button>
         <navigator
-          v-if="!browseOnly"
+          v-if="!browseOnly && !sharedEntry"
           url="/pages/whispers/index"
           open-type="switchTab"
           class="ui-button"
