@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, normalizePath } from 'vite'
 import { WeappTailwindcss } from 'weapp-tailwindcss/vite'
 import { weixinSharePages } from './scripts/weixin-share-pages'
 import { assertReleaseApi } from './scripts/weixin-release.mts'
@@ -11,9 +11,26 @@ const require = createRequire(import.meta.url)
 const uni = require('@dcloudio/vite-plugin-uni')
   .default as typeof import('@dcloudio/vite-plugin-uni').default
 const projectRoot = dirname(fileURLToPath(import.meta.url))
+const topicCharactersModule = normalizePath(resolve(projectRoot, 'src/utils/topic-characters.ts'))
+const { transformSync } = require('@babel/core')
+const unicodePropertyRegex = require('@babel/plugin-transform-unicode-property-regex')
 
 export default defineConfig({
   plugins: [
+    {
+      name: 'weixin-topic-characters',
+      enforce: 'pre',
+      transform(code, id) {
+        if (process.env.UNI_PLATFORM !== 'mp-weixin' || id !== topicCharactersModule) return
+        return transformSync(code, {
+          babelrc: false,
+          configFile: false,
+          sourceMaps: true,
+          sourceFileName: id,
+          plugins: [unicodePropertyRegex],
+        })
+      },
+    },
     {
       name: 'weixin-release-api',
       apply: 'build',

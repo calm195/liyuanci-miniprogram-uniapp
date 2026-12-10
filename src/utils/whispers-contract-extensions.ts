@@ -3,6 +3,7 @@ import {
   whisperOperations as baseOperations,
 } from './whispers-contract.ts'
 import type { Schema, OperationSpec } from './whispers-schema.ts'
+import { topicCharacters } from './topic-characters.ts'
 
 // 增量互动协议覆盖新增字段；历史固定契约保留，旧字段仍严格校验。
 export const whisperSchemas: Record<string, Schema> = { ...baseSchemas }
@@ -76,12 +77,12 @@ whisperSchemas.PublicPost = {
     favorited: { type: 'boolean' },
   },
 }
+const topics: Schema = {
+  type: 'array',
+  items: { type: 'string', pattern: `^[#＃]${topicCharacters}{1,20}$` },
+}
 for (const name of ['PostCreate', 'PostUpdate', 'OwnerPost', 'PublicPost']) {
   const schema = whisperSchemas[name]!
-  const topics: Schema = {
-    type: 'array',
-    items: { type: 'string', pattern: '^[#＃][\\p{L}\\p{N}_]{1,20}$' },
-  }
   whisperSchemas[name] = {
     ...schema,
     properties: { ...schema.properties, topics, title_topics: topics },

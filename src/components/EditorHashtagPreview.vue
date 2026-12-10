@@ -2,6 +2,14 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { changeTopic, insertedSpan, parseTopicInsertion } from '@/utils/topic-editor'
 import type { TopicField } from '@/utils/topic-editor'
+import { topicCharacters } from '@/utils/topic-characters'
+
+const pastedTopicGap = new RegExp(
+  `^[ \\t\\u3000、]+(?=[#＃]${topicCharacters}{1,20}(?!${topicCharacters}))`,
+  'u',
+)
+const topicNamePrefix = new RegExp(`^${topicCharacters}*`, 'u')
+const markedTopicPrefix = new RegExp(`^([#＃]*)(${topicCharacters}*)`, 'u')
 
 const props = defineProps<{
   idPrefix: string
@@ -171,9 +179,7 @@ function complete(name: string, tail = '', restore = false, pasted = false) {
   } else if (name) {
     selectTopic(current.original, current.mark + name, current.field)
     hint.value = ''
-    tail = pasted
-      ? tail.replace(/^[ \t\u3000、]+(?=[#＃][\p{L}\p{N}_]{1,20}(?![\p{L}\p{N}_]))/u, '')
-      : tail.replace(/^[ \t\u3000、]/u, '')
+    tail = pasted ? tail.replace(pastedTopicGap, '') : tail.replace(/^[ \t\u3000、]/u, '')
   }
   if (current.field) {
     const field = current.field
@@ -194,7 +200,7 @@ function finish(restore = false, newline = false) {
   if (composing.size) return false
   const current = edit.value
   if (!current) return true
-  const name = /^[\p{L}\p{N}_]*/u.exec(current.value)![0]
+  const name = topicNamePrefix.exec(current.value)![0]
   complete(
     name,
     current.value.slice(name.length) + (newline && current.field === 'body' ? '\n' : ''),
@@ -224,7 +230,7 @@ function topicInput(rawEvent: unknown) {
   const raw = valueOf(event)
   current.value = raw
   if (isComposing(event) || composing.has('topic')) return
-  const match = /^([#＃]*)([\p{L}\p{N}_]*)/u.exec(raw)!
+  const match = markedTopicPrefix.exec(raw)!
   const marks = match[1]!
   const name = match[2]!
   if (marks) current.mark = marks.slice(-1)

@@ -1,11 +1,15 @@
+import { topicCharacters } from './topic-characters.ts'
+
+const topicName = new RegExp(`^${topicCharacters}+$`, 'u')
+
 // 以原文码点判断长度，展示保留作者写法；归一键仅用于同一标签的识别。
 export function hashtagKey(name: string) {
-  if (!/^[\p{L}\p{N}_]+$/u.test(name) || Array.from(name).length > 20) return ''
+  if (!topicName.test(name) || Array.from(name).length > 20) return ''
   return name.normalize('NFKC').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 }
 
 function* scanHashtags(value: string) {
-  const pattern = /[#＃]([\p{L}\p{N}_]+)/gu
+  const pattern = new RegExp(`[#＃](${topicCharacters}+)`, 'gu')
   let match: RegExpExecArray | null
   while ((match = pattern.exec(value))) {
     const name = match[1]!

@@ -1,4 +1,7 @@
 import { articleTopics, hashtagKey } from './hashtags.ts'
+import { topicCharacters } from './topic-characters.ts'
+
+const topicInsertion = new RegExp(`[#＃](${topicCharacters}*)`, 'gu')
 
 export type TopicField = 'title' | 'body'
 export type TopicSelection = { topics: string[]; titleTopics: string[] }
@@ -79,8 +82,8 @@ export function parseTopicInsertion(text: string, finishLast: boolean) {
   let clean = ''
   let last = 0
   let previousTag = false
-  for (const match of text.matchAll(/([#＃])([\p{L}\p{N}_]*)/gu)) {
-    const [raw, , name] = match
+  for (const match of text.matchAll(topicInsertion)) {
+    const [raw, name] = match
     const valid = !!hashtagKey(name!)
     const end = match.index! + raw.length
     const gap = text.slice(last, match.index)

@@ -34,6 +34,8 @@
     "pinia": "2.1.7"
   },
   "devDependencies": {
+    "@babel/core": "7.29.13",
+    "@babel/plugin-transform-unicode-property-regex": "7.29.7",
     "@dcloudio/uni-cli-shared": "3.0.0-5030420261029002",
     "@dcloudio/vite-plugin-uni": "3.0.0-5030420261029002",
     "@dcloudio/types": "3.4.31",

@@ -62,6 +62,7 @@ let currentPage
 let requests = 0
 let pageTitle
 let shareMenus
+let whisperFeed
 const runtimeErrors = []
 globalThis.wx = {
   getLaunchOptionsSync: () => ({}),
@@ -78,6 +79,13 @@ globalThis.wx = {
   },
   request(options) {
     requests++
+    if (whisperFeed && options.url === `${compiled.apiBaseUrl}/whispers/posts`) {
+      options.success({
+        statusCode: 200,
+        data: { code: 0, request_id: 'local', data: whisperFeed },
+      })
+      return
+    }
     options.fail?.({ errMsg: '构建验收使用离线环境' })
   },
 }
@@ -182,9 +190,48 @@ async function verifyStoryShare(route) {
   }
 }
 
+async function verifyWhisperTopics() {
+  const fixtures = JSON.parse(
+    readFileSync(new URL('../tests/fixtures/whispers.json', import.meta.url), 'utf8'),
+  ).fixtures
+  const post = fixtures.find(({ schema, valid }) => schema === 'PublicPost' && valid).body
+  const titleTopics = ['＃校园', '#' + '𠮷'.repeat(20)]
+  const { topicCharacters } = build('./utils/topic-characters.js')
+  const unicodeProperty = /\\[pP]\{/u
+  assert.doesNotMatch(
+    topicCharacters,
+    unicodeProperty,
+    '微信制品必须展开话题字符的 Unicode 属性转义',
+  )
+  const { listWhisperPosts } = build('./api/whispers.js')
+  const originalRegExp = globalThis.RegExp
+  globalThis.RegExp = new Proxy(originalRegExp, {
+    construct(target, args, newTarget) {
+      if (unicodeProperty.test(String(args[0])))
+        throw new SyntaxError('当前运行时不支持 Unicode 属性转义')
+      return Reflect.construct(target, args, newTarget)
+    },
+  })
+  try {
+    whisperFeed = {
+      items: [{ ...post, topics: [...titleTopics, '#AI_Ⅳ'], title_topics: titleTopics }],
+      next_cursor: null,
+    }
+    assert.deepEqual(await listWhisperPosts({}, {}), whisperFeed)
+    for (const topic of ['#', '#校园🚫', '#' + '𠮷'.repeat(21)]) {
+      whisperFeed.items[0].topics = [topic]
+      await assert.rejects(listWhisperPosts({}, {}), { code: -3 })
+    }
+  } finally {
+    globalThis.RegExp = originalRegExp
+    whisperFeed = undefined
+  }
+}
+
 build('./app.js')
 app.$vm.$.appContext.config.errorHandler = (error) => runtimeErrors.push(error)
 app.onLaunch({})
+await verifyWhisperTopics()
 for (const route of routes) {
   registration = undefined
   build(`./${route}.js`)
@@ -234,3 +281,4 @@ for (const route of routes) {
     throw new AggregateError(runtimeErrors, `${route} 微信页面生命周期执行失败`)
 }
 log(`已验证 ${routes.length} 个微信页面的原生分享回调、品牌卡片和朋友圈预览隔离。`)
+log('已验证悄悄话列表在不支持 Unicode 属性转义的环境中读入有效话题并拒绝无效话题。')

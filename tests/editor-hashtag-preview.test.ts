@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { nextTick } from 'vue'
 import * as editor from '../src/utils/topic-editor.ts'
+import { topicCharacters } from '../src/utils/topic-characters.ts'
 import { loadRuntime, pageScript } from './support/page-runtime.ts'
 
 async function setup() {
@@ -11,6 +12,7 @@ async function setup() {
       '\nexport { fieldInput, topicInput, cancel, finish, edit, fields, native, cursor, focused, composing, endComposition, editExisting, remove, selected, keydown }',
     {
       ...editor,
+      topicCharacters,
       defineProps: () => ({ title: '题', body: '前后', topics: [], titleTopics: [] }),
       defineEmits: () => () => {},
       defineExpose: () => {},
