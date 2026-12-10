@@ -189,6 +189,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
       const result = await openSharePosterMenu(
         image,
         `/pages/whispers/detail?${nativeShareQuery(target.id)}`,
+        active,
       )
       if (active() && result === 'saved')
         uni.$emit('app:notice', { message: '带码卡片已保存到相册。', kind: 'success' })

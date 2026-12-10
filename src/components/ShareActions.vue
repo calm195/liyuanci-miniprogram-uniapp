@@ -83,7 +83,7 @@ async function sharePoster() {
   const action = page?.pageActionGeneration
   const { kind, content } = props
   const active = () =>
-    page?.isPageVisible &&
+    page?.isPageVisible === true &&
     page.pageActionGeneration === action &&
     epoch === session.getEpoch() &&
     content.id === props.content.id &&
@@ -115,7 +115,7 @@ async function sharePoster() {
     if (!active()) return
     const image = await drawPoster(target, image_base64)
     if (!active()) return
-    const result = await openSharePosterMenu(image, path)
+    const result = await openSharePosterMenu(image, path, active)
     if (!active()) return
     if (result === 'saved') notice.value = '带码卡片已保存，可从相册分享到朋友圈。'
     if (result === 'shared') notice.value = '带码卡片已生成。'
