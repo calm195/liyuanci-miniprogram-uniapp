@@ -46,6 +46,7 @@ export interface IdentityTags {
 export interface WishImage {
   id: string
   url: string
+  scan_state?: string
 }
 export interface WishInput {
   topics?: string[]

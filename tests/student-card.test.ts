@@ -16,7 +16,8 @@ test('T013：单个 file、显式图片 MIME、boundary 与二进制内容保持
     ['png', [137, 80, 78, 71, 13, 10, 26, 10]],
     ['jpeg', [255, 216, 255]],
   ] as const) {
-    const bytes = new Uint8Array([...signature, 0, 255, 128])
+    const bytes = new Uint8Array(2049)
+    bytes.set([...signature, 0, 255, 128])
     const { body, contentType } = studentCardMultipart(bytes, type)
     const boundary = contentType.split('boundary=')[1]!
     const text = Buffer.from(body).toString('latin1')
@@ -31,9 +32,11 @@ test('T013：单个 file、显式图片 MIME、boundary 与二进制内容保持
 })
 
 test('T013：拒绝伪装格式及 MIME 不匹配，大于 1 MiB 的文件不在客户端拦截', () => {
-  assert.throws(() => studentCardMultipart(new Uint8Array([1, 2, 3]), 'png'), /真实/)
+  assert.throws(() => studentCardMultipart(new Uint8Array(2049), 'png'), /真实/)
   const signature = [137, 80, 78, 71, 13, 10, 26, 10]
-  assert.throws(() => studentCardMultipart(new Uint8Array(signature), 'jpeg'), /真实/)
+  const mismatched = new Uint8Array(2049)
+  mismatched.set(signature)
+  assert.throws(() => studentCardMultipart(mismatched, 'jpeg'), /真实/)
   const bytes = new Uint8Array(1024 * 1024 + 1)
   bytes.set(signature)
   const { body } = studentCardMultipart(bytes, 'png')
@@ -47,7 +50,7 @@ test('T013：真实上传适配发送二进制 multipart、幂等键，兼容跨
   let epoch = 1
   const sent: Record<string, unknown>[] = []
   const bytes = runInNewContext(
-    'new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer',
+    'const image = new Uint8Array(2049); image.set([137, 80, 78, 71, 13, 10, 26, 10]); image.buffer',
   ) as ArrayBuffer
   assert.equal(bytes instanceof ArrayBuffer, false)
   let changeDuringRead = false
@@ -125,6 +128,11 @@ test('T013：真实上传适配发送二进制 multipart、幂等键，兼容跨
     const { uploadStudentCard } = await import(
       `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
     )
+    fileSize = 2048
+    await assert.rejects(uploadStudentCard('synthetic-path', 'too-small'), /大于 2 KB/)
+    assert.equal(reads, 0)
+    assert.equal(sent.length, 0)
+    fileSize = bytes.byteLength
     await uploadStudentCard('synthetic-path', 'synthetic-key')
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.url, '/me/student-card-assets')

@@ -28,6 +28,7 @@ type RequestOptions = Omit<UniApp.RequestOptions, 'success' | 'fail' | 'complete
   silent?: boolean
   filePath?: string
   uploadFormData?: Record<string, string>
+  onUploadProgress?: (percent: number) => void
   // 模块可按自己的正式契约验证封装、状态码与响应头。
   validateResponse?: (response: RequestResponse) => boolean
 }
@@ -157,7 +158,8 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         fail: () => reject(new RequestError('网络异常，请检查网络后重试', -1)),
       }
       if (options.filePath) {
-        uni.uploadFile({
+        let finished = false
+        const task = uni.uploadFile({
           url: transport.url,
           filePath: options.filePath,
           name: 'file',
@@ -165,6 +167,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
           header: transport.header,
           timeout: transport.timeout,
           success: (response) => {
+            finished = true
             let body: unknown
             try {
               body = JSON.parse(response.data)
@@ -174,8 +177,16 @@ export async function request<T>(options: RequestOptions): Promise<T> {
             }
             transport.success({ statusCode: response.statusCode, data: body })
           },
-          fail: (failure) => reject(uploadFailure(failure.errMsg)),
+          fail: (failure) => {
+            finished = true
+            reject(uploadFailure(failure.errMsg))
+          },
         })
+        if (options.onUploadProgress) {
+          task?.onProgressUpdate?.(({ progress }) => {
+            if (!finished && epoch === session.getEpoch()) options.onUploadProgress?.(progress)
+          })
+        }
       } else {
         uni.request(transport)
       }

@@ -83,24 +83,33 @@ test('悄悄话图片有待检回执即可关联，后续显示权威审核状�
   const imageId = '6c500000-0000-4000-8000-000000000007'
   const props = { modelValue: [], whisper: true, scanStates: {} as Record<string, string> }
   const output = new Map<string, unknown>()
+  const uploaded: string[] = []
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
-      '\nexport { choose, entries, scanState, remove }',
+      '\nexport { choose, entries, error, scanState, remove }',
     {
       defineProps: () => props,
       defineEmits: () => (name: string, value: unknown) => output.set(name, value),
       onUnmounted: () => {},
       session,
       interactionKey: () => 'synthetic-image-key',
-      uploadWhisperImage: async () => ({ id: imageId, scan_state: 'pending' }),
+      uploadWhisperImage: async (path: string) => {
+        uploaded.push(path)
+        return { id: imageId, scan_state: 'pending' }
+      },
       uni: {
-        chooseImage: async () => ({ tempFilePaths: ['/tmp/synthetic.png'] }),
+        chooseImage: async () => ({ tempFilePaths: ['/tmp/small.png', '/tmp/synthetic.png'] }),
+        getFileInfo: async ({ filePath }: { filePath: string }) => ({
+          size: filePath === '/tmp/small.png' ? 2048 : 2049,
+        }),
         getImageInfo: async () => ({ width: 21, height: 21, type: 'png' }),
         $emit: () => {},
       },
     },
   )
   await runtime.choose()
+  assert.deepEqual(uploaded, ['/tmp/synthetic.png'])
+  assert.match(runtime.error.value, /大于 2 KB/)
   assert.deepEqual(output.get('update:modelValue'), [imageId])
   assert.equal(output.get('busy'), false)
   assert.equal(runtime.scanState(runtime.entries.value[0]), 'pending')
@@ -108,6 +117,56 @@ test('悄悄话图片有待检回执即可关联，后续显示权威审核状�
   assert.equal(runtime.scanState(runtime.entries.value[0]), 'rejected')
   runtime.remove(0)
   assert.deepEqual(output.get('update:modelValue'), [])
+})
+
+test('悄悄话退出编辑仍恢复未完成草稿，可直接保存并送审', async () => {
+  const s = await setup('editor')
+  const r = s.runtime
+  await s.show()
+  r.body.value = '尚未填写标题的悄悄话'
+  assert.match(r.draftMessage.value, /自动保存/)
+  s.hide()
+  await s.show()
+  assert.equal(r.body.value, '尚未填写标题的悄悄话')
+  assert.equal(s.calls.filter((call) => call.method === 'POST').length, 0)
+  r.title.value = '继续编辑的标题'
+  await r.submitDraft()
+  assert.deepEqual(
+    s.calls.filter((call) => call.method === 'POST').map((call) => call.url),
+    ['/me/whispers/posts', `/me/whispers/posts/${postId}/submit`],
+  )
+  assert.equal(r.record.value.status, 'scanning')
+})
+test('悄悄话选中的 2 MiB JPG 转换后超限时提示降低分辨率', async () => {
+  class RequestError extends Error {
+    error_code = 'CONTENT_IMAGE_NORMALIZED_TOO_LARGE'
+    statusCode = 400
+  }
+  const runtime = await loadRuntime(
+    pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
+      '\nexport { choose, entries, error }',
+    {
+      defineProps: () => ({ modelValue: [], whisper: true }),
+      defineEmits: () => () => {},
+      onUnmounted: () => {},
+      session,
+      RequestError,
+      interactionKey: () => 'synthetic-image-key',
+      uploadWhisperImage: async () => {
+        throw new RequestError()
+      },
+      uni: {
+        chooseImage: async () => ({
+          tempFilePaths: ['/tmp/large-png-after-conversion.jpg'],
+          tempFiles: [{ size: 2 * 1024 * 1024 }],
+        }),
+        getImageInfo: async () => ({ width: 1800, height: 1200, type: 'jpeg' }),
+      },
+    },
+  )
+  await runtime.choose()
+  assert.equal(runtime.entries.value[0]?.status, 'failed')
+  assert.match(runtime.error.value, /处理后超过 4 MiB.*降低分辨率/)
 })
 test('悄悄话详情内选图返回时原地保留编辑，换号清除隐藏编辑草稿', async () => {
   const s = await setup('detail', { id: postId })
@@ -769,7 +828,7 @@ test('本人详情原地打开共用编辑器，内容正常回显，改稿后�
   assert.deepEqual(s.routes, [])
 })
 
-test('本人草稿先只读查看，取消编辑丢弃未保存输入，再编辑读取已保存版本', async () => {
+test('本人草稿详情继续读取服务端版本，返回后再次编辑恢复本机修改', async () => {
   const s = await setup('detail', { id: postId, manage: '1' })
   const r = s.runtime
   assert.equal(r.editing.value, false)
@@ -783,7 +842,7 @@ test('本人草稿先只读查看，取消编辑丢弃未保存输入，再编�
   assert.equal(r.editor.body.value, '')
   assert.ok(s.calls.every((x) => x.method === 'GET'))
   await r.edit()
-  assert.equal(r.editor.body.value, '合成旧正文')
+  assert.equal(r.editor.body.value, '未保存的修改')
 })
 
 test('已公开的本人帖子取消编辑后回到公开详情和暖评', async () => {

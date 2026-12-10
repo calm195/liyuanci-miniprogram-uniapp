@@ -127,6 +127,8 @@ npm run build:mp-weixin
 
 体验版头像上传使用微信 `uploadFile`，需要在微信公众平台的 `uploadFile` 合法域名中登记 `VITE_API_BASE_URL` 的 HTTPS 源站，例如 `https://kurous.cn`。普通 API 所用的 `request` 合法域名单独配置。使用系统随机头像保存资料时，微信会先从同一 API 源站下载素材，须将该源站也登记在 `downloadFile` 合法域名中。私有头像使用后端签发的短效 COS 地址回显，另需登记 COS 下载域名。
 
+通过 `VITE_MEDIA_DIRECT_UPLOAD=true` 验证心愿、悄悄话和个人头像直传时，额外登记 COS 官方桶域名为 `uploadFile` 合法域名。学生卡仍从业务 API 加密上传。大图优先读取点中的 1,600 像素预览，完成后预读相邻图片，点「查看原图」才请求原图。当前页面只在内存记录微信临时路径和版本摘要，重开先复核权限、版本和临时文件，再决定是否重新下载。离页、图片来源或会话改变时清空引用。 [后端启用步骤](../liyuanci-backend-go/README.md#启用-cos-直传)
+
 ### 操作提示
 
 操作结果与错误统一使用 `<AppNotice :message="error" kind="error" />` 或普通 `kind="info"`；提示由 `AppPage` 提供独立队列，固定悬浮于页面上方，不占正文空间。普通/成功提示4秒消失，错误6秒消失，可随时点击关闭。关闭只影响展示，不清除错误状态、未确认请求或重试参数。相同动作再次触发相同错误可重新提示，切换到后台的页面不会接收全局提示或返回重放旧提示。API等非组件代码使用 `uni.$emit('app:notice', { message, kind })`，不要调用无法手动关闭的原生 `uni.showToast`。字段说明、资格状态、审核理由及空列表仍保留在对应内容区域。

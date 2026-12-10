@@ -5,12 +5,15 @@ import { callWhisper } from '@/api/whispers'
 import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useWhispersStore } from '@/stores/whispers'
 import { useWhisperPage } from '@/composables/use-whisper-page'
+import { useContentDraft } from '@/composables/use-content-draft'
+import { useUserStore } from '@/stores/user'
 import { canWhisperAction, whisperKey } from '@/utils/whispers'
 import { identityFor, whisperTagsDraft, whisperText, whisperStates } from '@/utils/whisper-content'
 import type { IdentityInput, NicknameState, OwnerPost } from '@/types/whispers'
 
 export function useWhisperPostEditor(openingVerification?: () => boolean) {
   const module = useWhispersStore()
+  const user = useUserStore()
   const publishingPolicy = useContentPublishingPolicyStore()
   const id = ref('')
   const record = ref<OwnerPost | null>(null)
@@ -26,7 +29,15 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
   const nickname = ref<NicknameState | null>(null)
   const identityNotice = ref('')
   const identityConfirmed = ref(false)
+  const localDraft = useContentDraft(
+    'whisper',
+    () => (user.validated ? user.user?.id || '' : ''),
+    () => ({ ...draftFields(), identityConfirmed: false }),
+  )
+  let newDraftOpen = false
   function clear() {
+    localDraft.pause()
+    newDraftOpen = false
     record.value = null
     title.value = ''
     body.value = ''
@@ -111,6 +122,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
   }
   function applyRecord(result: OwnerPost) {
     if (id.value && result.id !== id.value) throw new Error('返回的帖子目标不匹配，请刷新。')
+    localDraft.pause()
     id.value = result.id
     record.value = result
     const article = savedFields(result)
@@ -126,7 +138,12 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
   }
   function accept(result: OwnerPost) {
     applyRecord(result)
+    if (canSave.value) openLocalDraft(result.version)
     notice.value = whisperStates[result.status]
+  }
+  function acceptSaved(result: OwnerPost) {
+    localDraft.finish()
+    accept(result)
   }
   function confirmIdentity() {
     if (locked.value || !canSave.value || !identityNeedsConfirmation.value) return
@@ -160,6 +177,14 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
     tags.value = draft.tags
     identityConfirmed.value = draft.identityConfirmed
   }
+  function openLocalDraft(version?: number, unsaved?: ReturnType<typeof draftFields>) {
+    return localDraft.open(
+      id.value,
+      version,
+      (draft) => restoreDraft({ ...draft, identityConfirmed: false }),
+      unsaved,
+    )
+  }
   async function load(preserveDraft = false) {
     if (!session.getToken()) return
     const draft =
@@ -179,18 +204,24 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
         const result = await callWhisper('whisperOwnPostGet', { path: { post_id: id.value } })
         if (active()) {
           applyRecord(result)
+          if (result.body !== null && (canSave.value || needsVerification.value)) {
+            openLocalDraft(result.version, draft ?? undefined)
+            // 本机储存不可用时仍保留本次刷新前的内存输入。
+            if (draft) restoreDraft({ ...draft, identityConfirmed: false })
+          }
           if (
             draft &&
             result.body !== null &&
             (canWhisperAction('OwnerPost', result, 'whisperPostUpdate') || needsVerification.value)
           ) {
-            restoreDraft({ ...draft, identityConfirmed: false })
             if (draft.version !== undefined && draft.version !== result.version) {
               record.value = { ...result, version: draft.version }
               notice.value = '帖子已有更新，已保留你的输入。保存时将核对原版本。'
             }
           }
         }
+      } else if (!newDraftOpen && (canSave.value || needsVerification.value)) {
+        newDraftOpen = openLocalDraft()
       }
     })
   }
@@ -217,7 +248,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
             data: { ...data, expected_version: record.value.version },
             key: whisperKey(),
           },
-          accept,
+          acceptSaved,
           async () => {
             await load()
             if (
@@ -232,7 +263,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
             }
           },
         )
-      } else await page.write('whisperPostCreate', { data, key: whisperKey() }, accept, load)
+      } else await page.write('whisperPostCreate', { data, key: whisperKey() }, acceptSaved, load)
     } catch (failure) {
       error.value = failure instanceof Error ? failure.message : '请核对输入。'
     }
@@ -250,9 +281,17 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
         data: { expected_version: record.value.version },
         key: whisperKey(),
       },
-      accept,
+      acceptSaved,
       load,
     )
+  }
+  async function submitDraft() {
+    if (locked.value || imagesBusy.value) return
+    if (changed.value && canSave.value) {
+      await save()
+      if (error.value || retryReady.value || changed.value) return
+    }
+    await submit()
   }
   async function withdraw() {
     if (!record.value || !allowed('whisperPostWithdraw') || locked.value) return
@@ -317,5 +356,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
     submit,
     withdraw,
     commentsSetting,
+    submitDraft,
+    draftMessage: localDraft.message,
   }
 }

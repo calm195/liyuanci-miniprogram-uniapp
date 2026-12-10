@@ -433,12 +433,14 @@ test('T013：二进制 multipart 实际请求层保留 boundary、学生 Bearer 
     request_id: 'synthetic-card',
     data: { asset_id: 'synthetic', scan_status: 'pending' },
   }
+  const jpeg = new Uint8Array(2049)
+  jpeg.set([255, 216, 255])
   Object.assign(uni, {
-    getFileInfo: async () => ({ size: 3 }),
+    getFileInfo: async () => ({ size: jpeg.byteLength }),
     getImageInfo: async () => ({ type: 'jpeg', width: 2, height: 2 }),
     getFileSystemManager: () => ({
       readFile: (options: { success: (value: { data: ArrayBuffer }) => void }) =>
-        options.success({ data: new Uint8Array([255, 216, 255]).buffer }),
+        options.success({ data: jpeg.buffer }),
     }),
   })
   await verificationApi.uploadStudentCard('synthetic-local', 'synthetic-card-key')

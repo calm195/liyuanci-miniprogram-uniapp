@@ -110,6 +110,11 @@ async function setup(
   const avatarApi = await loadRuntime(
     readFileSync(new URL('../src/api/avatar.ts', import.meta.url), 'utf8'),
     {
+      uploadMediaFile: async (options: Input) => {
+        const input = { ...options, method: 'POST', silent: true }
+        calls.push(input)
+        return transport(input)
+      },
       request: async (input: Input) => {
         calls.push(input)
         return transport(input)
@@ -837,7 +842,7 @@ test('头像原生选图返回后等待确认，采用服务器回执且重新�
   s.transport(async (input) => (input.url === '/me/avatar' ? persisted : undefined))
   const picking = r.chooseAvatar()
   s.hooks.hide!()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 256 })
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 4096 })
   await settle()
   assert.equal(s.calls.filter((call) => call.url === '/me/avatar').length, 0)
   s.hooks.show!()
@@ -882,7 +887,7 @@ test('头像失败用原文件、版本与请求标识重试，恢复默认使�
     }
   })
   const pick = r.chooseAvatar()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 256 })
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 4096 })
   await pick
   await r.changeAvatar()
   assert.match(r.avatarError.value, /超时.*原请求重试/)
@@ -910,7 +915,7 @@ test('头像收到超时状态或限流后原样重试文件、版本和幂等�
       return { ...actor, version: 20, avatar_id: 'synthetic-avatar' }
     })
     const pick = s.runtime.chooseAvatar()
-    s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 256 })
+    s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 4096 })
     await pick
     await s.runtime.changeAvatar()
     assert.ok(s.runtime.avatarPending.value)
@@ -930,14 +935,19 @@ test('头像拒绝超限及非 JPG/PNG，取消保留预览，换号和离页丢
   assert.match(r.avatarError.value, /2 MiB/)
   assert.equal(r.avatarDraft.value, '')
   pick = r.chooseAvatar()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-gif', size: 50 }, 'gif')
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-too-small', size: 2048 })
+  await pick
+  assert.match(r.avatarError.value, /大于 2 KB/)
+  assert.equal(r.avatarDraft.value, '')
+  pick = r.chooseAvatar()
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-gif', size: 2049 }, 'gif')
   await pick
   assert.match(r.avatarError.value, /JPG 或 PNG/)
   s.transport(async () => {
     throw new RequestError('合成超时', -1)
   })
   pick = r.chooseAvatar()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-ok', size: 50 })
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-ok', size: 2049 })
   await pick
   pick = r.chooseAvatar()
   s.cancelImage()
@@ -980,7 +990,7 @@ test('头像重试接受后续变更的最新本人投影，签名缺省时保�
     return { ...actor, version: 21 }
   })
   let pick = r.chooseAvatar()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 256 })
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-local', size: 4096 })
   await pick
   await r.changeAvatar()
   await r.changeAvatar()
@@ -989,7 +999,7 @@ test('头像重试接受后续变更的最新本人投影，签名缺省时保�
   assert.match(r.notice.value, /同步当前头像/)
   s.transport(async () => ({ ...actor, version: 22, avatar_id: 'synthetic-avatar-id' }))
   pick = r.chooseAvatar()
-  s.chooseImage({ tempFilePath: 'synthetic-avatar-local-2', size: 256 })
+  s.chooseImage({ tempFilePath: 'synthetic-avatar-local-2', size: 4096 })
   await pick
   await r.changeAvatar()
   assert.equal(r.avatarPending.value, null)
@@ -1027,7 +1037,7 @@ test('头像对审核不支持的小尺寸和超过像素预算的素材提前�
     [4096, 4096, /像素过大/],
   ] as const) {
     const picking = r.chooseAvatar()
-    s.chooseImage({ tempFilePath: 'synthetic-image', size: 256 }, 'png', width, height)
+    s.chooseImage({ tempFilePath: 'synthetic-image', size: 4096 }, 'png', width, height)
     await picking
     assert.match(r.avatarError.value, message)
     assert.equal(r.avatarDraft.value, '')

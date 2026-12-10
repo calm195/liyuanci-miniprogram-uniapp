@@ -40,7 +40,8 @@ const {
   changed,
   allowed,
   save,
-  submit,
+  submitDraft,
+  draftMessage,
   withdraw,
   commentsSetting,
 } = props.editor
@@ -49,18 +50,15 @@ const editingTopic = ref(false)
 const imageScanStates = computed(() =>
   Object.fromEntries(record.value?.images?.map(({ id, scan_state }) => [id, scan_state]) ?? []),
 )
-async function submitPost() {
-  if (topicEditor.value?.finish() !== false) await submit()
-}
-async function saveDraft() {
+async function saveDraft(submit = false) {
   if (topicEditor.value?.finish() === false) return
-  if (!changed.value || locked.value) return
-  if (record.value?.status === 'published' && !identityNeedsConfirmation.value) {
+  if (locked.value || imagesBusy.value || (!submit && !changed.value)) return
+  if (changed.value && record.value?.status === 'published' && !identityNeedsConfirmation.value) {
     const confirmed = await new Promise<boolean>((resolve) =>
       uni.showModal({
-        title: '保存为草稿？',
+        title: submit ? '提交修改？' : '保存为草稿？',
         content: '保存后，这条心事和原评论将暂时撤下。重新提交并通过审核后，心事会再次公开。',
-        confirmText: '保存草稿',
+        confirmText: submit ? '确认提交' : '保存草稿',
         cancelText: '继续编辑',
         success: (result) => resolve(result.confirm),
         fail: () => resolve(false),
@@ -68,7 +66,8 @@ async function saveDraft() {
     )
     if (!confirmed) return
   }
-  await save()
+  if (submit) await submitDraft()
+  else await save()
 }
 </script>
 <template>
@@ -133,24 +132,24 @@ async function saveDraft() {
         }}
       </button>
     </view>
+    <text v-if="draftMessage" class="editor-status">{{ draftMessage }}</text>
     <button
-      v-if="canSave"
+      v-if="canSave || allowed('whisperPostSubmit')"
       class="ui-button ui-button-primary"
-      :disabled="locked || imagesBusy || (!changed && !editingTopic) || identityNeedsConfirmation"
-      :loading="isPageActionPending('whisper-save-draft')"
-      @click="runPageAction(saveDraft, 'whisper-save-draft')"
-    >
-      保存草稿
-    </button>
-    <text v-if="allowed('whisperPostSubmit')" class="editor-status">草稿通过审核后会公开。</text>
-    <button
-      v-if="allowed('whisperPostSubmit')"
-      class="ui-button"
-      :disabled="locked || imagesBusy"
+      :disabled="locked || imagesBusy || identityNeedsConfirmation"
       :loading="isPageActionPending('pages-whispers-editor-button-3')"
-      @click="runPageAction(submitPost, 'pages-whispers-editor-button-3')"
+      @click="runPageAction(() => saveDraft(true), 'pages-whispers-editor-button-3')"
     >
       提交审核
+    </button>
+    <button
+      v-if="canSave"
+      class="ui-button"
+      :disabled="locked || imagesBusy || (!changed && !editingTopic) || identityNeedsConfirmation"
+      :loading="isPageActionPending('whisper-save-draft')"
+      @click="runPageAction(() => saveDraft(), 'whisper-save-draft')"
+    >
+      存入草稿箱
     </button>
     <button
       v-if="allowed('whisperPostWithdraw')"

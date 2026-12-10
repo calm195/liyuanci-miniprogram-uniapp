@@ -313,6 +313,7 @@ export async function setup(
       uni: { stopPullDownRefresh() {} },
     },
   )
+  const draftStorage = new Map<string, unknown>()
   const postEditor = await loadRuntime(
     readFileSync(
       new URL('../../src/composables/use-whisper-post-editor.ts', import.meta.url),
@@ -322,7 +323,15 @@ export async function setup(
       ...api,
       ...content,
       editableArticle,
+      config,
       session,
+      useUserStore: () => user,
+      draftStorage: {
+        get: (key: string) => draftStorage.get(key),
+        set: (key: string, value: unknown) =>
+          draftStorage.set(key, JSON.parse(JSON.stringify(value))),
+        remove: (key: string) => draftStorage.delete(key),
+      },
       useWhispersStore: () => module,
       useContentPublishingPolicyStore,
       useWhisperPage: controller.useWhisperPage,
@@ -398,7 +407,7 @@ export async function setup(
     'capsules/create': 'body,date,time,second,accepted,receipt,canCreate,load,submit,page',
     'capsules/detail': 'id,record,allowed,load,command,page',
     editor:
-      'id,record,title,body,topics,titleTopics,imageIds,imagesPicking,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,withdraw,commentsSetting,page',
+      'id,record,title,body,topics,titleTopics,imageIds,imagesPicking,mode,tags,nickname,identityNotice,canSave,changed,identityNeedsConfirmation,confirmIdentity,load,save,submit,submitDraft,draftMessage,withdraw,commentsSetting,page',
     nickname: 'state,label,canSave,load,save,page',
     mine: 'posts,cursor,ready,load,page',
     settings:

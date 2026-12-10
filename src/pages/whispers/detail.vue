@@ -412,7 +412,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
         :loading="isPageActionPending('whisper-own-edit-cancel')"
         @click="runPageAction(cancelEdit, 'whisper-own-edit-cancel')"
       >
-        取消编辑
+        返回详情
       </button>
       <WhisperPostEditor :editor="editor" :open-verification="openPublishingVerification" />
     </view>

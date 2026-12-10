@@ -1,9 +1,12 @@
+import { imageUploadTooSmall, minImageUploadBytes } from './image-upload.ts'
+
 // 与服务端上传预算一致；原图超过预算时先尝试缩放。
 export const studentCardMaxBytes = 4 * 1024 * 1024
 export const studentCardMaxPixels = 4_000_000
 
 export function assertStudentCardSize(size: number) {
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('无法确认图片大小，请重新选择')
+  if (size < minImageUploadBytes) throw new Error(imageUploadTooSmall)
   if (size > studentCardMaxBytes) throw new Error('图片不能超过 4 MiB，请压缩或裁剪后重新选择')
 }
 

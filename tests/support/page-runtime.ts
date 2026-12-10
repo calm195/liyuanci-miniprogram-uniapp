@@ -1,9 +1,17 @@
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { contentSafetyMessage } from '../../src/utils/content-safety.ts'
+import * as imageUpload from '../../src/utils/image-upload.ts'
 
 // 执行实际页面脚本及API适配器，仅替换平台、会话与传输边界。
 export async function loadRuntime(source: string, context: Record<string, unknown>) {
+  if (source.includes("from '@/composables/use-content-draft'") && !context.useContentDraft) {
+    const drafts = await loadRuntime(
+      readFileSync(new URL('../../src/composables/use-content-draft.ts', import.meta.url), 'utf8'),
+      { config: context.config, session: context.session, storage: context.draftStorage },
+    )
+    context = { useContentDraft: drafts.useContentDraft, ...context }
+  }
   if (source.includes("from '@/utils/share-poster'")) {
     const helpers = await loadRuntime(
       readFileSync(new URL('../../src/utils/share-poster.ts', import.meta.url), 'utf8'),
@@ -25,6 +33,10 @@ export async function loadRuntime(source: string, context: Record<string, unknow
   }
   context = {
     ...(source.includes('import { contentSafetyMessage }') ? { contentSafetyMessage } : {}),
+    ...(source.includes("from '@/utils/image-upload'") ? imageUpload : {}),
+    ...(source.includes("from '@/api/content-image-status'")
+      ? { readImageReviewStatus: async () => 'approved' }
+      : {}),
     ...(source.includes('const recordView = useContentView')
       ? { useContentView: () => async () => {} }
       : {}),

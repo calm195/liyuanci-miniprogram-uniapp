@@ -14,8 +14,9 @@ async function inspectImage(filePath: string) {
   const file = await uni.getFileInfo({ filePath }).catch(() => {
     throw new Error('无法读取图片文件，请重新选择')
   })
-  if (!Number.isSafeInteger(file.size) || file.size < 1)
-    throw new Error('无法确认图片大小，请重新选择')
+  // 过大的原图仍可缩放，上传前重新核对处理结果的完整大小范围。
+  if (!Number.isSafeInteger(file.size) || file.size <= studentCardMaxBytes)
+    assertStudentCardSize(file.size)
   // 平台解码结果与文件签名共同校验，不能只信扩展名。
   const image = await uni.getImageInfo({ src: filePath }).catch(() => {
     throw new Error('图片无法解码，请重新选择可正常打开的 PNG 或 JPEG 图片')

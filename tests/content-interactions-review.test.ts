@@ -14,6 +14,46 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+test('心愿编辑使用页内相册，关闭图片后保留已编辑正文和图片引用', async () => {
+  const draft = reactive({ title: '改过的标题', body: '尚未保存的内容', modelValue: ['a', 'b'] })
+  const edits: unknown[] = []
+  Object.assign(globalThis, {
+    uni: {
+      previewImage() {
+        draft.body = ''
+        assert.fail('编辑时打开图片不应触发微信原生预览和页面显隐')
+      },
+    },
+  })
+  const editor = await loadRuntime(
+    pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
+      '\nexport { preview, closePreview, previewIndex, slides }',
+    {
+      defineProps: () => draft,
+      defineEmits:
+        () =>
+        (...event: unknown[]) =>
+          edits.push(event),
+      session: { getEpoch: () => 1 },
+      downloadWishImage: async (id: string) => `temp-${id}`,
+      onUnmounted() {},
+    },
+  )
+  await settle()
+  editor.preview('b')
+  assert.equal(editor.previewIndex.value, 1)
+  assert.deepEqual(editor.slides.value, [
+    { id: 'a', path: 'temp-a' },
+    { id: 'b', path: 'temp-b' },
+  ])
+  editor.closePreview()
+  assert.equal(editor.previewIndex.value, null)
+  assert.equal(draft.title, '改过的标题')
+  assert.equal(draft.body, '尚未保存的内容')
+  assert.deepEqual(draft.modelValue, ['a', 'b'])
+  assert.deepEqual(edits, [])
+})
+
 test('选图返回前离页或换号，不上传旧文件也不回填旧草稿', async () => {
   for (const change of ['leave', 'account']) {
     const epoch = reactive({ value: 1 })
@@ -60,9 +100,11 @@ test('多图上传中换号，旧响应不显示成功且后续照片不使用�
   const first = deferred<{ id: string }>()
   const uploads: string[] = []
   const notices: unknown[][] = []
+  let reportProgress: (percent: number) => void = () => {}
   Object.assign(globalThis, {
     uni: {
       chooseImage: async () => ({ tempFilePaths: ['a.png', 'b.png', 'c.png'] }),
+      getFileInfo: async () => ({ size: 2049 }),
       $emit: (...args: unknown[]) => notices.push(args),
     },
   })
@@ -76,8 +118,9 @@ test('多图上传中换号，旧响应不显示成功且后续照片不使用�
       interactionKey: () => 'original-key',
       session: { getEpoch: () => epoch.value },
       downloadWishImage: async () => 'image',
-      uploadWishImage: (path: string) => {
+      uploadWishImage: (path: string, _key: string, onProgress: typeof reportProgress) => {
         uploads.push(path)
+        reportProgress = onProgress
         return first.promise
       },
     },
@@ -85,7 +128,18 @@ test('多图上传中换号，旧响应不显示成功且后续照片不使用�
   const choosing = runtime.choose()
   await settle()
   assert.deepEqual(uploads, ['a.png'])
+  assert.deepEqual(
+    runtime.entries.value.map((entry: { status: string }) => entry.status),
+    ['uploading', 'queued', 'queued'],
+  )
+  reportProgress(61)
+  reportProgress(42)
+  assert.equal(runtime.entries.value[0].progress, 61)
+  reportProgress(100)
+  assert.equal(runtime.entries.value[0].status, 'processing')
+  assert.equal(runtime.entries.value[0].id, undefined)
   epoch.value++
+  reportProgress(99)
   first.resolve({ id: 'old-asset' })
   await choosing
   assert.deepEqual(uploads, ['a.png'])
@@ -93,19 +147,91 @@ test('多图上传中换号，旧响应不显示成功且后续照片不使用�
   assert.deepEqual(notices, [])
 })
 
-test('配图待审核不写进发布表单，原文件原键可查询通过或违规结果', async () => {
+test('服务器处理首图时可再次选图，新图按顺序上传且待回执期间不能提交', async () => {
   const props = reactive({ modelValue: [] as string[], disabled: false })
-  const uploads: string[][] = []
+  const first = deferred<{ id: string }>()
+  const selectingMore = deferred<{ tempFilePaths: string[] }>()
+  const counts: number[] = []
+  const uploads: string[] = []
+  const busy: boolean[] = []
+  const picking: boolean[] = []
   let key = 0
+  let reportProgress: (value: number) => void = () => {}
   Object.assign(globalThis, {
     uni: {
-      chooseImage: async () => ({ tempFilePaths: ['first.png', 'second.png'] }),
+      chooseImage({ count }: { count: number }) {
+        counts.push(count)
+        return counts.length === 1 ? { tempFilePaths: ['first.jpg'] } : selectingMore.promise
+      },
+      getFileInfo: async () => ({ size: 2049 }),
       $emit() {},
     },
   })
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
-      '\nexport { choose, entries, error, upload }',
+      '\nexport { choose, entries }',
+    {
+      defineProps: () => props,
+      defineEmits: () => (event: string, value: unknown) => {
+        if (event === 'update:modelValue') props.modelValue = value as string[]
+        if (event === 'busy') busy.push(value as boolean)
+        if (event === 'picking') picking.push(value as boolean)
+      },
+      onUnmounted() {},
+      session: { getEpoch: () => 1 },
+      interactionKey: () => `photo-${++key}`,
+      uploadWishImage: async (path: string, id: string, progress: typeof reportProgress) => {
+        uploads.push(path)
+        if (path === 'first.jpg') {
+          reportProgress = progress
+          return first.promise
+        }
+        return { id }
+      },
+    },
+  )
+  const firstBatch = runtime.choose()
+  await settle()
+  reportProgress(100)
+  assert.equal(runtime.entries.value[0].status, 'processing')
+  assert.equal(picking.at(-1), false)
+  const secondBatch = runtime.choose()
+  await runtime.choose()
+  assert.deepEqual(counts, [3, 2])
+  assert.equal(picking.at(-1), true)
+  selectingMore.resolve({ tempFilePaths: ['second.jpg', 'third.jpg', 'extra.jpg'] })
+  await secondBatch
+  assert.equal(picking.at(-1), false)
+  assert.deepEqual(
+    runtime.entries.value.map(({ status }: { status: string }) => status),
+    ['processing', 'queued', 'queued'],
+  )
+  assert.deepEqual(uploads, ['first.jpg'])
+  assert.deepEqual(props.modelValue, [])
+  assert.ok(busy.every(Boolean))
+  first.resolve({ id: 'photo-1' })
+  await firstBatch
+  assert.deepEqual(uploads, ['first.jpg', 'second.jpg', 'third.jpg'])
+  assert.deepEqual(props.modelValue, ['photo-1', 'photo-2', 'photo-3'])
+  assert.equal(busy.at(-1), false)
+  assert.ok(busy.slice(0, -1).every(Boolean))
+})
+
+test('心愿待审配图即时写入草稿，通过后自动消除待审且无重传', async () => {
+  const props = reactive({ modelValue: [] as string[], disabled: false })
+  const uploads: string[][] = []
+  let key = 0
+  let show = () => {}
+  Object.assign(globalThis, {
+    uni: {
+      chooseImage: async () => ({ tempFilePaths: ['first.png', 'second.png'] }),
+      getFileInfo: async () => ({ size: 2049 }),
+      $emit() {},
+    },
+  })
+  const runtime = await loadRuntime(
+    pageScript(new URL('../src/components/WishImageEditor.vue', import.meta.url)) +
+      '\nexport { choose, entries, scanState }',
     {
       RequestError,
       defineProps: () => props,
@@ -113,30 +239,26 @@ test('配图待审核不写进发布表单，原文件原键可查询通过或�
         if (event === 'update:modelValue') props.modelValue = value as string[]
       },
       onUnmounted() {},
+      onShow: (callback: () => void) => {
+        show = callback
+      },
       interactionKey: () => `upload-${++key}`,
       session: { getEpoch: () => 1 },
       uploadWishImage: async (path: string, uploadKey: string) => {
         uploads.push([path, uploadKey])
-        if (uploads.length <= 2)
-          throw new RequestError('待审核', 409, 'MEDIA_REVIEW_PENDING', '', 409)
-        if (path === 'second.png')
-          throw new RequestError('供应商的原始文案', 422, 'CONTENT_VIOLATION', '', 422)
-        return { id: 'checked-image' }
+        return { id: uploadKey, scan_state: 'pending' }
       },
+      readImageReviewStatus: async (id: string) => (id === 'upload-1' ? 'approved' : 'rejected'),
     },
   )
   await runtime.choose()
-  assert.deepEqual(props.modelValue, [])
-  assert.deepEqual(
-    runtime.entries.value.map((entry: { status: string }) => entry.status),
-    ['reviewing', 'reviewing'],
-  )
-  await runtime.upload(runtime.entries.value[0])
-  await runtime.upload(runtime.entries.value[1])
-  assert.deepEqual(uploads.slice(2), uploads.slice(0, 2))
-  assert.deepEqual(props.modelValue, ['checked-image'])
-  assert.equal(runtime.entries.value[1].status, 'rejected')
-  assert.equal(runtime.error.value, '你发布的内容含有违规信息')
+  assert.deepEqual(props.modelValue, ['upload-1', 'upload-2'])
+  assert.deepEqual(runtime.entries.value.map(runtime.scanState), ['pending', 'pending'])
+  show()
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 0))
+  await settle()
+  assert.deepEqual(runtime.entries.value.map(runtime.scanState), ['approved', 'rejected'])
+  assert.equal(uploads.length, 2)
 })
 
 test('收藏页换号立即清除旧账号数据，旧请求晚到不能覆盖新账号列表', async () => {

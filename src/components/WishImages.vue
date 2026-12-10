@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
-import { requestWishImage } from '@/api/wish-images'
-import { requestWhisperImage, type WhisperImagePost } from '@/api/whisper-images'
+import ImageViewer from '@/components/ImageViewer.vue'
+import { requestWishImage, wishPreviewRevision } from '@/api/wish-images'
+import {
+  requestWhisperImage,
+  whisperPreviewRevision,
+  type WhisperImagePost,
+} from '@/api/whisper-images'
+import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
 import type { ImageDownload } from '@/utils/image-download-queue'
 import type { WishImage } from '@/types/wish'
@@ -15,9 +21,17 @@ const props = defineProps<{
 }>()
 const paths = ref<{ id: string; path: string }[]>([])
 const failed = ref(false)
-const previewing = ref(false)
+const gallery = ref<{ id: string; path: string; state: 'idle' | 'loading' | 'ready' | 'failed' }[]>(
+  [],
+)
+const currentSlide = ref(0)
+const openingOriginal = ref(false)
+const originalPath = ref('')
 const instance = getCurrentInstance()
 const downloads = new Set<ImageDownload>()
+const previewDownloads = new Set<ImageDownload>()
+const previewFiles = new Map<string, { revision: string; path: string }>()
+let previewGeneration = 0
 let generation = 0
 let mounted = false
 let active = true
@@ -25,10 +39,10 @@ let visible = false
 let observation = 0
 let observer: ReturnType<typeof uni.createIntersectionObserver> | undefined
 
-function download(id: string, variant: 'original' | 'thumbnail') {
+function download(id: string, variant: 'original' | 'thumbnail' | 'preview', revision?: string) {
   return props.whisperPost
-    ? requestWhisperImage(id, props.whisperPost, variant, props.anonymous)
-    : requestWishImage(id, props.wishId, variant === 'original' ? undefined : variant)
+    ? requestWhisperImage(id, props.whisperPost, variant, props.anonymous, revision)
+    : requestWishImage(id, props.wishId, variant === 'original' ? undefined : variant, revision)
 }
 
 function clear() {
@@ -37,7 +51,8 @@ function clear() {
   downloads.clear()
   paths.value = []
   failed.value = false
-  previewing.value = false
+  closePreview()
+  previewFiles.clear()
 }
 
 function load() {
@@ -128,38 +143,123 @@ onUnmounted(() => {
   clear()
 })
 
-async function preview(id: string) {
-  if (previewing.value) return
-  const selected = props.compact ? [id] : props.images.map((item) => item.id)
-  if (!selected.includes(id)) return
-  const current = generation
-  previewing.value = true
-  // 点击后才读取原图，先把点击的图片排入队列，并保留详情多图左右切换。
-  const ordered = [id, ...selected.filter((item) => item !== id)]
-  const originals = ordered.map((item) => ({
-    id: item,
-    download: download(item, 'original'),
-  }))
-  for (const item of originals) downloads.add(item.download)
+function closePreview() {
+  previewGeneration++
+  for (const task of previewDownloads) task.cancel()
+  previewDownloads.clear()
+  gallery.value = []
+  openingOriginal.value = false
+  originalPath.value = ''
+}
+
+function exists(path: string) {
+  if (typeof uni.getFileSystemManager !== 'function') return Promise.resolve(false)
+  return new Promise<boolean>((resolve) =>
+    uni
+      .getFileSystemManager()
+      .access({ path, success: () => resolve(true), fail: () => resolve(false) }),
+  )
+}
+
+async function loadSlide(index: number) {
+  const item = gallery.value[index]
+  if (!item || item.state === 'loading' || item.state === 'ready') return
+  const current = previewGeneration
+  item.state = 'loading'
+  let task: ImageDownload | undefined
   try {
-    const result = await Promise.all(
-      originals.map(async (item) => ({ id: item.id, path: await item.download.promise })),
-    )
-    const byID = new Map(result.map((item) => [item.id, item.path]))
-    if (current === generation)
-      uni.previewImage({
-        current: byID.get(id),
-        urls: selected.map((item) => byID.get(item) || ''),
-      })
+    const cached = previewFiles.get(item.id)
+    let revision: string | undefined
+    try {
+      const result = props.whisperPost
+        ? await whisperPreviewRevision(item.id, props.whisperPost, props.anonymous)
+        : await wishPreviewRevision(item.id, props.wishId)
+      if (/^[a-f0-9]{64}$/.test(result?.revision)) revision = result.revision
+    } catch (failure) {
+      if (current !== previewGeneration) return
+      previewFiles.delete(item.id)
+      if (!(failure instanceof RequestError) || ![200, 400, 404].includes(failure.statusCode))
+        throw failure
+      // 旧 API 可能不识别元数据参数。回到受控读图请求，始终丢弃已有缓存。
+    }
+    if (current !== previewGeneration) return
+    if (revision && cached?.revision === revision && (await exists(cached.path))) {
+      if (current !== previewGeneration) return
+      item.path = cached.path
+    } else {
+      if (current !== previewGeneration) return
+      previewFiles.delete(item.id)
+      task = download(item.id, 'preview', revision)
+      previewDownloads.add(task)
+      const path = await task.promise
+      if (current !== previewGeneration) return
+      item.path = path
+      if (revision) previewFiles.set(item.id, { revision, path })
+    }
+    item.state = 'ready'
   } catch {
-    if (current === generation) {
-      clear()
-      failed.value = true
-      uni.$emit('app:notice', { message: '大图暂不可查看，请重试', kind: 'error' })
+    if (current === previewGeneration) {
+      item.state = 'failed'
+      previewFiles.delete(item.id)
     }
   } finally {
-    for (const item of originals) downloads.delete(item.download)
-    if (current === generation) previewing.value = false
+    if (task) previewDownloads.delete(task)
+  }
+}
+
+async function openSlide(index: number) {
+  currentSlide.value = index
+  const current = previewGeneration
+  await loadSlide(index)
+  if (current !== previewGeneration || currentSlide.value !== index) return
+  for (const neighbor of [index - 1, index + 1]) {
+    if (gallery.value[neighbor]?.state === 'idle') void loadSlide(neighbor)
+  }
+}
+
+function preview(id: string) {
+  const selected = props.compact ? props.images.slice(0, 1) : props.images
+  const position = selected.findIndex((image) => image.id === id)
+  if (position < 0) return
+  closePreview()
+  gallery.value = selected.map((image) => ({ id: image.id, path: '', state: 'idle' }))
+  return openSlide(position)
+}
+
+function slideFileFailed(index: number) {
+  const item = gallery.value[index]
+  if (!item) return
+  previewFiles.delete(item.id)
+  item.path = ''
+  item.state = 'failed'
+}
+
+function returnFromOriginal() {
+  originalPath.value = ''
+}
+
+function originalFailed() {
+  returnFromOriginal()
+  uni.$emit('app:notice', { message: '原图暂不可查看，请重试', kind: 'error' })
+}
+
+async function viewOriginal() {
+  const item = gallery.value[currentSlide.value]
+  if (!item || openingOriginal.value) return
+  const current = previewGeneration
+  openingOriginal.value = true
+  const task = download(item.id, 'original')
+  previewDownloads.add(task)
+  try {
+    const path = await task.promise
+    if (current === previewGeneration && gallery.value[currentSlide.value]?.id === item.id)
+      originalPath.value = path
+  } catch {
+    if (current === previewGeneration && gallery.value[currentSlide.value]?.id === item.id)
+      originalFailed()
+  } finally {
+    previewDownloads.delete(task)
+    if (current === previewGeneration) openingOriginal.value = false
   }
 }
 </script>
@@ -172,9 +272,23 @@ async function preview(id: string) {
         mode="aspectFill"
         @click.stop="preview(item.id)"
         @error="failed = true" /></view
-    ><text v-if="previewing" class="image-status">正在加载大图…</text
     ><button v-if="failed" class="image-retry" @click.stop="load">图片加载失败，重试</button></view
   >
+  <ImageViewer
+    v-if="gallery.length"
+    :slides="gallery"
+    :current="currentSlide"
+    :original-path="originalPath"
+    :opening-original="openingOriginal"
+    can-view-original
+    @close="closePreview"
+    @change="openSlide"
+    @retry="loadSlide"
+    @image-error="slideFileFailed"
+    @view-original="viewOriginal"
+    @return-from-original="returnFromOriginal"
+    @original-error="originalFailed"
+  />
 </template>
 <style scoped>
 :host {
@@ -203,10 +317,6 @@ async function preview(id: string) {
 .wish-images.compact .image-slot {
   width: 100%;
   height: 260rpx;
-}
-.image-status {
-  width: 100%;
-  font-size: 24rpx;
 }
 button.image-retry {
   font-size: 24rpx;

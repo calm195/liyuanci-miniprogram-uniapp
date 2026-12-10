@@ -1,4 +1,5 @@
 import { config } from '@/config'
+import { uploadMediaFile } from '@/utils/media-upload'
 import { isAllowedApiBaseUrl, request } from '@/utils/request'
 import { createImageDownloadQueue } from '@/utils/image-download-queue'
 import { session } from '@/utils/session'
@@ -7,14 +8,23 @@ import type { WhisperImage } from '@/types/whispers'
 const downloads = createImageDownloadQueue(3)
 export type WhisperImagePost = { id: string; version: number }
 
-export async function uploadWhisperImage(filePath: string, key: string) {
-  const image = await request<WhisperImage>({
+function imagePath(id: string, post?: WhisperImagePost) {
+  return post
+    ? `/whispers/posts/${encodeURIComponent(post.id)}/images/${post.version}/${encodeURIComponent(id)}`
+    : `/me/whispers/images/${encodeURIComponent(id)}`
+}
+
+export async function uploadWhisperImage(
+  filePath: string,
+  key: string,
+  onUploadProgress?: (percent: number) => void,
+) {
+  const image = await uploadMediaFile<WhisperImage>({
     url: '/me/whispers/images',
-    method: 'POST',
     filePath,
     timeout: 120000,
+    onUploadProgress,
     header: { 'Idempotency-Key': key, 'X-Whisper-Media-Version': '1' },
-    silent: true,
   })
   if (
     !image ||
@@ -30,16 +40,16 @@ export async function uploadWhisperImage(filePath: string, key: string) {
 export function requestWhisperImage(
   id: string,
   post?: WhisperImagePost,
-  variant: 'original' | 'thumbnail' = 'original',
+  variant: 'original' | 'thumbnail' | 'preview' = 'original',
   anonymous = false,
+  revision?: string,
 ) {
   const epoch = session.getEpoch()
   const token = anonymous ? undefined : session.getToken()
-  const path = post
-    ? `/whispers/posts/${encodeURIComponent(post.id)}/images/${post.version}/${encodeURIComponent(id)}`
-    : `/me/whispers/images/${encodeURIComponent(id)}`
-  const query = variant === 'thumbnail' ? '?variant=thumbnail' : ''
-  return downloads.request(JSON.stringify([epoch, anonymous, path, variant]), () => {
+  const path = imagePath(id, post)
+  const query = variant === 'original' ? '' : `?variant=${variant}`
+  const pinned = revision ? `&preview_revision=${encodeURIComponent(revision)}` : ''
+  return downloads.request(JSON.stringify([epoch, anonymous, path, variant, revision]), () => {
     let task: UniApp.DownloadTask | undefined
     const failure = () => new Error('图片暂不可查看')
     const promise = new Promise<string>((resolve, reject) => {
@@ -53,7 +63,7 @@ export function requestWhisperImage(
         return
       }
       task = uni.downloadFile({
-        url: config.apiBaseUrl.replace(/\/$/, '') + path + query,
+        url: config.apiBaseUrl.replace(/\/$/, '') + path + query + pinned,
         timeout: 30000,
         header: token ? { Authorization: `Bearer ${token}` } : {},
         success: (result) => {
@@ -65,5 +75,14 @@ export function requestWhisperImage(
       })
     })
     return { promise, cancel: () => task?.abort() }
+  })
+}
+
+export function whisperPreviewRevision(id: string, post: WhisperImagePost, anonymous = false) {
+  return request<{ revision: string }>({
+    url: imagePath(id, post) + '?variant=preview&metadata=1',
+    auth: anonymous ? false : undefined,
+    publicRead: !anonymous,
+    silent: true,
   })
 }

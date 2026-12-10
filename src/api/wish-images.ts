@@ -1,4 +1,5 @@
 import { request } from '@/utils/request'
+import { uploadMediaFile } from '@/utils/media-upload'
 import { config } from '@/config'
 import { session } from '@/utils/session'
 import type { WishImage } from '@/types/wish'
@@ -8,14 +9,17 @@ import type { ImageDownload } from '@/utils/image-download-queue'
 const downloads = createImageDownloadQueue(4)
 type ImageVariant = 'original' | 'thumbnail' | 'preview'
 
-export function uploadWishImage(filePath: string, key: string) {
-  return request<WishImage>({
+export function uploadWishImage(
+  filePath: string,
+  key: string,
+  onUploadProgress?: (percent: number) => void,
+) {
+  return uploadMediaFile<WishImage>({
     url: '/wish-images',
-    method: 'POST',
     filePath,
     timeout: 120000,
+    onUploadProgress,
     header: { 'Idempotency-Key': key },
-    silent: true,
   })
 }
 // 仅请求自己配置的 API，避免将会话凭据附在任意返回地址上。
@@ -23,16 +27,18 @@ export function requestWishImage(
   id: string,
   wishId?: string,
   variant: ImageVariant = 'original',
+  revision?: string,
 ): ImageDownload {
   const epoch = session.getEpoch()
   const token = session.getToken()
   const query = [
     wishId ? `wish_id=${encodeURIComponent(wishId)}` : '',
     variant !== 'original' ? `variant=${variant}` : '',
+    revision ? `preview_revision=${encodeURIComponent(revision)}` : '',
   ]
     .filter(Boolean)
     .join('&')
-  return downloads.request(JSON.stringify([epoch, id, wishId, variant]), () => {
+  return downloads.request(JSON.stringify([epoch, id, wishId, variant, revision]), () => {
     let task: UniApp.DownloadTask | undefined
     const promise = new Promise<string>((resolve, reject) => {
       if (epoch !== session.getEpoch()) {
@@ -57,6 +63,16 @@ export function requestWishImage(
       })
     })
     return { promise, cancel: () => task?.abort() }
+  })
+}
+
+export function wishPreviewRevision(id: string, wishId?: string) {
+  const source = wishId ? `&wish_id=${encodeURIComponent(wishId)}` : ''
+  return request<{ revision: string }>({
+    url: `/wish-images/${encodeURIComponent(id)}?variant=preview&metadata=1${source}`,
+    header: { 'X-Wish-Identity-Version': '2' },
+    publicRead: !!wishId,
+    silent: true,
   })
 }
 

@@ -15,6 +15,7 @@ import {
   ownWishBody,
 } from '../src/utils/wish.ts'
 import type { WishResult } from '../src/types/wish.ts'
+import { loadRuntime } from './support/page-runtime.ts'
 
 const sample: WishResult = {
   id: 'synthetic-wish-a',
@@ -51,7 +52,11 @@ function stripImports(source: string) {
 async function setup() {
   const hooks: Record<string, () => void> = {}
   let epoch = 1
-  const config = reactive({ useMock: false, wishWritesReady: false })
+  const config = reactive({
+    useMock: false,
+    wishWritesReady: false,
+    apiBaseUrl: 'https://synthetic.invalid/api/v1',
+  })
   const policy = reactive({ wish: true })
   const user = reactive({
     isLoggedIn: true,
@@ -97,9 +102,25 @@ async function setup() {
   const api = await moduleFrom(
     `const request = globalThis.__wishRequest;\n${stripImports(readFileSync(new URL('../src/api/wishes.ts', import.meta.url), 'utf8'))}`,
   )
+  const draftStorage = new Map<string, unknown>()
+  const session = { getEpoch: () => epoch, getToken: () => 'synthetic-session' }
+  const drafts = await loadRuntime(
+    readFileSync(new URL('../src/composables/use-content-draft.ts', import.meta.url), 'utf8'),
+    {
+      config,
+      session,
+      storage: {
+        get: (key: string) => draftStorage.get(key),
+        set: (key: string, value: unknown) =>
+          draftStorage.set(key, JSON.parse(JSON.stringify(value))),
+        remove: (key: string) => draftStorage.delete(key),
+      },
+    },
+  )
   Object.assign(globalThis, {
     __wishPage: {
       ...api,
+      useContentDraft: drafts.useContentDraft,
       restoreHashtagOrigin: async () => {},
       config,
       useLoginRefresh: () => {},
@@ -112,7 +133,7 @@ async function setup() {
       useHiddenWishes: () => ({ hidden: reactive({ value: new Set<string>() }) }),
       canMeAction,
       canWishAction,
-      session: { getEpoch: () => epoch },
+      session,
       RequestError,
       contentSafetyMessage,
       categories,
@@ -133,9 +154,9 @@ async function setup() {
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const names =
-    'restoreHashtagOrigin, useLoginRefresh, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useContentPublishingPolicyStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
+    'restoreHashtagOrigin, useLoginRefresh, useContentDraft, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, getWish, config, useUserStore, useContentPublishingPolicyStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
   const page = await moduleFrom(
-    `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { own, load, search, items, edit, save, act, form, selectFormOption, error, editing, writing, rows, category, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking };`,
+    `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { own, load, search, items, edit, save, act, form, selectFormOption, error, editing, writing, rows, category, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking, draftMessage };`,
   )
   let query: Record<string, string> | undefined
   hooks.load = ((next: Record<string, string>) => {
@@ -178,6 +199,54 @@ async function settle() {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 const writes = (calls: Transport[]) => calls.filter((call) => call.method)
+
+test('未写完的心愿自动保存，返回编辑可恢复并一次提交', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  s.page.edit()
+  s.page.form.value.body = '尚未填写标题的心愿'
+  assert.match(s.page.draftMessage.value, /自动保存/)
+  s.page.cancelEdit()
+  s.page.edit()
+  assert.equal(s.page.form.value.body, '尚未填写标题的心愿')
+  assert.equal(writes(s.calls).length, 0)
+  s.page.form.value.title = '继续编辑的标题'
+  await s.page.save(true)
+  assert.deepEqual(
+    writes(s.calls).map((call) => call.url),
+    ['/wishes', `/wishes/${sample.id}/submit-review`],
+  )
+  s.page.edit()
+  assert.equal(s.page.form.value.body, '')
+})
+
+test('心愿本机草稿按账号恢复，送审响应丢失时复用原草稿与命令', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  s.page.edit()
+  s.page.form.value = { ...emptyWish(), title: '原账号标题', body: '原账号私有草稿' }
+  s.page.cancelEdit()
+  const owner = s.user.user.id
+  s.user.user.id = 'another-synthetic-owner'
+  s.page.edit()
+  assert.equal(s.page.form.value.body, '')
+  s.page.cancelEdit()
+  s.user.user.id = owner
+  s.page.edit()
+  assert.equal(s.page.form.value.body, '原账号私有草稿')
+  let submits = 0
+  s.setCommand(async (call) => {
+    if (call.url === '/wishes') return sample
+    if (++submits === 1) throw new s.RequestError(503)
+    return sample
+  })
+  await s.page.save(true)
+  assert.ok(s.page.pendingWrite.value)
+  await s.page.retryWrite()
+  const requested = writes(s.calls)
+  assert.equal(requested.filter((call) => call.url === '/wishes').length, 1)
+  assert.deepEqual(requested[1], requested[2])
+})
 
 test('允许列表确认免认证后的心愿草稿创建与送审', async () => {
   const s = await setup()

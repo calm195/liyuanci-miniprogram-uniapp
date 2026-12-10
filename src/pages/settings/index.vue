@@ -9,6 +9,7 @@ import ProfileIdentityCard from '@/components/ProfileIdentityCard.vue'
 import AppSheet from '@/components/AppSheet.vue'
 import WechatProfileSheet from '@/components/WechatProfileSheet.vue'
 import { deleteAvatar, maxAvatarBytes, uploadAvatar } from '@/api/avatar'
+import { imageUploadTooSmall, minImageUploadBytes } from '@/utils/image-upload'
 import { downloadRandomAvatar, drawRandomProfile } from '@/api/random-profile'
 import type { RandomProfile } from '@/api/random-profile'
 import { computed, ref, watch } from 'vue'
@@ -512,6 +513,7 @@ async function chooseAvatar() {
     if (!active() || !image?.tempFilePath) return
     if (!Number.isSafeInteger(image.size) || image.size < 1 || image.size > maxAvatarBytes)
       throw new Error('请选择不超过 2 MiB 的图片。')
+    if (image.size < minImageUploadBytes) throw new Error(imageUploadTooSmall)
     const result = await uni.getImageInfo({ src: image.tempFilePath })
     if (!active()) return
     if (!['jpeg', 'jpg', 'png'].includes((result.type || '').toLowerCase()))

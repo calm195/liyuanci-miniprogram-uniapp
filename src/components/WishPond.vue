@@ -3,6 +3,7 @@ import { editableArticle } from '@/utils/topic-editor'
 import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
 import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
 import { useLoginRefresh } from '@/composables/use-login'
+import { useContentDraft } from '@/composables/use-content-draft'
 import AppPage from '@/components/AppPage.vue'
 import FeedPageHero from '@/components/FeedPageHero.vue'
 import WishPreview from '@/components/WishPreview.vue'
@@ -58,13 +59,20 @@ const error = ref('')
 const editing = ref(false)
 const editingId = ref<string>()
 const editingWish = ref<WishResult | null>(null)
+const imageScanStates = computed(() =>
+  Object.fromEntries(
+    editingWish.value?.images?.map(({ id, scan_state }) => [id, scan_state]) ?? [],
+  ),
+)
 const writing = ref(false)
 const pendingWrite = ref<{
-  command: (key: string) => Promise<unknown>
+  command: (key: string, active: () => boolean) => Promise<unknown>
   key: string
   message: string
   epoch: number
   owner: string
+  commitsDraft: boolean
+  savedDraft?: string
 } | null>(null)
 const commandLocked = computed(() => writing.value || !!pendingWrite.value)
 const listEpoch = ref(-1)
@@ -116,6 +124,12 @@ function allowed(wish: WishResult, action: WishAction) {
   )
 }
 const form = ref(emptyWish())
+const localDraft = useContentDraft(
+  'wish',
+  () => (user.validated ? user.user?.id || '' : ''),
+  () => form.value,
+)
+const draftMessage = localDraft.message
 const identityEditor = ref<{
   prepare: () => Partial<WishInput>
   refresh: () => Promise<void>
@@ -202,6 +216,7 @@ function edit(wish?: WishResult) {
     error.value = '当前心愿不可编辑，请刷新后查看最新状态。'
     return
   }
+  localDraft.pause()
   editing.value = true
   editingWish.value = wish || null
   editingId.value = wish?.id
@@ -220,8 +235,11 @@ function edit(wish?: WishResult) {
           wish.own_content.identity_mode === 'semi' ? { ...wish.own_content.identity_tags } : {},
       }
     : emptyWish()
+  localDraft.open(wish?.id || '', wish?.version, (draft) => {
+    form.value = draft
+  })
 }
-async function save() {
+async function save(submit = false) {
   if (topicEditor.value?.finish() === false) return
   if (imagesBusy.value) {
     error.value = '请等待图片上传完成，或移除失败图片。'
@@ -253,19 +271,34 @@ async function save() {
         if (!result.confirm || !allowed(wish, 'putWishesIdContent')) return
       }
       const target = wish ? { ...wish } : null
-      await write(async (key) => {
-        if (target) await updateWish(target, input, false, key)
-        else await createWish(input, key)
-      })
+      let saved: WishResult | undefined
+      await write(
+        async (key, active) => {
+          saved ??= target
+            ? await updateWish(target, input, false, key)
+            : await createWish(input, key)
+          if (submit && active()) {
+            // 草稿落库后只续办提交。响应丢失时复用同一草稿编号和提交键。
+            localDraft.finish()
+            if (pendingWrite.value) pendingWrite.value.savedDraft = saved.id
+            await submitWishReview(saved, key + '-submit')
+          }
+        },
+        submit ? '已提交，审核通过后自动发布' : '草稿已保存',
+        true,
+      )
       return
     }
     store.save(input, editingId.value)
-    editing.value = false
+    localDraft.finish()
+    cancelEdit()
     own.value = true
-    form.value = emptyWish()
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : '保存失败'
   }
+}
+function submitEditor() {
+  return save(!config.useMock)
 }
 async function act(
   wish: WishResult,
@@ -309,7 +342,11 @@ async function act(
   }
 }
 // 未确认写入保留原目标、正文和幂等键，只由用户显式重试。
-async function write(command: (key: string) => Promise<unknown>, successMessage = '草稿已保存') {
+async function write(
+  command: (key: string, active: () => boolean) => Promise<unknown>,
+  successMessage = '草稿已保存',
+  commitsDraft = false,
+) {
   if (commandLocked.value) return
   pendingWrite.value = {
     command,
@@ -317,6 +354,7 @@ async function write(command: (key: string) => Promise<unknown>, successMessage 
     message: successMessage,
     epoch: session.getEpoch(),
     owner: user.user?.id || '',
+    commitsDraft,
   }
   await retryWrite(true)
 }
@@ -341,15 +379,26 @@ async function retryWrite(firstAttempt = false) {
   writing.value = true
   error.value = ''
   try {
-    await attempt.command(attempt.key)
+    await attempt.command(attempt.key, isCurrent)
     if (!isCurrent()) return
     pendingWrite.value = null
+    if (attempt.commitsDraft) localDraft.finish()
     uni.$emit?.('app:notice', { message: attempt.message, kind: 'success' })
     cancelEdit()
     own.value = true
     await load()
   } catch (failure) {
     if (!isCurrent()) return
+    const status = failure instanceof RequestError ? failure.statusCode || failure.code : 0
+    if (attempt.savedDraft && status >= 400 && status < 500 && ![408, 429].includes(status)) {
+      pendingWrite.value = null
+      cancelEdit()
+      own.value = true
+      await load()
+      if (visible.value && epoch === session.getEpoch() && writeId === writeGeneration)
+        error.value = '草稿已存入草稿箱，请核对状态后重新提交。'
+      return
+    }
     if (failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED') {
       if (firstAttempt) pendingWrite.value = null
       await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
@@ -371,7 +420,6 @@ async function retryWrite(firstAttempt = false) {
       error.value = safetyMessage
       return
     }
-    const status = failure instanceof RequestError ? failure.statusCode || failure.code : 0
     if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
       pendingWrite.value = null
       if (editing.value && (status === 400 || status === 422)) {
@@ -410,6 +458,7 @@ function selectFormOption(
   }
 }
 function cancelEdit() {
+  localDraft.pause()
   editing.value = false
   editingWish.value = null
   editingId.value = undefined
@@ -431,6 +480,7 @@ function selectFilter(
   return load()
 }
 function clearProjection() {
+  localDraft.pause()
   generation++
   writeGeneration++
   listEpoch.value = -1
@@ -652,6 +702,7 @@ useLoginRefresh(() => load())
       </EditorHashtagPreview>
       <WishImageEditor
         :model-value="form.image_ids ?? []"
+        :scan-states="imageScanStates"
         :disabled="commandLocked || wishNeedsVerification"
         @update:model-value="form.image_ids = $event"
         @busy="imagesBusy = $event"
@@ -723,16 +774,26 @@ useLoginRefresh(() => load())
         class="ui-button ui-button-primary"
         :disabled="commandLocked || imagesBusy || (!config.useMock && !config.wishWritesReady)"
         :loading="isPageActionPending('pages-wishes-index-button-3')"
-        @click="runPageAction(() => save(), 'pages-wishes-index-button-3')"
+        @click="runPageAction(submitEditor, 'pages-wishes-index-button-3')"
       >
-        {{ config.useMock ? '保存合成草稿' : '保存草稿' }}</button
+        {{ config.useMock ? '保存合成草稿' : '提交审核' }}</button
       ><button
+        v-if="!config.useMock && !wishNeedsVerification"
+        class="ui-button"
+        :disabled="commandLocked || imagesBusy || !config.wishWritesReady"
+        :loading="isPageActionPending('wish-save-cloud-draft')"
+        @click="runPageAction(() => save(), 'wish-save-cloud-draft')"
+      >
+        存入草稿箱
+      </button>
+      <text v-if="draftMessage" class="ui-meta">{{ draftMessage }}</text>
+      <button
         class="ui-button"
         :disabled="commandLocked"
         :loading="isPageActionPending('pages-wishes-index-button-4')"
         @click="runPageAction(() => cancelEdit(), 'pages-wishes-index-button-4')"
       >
-        取消
+        返回
       </button>
     </view>
 
