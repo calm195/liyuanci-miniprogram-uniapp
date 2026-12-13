@@ -132,7 +132,11 @@ useLoginRefresh(() => load())
       ><navigator v-if="item.available" class="ui-link" :url="destination(item)"
         ><text class="ui-section-title">{{ item.content?.title || '查看收藏内容' }}</text
         ><text class="ui-copy">{{ item.content?.excerpt }}</text></navigator
-      ><text v-else class="ui-copy">内容已不可查看</text
+      ><template v-else-if="item.kind === 'wish' && item.content?.title">
+        <text class="ui-section-title">{{ item.content.title }}</text>
+        <text class="ui-copy">内容暂时不可见</text>
+      </template>
+      <text v-else class="ui-copy">内容已不可查看</text
       ><FavoriteButton
         :kind="item.kind"
         :target-id="item.target_id"

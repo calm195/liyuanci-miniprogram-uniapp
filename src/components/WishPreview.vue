@@ -19,11 +19,14 @@ const props = defineProps<{
   wish: WishResult
   own?: boolean
   compact?: boolean
+  readOnly?: boolean
   topicFeed?: boolean
   range?: number
 }>()
 function openWish() {
-  uni.navigateTo({ url: `/pages/wish-detail/index?id=${encodeURIComponent(props.wish.id)}` })
+  uni.navigateTo({
+    url: `/pages/wish-detail/index?id=${encodeURIComponent(props.wish.id)}${props.own ? '&manage=1' : ''}`,
+  })
 }
 const emit = defineEmits<{ supportChange: [] }>()
 const body = computed(() => (props.own ? ownWishBody(props.wish) : publicWishBody(props.wish)))
@@ -43,9 +46,10 @@ const contentNotice = computed(() =>
 )
 const showToolbar = computed(
   () =>
-    (props.wish.current_state === 'published' && !!content.value) ||
-    (props.wish.public?.application_count ?? props.wish.application_count) !== undefined ||
-    (props.wish.public?.view_count ?? props.wish.view_count) !== undefined,
+    !props.wish.hidden &&
+    ((props.wish.current_state === 'published' && !!content.value) ||
+      (props.wish.public?.application_count ?? props.wish.application_count) !== undefined ||
+      (props.wish.public?.view_count ?? props.wish.view_count) !== undefined),
 )
 const author = computed(() =>
   props.own
@@ -84,6 +88,7 @@ const author = computed(() =>
           :value="(publicFeed ? article.title : content.title) || '未命名心愿'"
           :active="!own && !topicFeed"
           origin="wish"
+          :content-id="wish.id"
           :range="range"
       /></view>
       <IdentityTags
@@ -95,6 +100,7 @@ const author = computed(() =>
           :value="displayedBody"
           :active="!own && !topicFeed"
           origin="wish"
+          :content-id="wish.id"
           :range="range"
       /></view>
     </view>
@@ -135,12 +141,20 @@ const author = computed(() =>
     </view>
     <ContentToolbar v-if="showToolbar">
       <WishSupportButton
-        v-if="wish.current_state === 'published' && wish.public?.support_count !== undefined"
+        v-if="
+          !readOnly &&
+          wish.current_state === 'published' &&
+          wish.public?.support_count !== undefined
+        "
         :wish-id="wish.id"
         :count="wish.public.support_count"
         :supported="wish.public.supported === true"
         @change="emit('supportChange')"
       />
+      <view v-else-if="readOnly && wish.public?.support_count !== undefined" class="content-action">
+        <AppIcon name="thumb-up" :size="30" />
+        <text class="preview-action-text">赞 {{ wish.public.support_count }}</text>
+      </view>
       <navigator
         v-if="wish.current_state === 'published' && content"
         class="content-action"

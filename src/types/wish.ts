@@ -69,6 +69,8 @@ export interface WishSupport {
   supported: boolean
 }
 export interface WishResult {
+  hidden?: boolean
+  limited_revision?: boolean
   author_unverified?: boolean
   story_topics?: string[]
   inherited_topics?: string[]

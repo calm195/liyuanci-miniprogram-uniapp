@@ -148,14 +148,9 @@ async function toggle(chosen?: boolean) {
   color: var(--theme-brand);
 }
 .wish-support.detail {
-  border-radius: 12rpx;
   padding: 4rpx 8rpx;
   min-height: 44px;
-  font-size: 24rpx;
   white-space: nowrap;
-}
-.wish-support.detail.supported {
-  background: var(--theme-peach);
 }
 .wish-support::after {
   border: 0;

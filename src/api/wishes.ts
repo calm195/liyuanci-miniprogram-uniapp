@@ -14,6 +14,43 @@ export const getWish = (id: string, trackView = false, silent = false) =>
     silent,
   })
 
+export function publicWishCard(content: WishPublicContent): WishResult {
+  return {
+    id: content.id,
+    version: 0,
+    current_state: 'published',
+    allowed_actions: [],
+    public: content,
+  }
+}
+
+// 广场复核要求与列表同一公开投影。会话失效后由广场恢复游客首批。
+export async function recheckPublicWishCard(id: string) {
+  const card = await request<(WishResult & { projection?: string }) | null>({
+    url: `/wishes/${encodeURIComponent(id)}?projection=plaza`,
+    silent: true,
+  })
+  if (
+    card?.projection !== 'plaza' ||
+    card.id !== id ||
+    card.current_state !== 'published' ||
+    card.public?.id !== id ||
+    typeof card.public.body !== 'string' ||
+    !card.public.body ||
+    !Number.isSafeInteger(card.public.support_count) ||
+    typeof card.public.supported !== 'boolean'
+  ) {
+    throw new Error('暂时无法确认公开心愿卡片')
+  }
+  return publicWishCard(card.public)
+}
+
+export const getOwnWish = (id: string) =>
+  request<WishResult>({
+    url: `/me/wishes/${encodeURIComponent(id)}`,
+    silent: true,
+  })
+
 // 分享只读取公开投影，避免作者或参与者会话返回自己的私有内容。
 export const getPublicWish = (id: string, trackView = false) =>
   request<WishResult>({
@@ -51,7 +88,7 @@ function query(filters: WishFilters) {
     .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
     .join('&')
 }
-export async function listWishes(own: boolean, filters: WishFilters) {
+export async function listWishes(own: boolean, filters: WishFilters, retryAsGuest = true) {
   const search = query(
     own
       ? { state: filters.state, cursor: filters.cursor, limit: filters.limit }
@@ -67,18 +104,13 @@ export async function listWishes(own: boolean, filters: WishFilters) {
   if (own) return request<WishPage>({ url: `/me/wishes${search ? '?' + search : ''}` })
   const page = await request<{ items: WishPublicContent[]; next_cursor: string | null }>({
     url: `/wishes${search ? '?' + search : ''}`,
-    publicRead: true,
+    publicRead: retryAsGuest,
+    ...(retryAsGuest ? {} : { silent: true }),
   })
   // 公开接口返回正文投影；转换仅供卡片展示，不赋予任何本人写入动作。
   return {
     ...page,
-    items: page.items.map((content): WishResult => ({
-      id: content.id,
-      version: 0,
-      current_state: 'published',
-      allowed_actions: [],
-      public: content,
-    })),
+    items: page.items.map(publicWishCard),
   }
 }
 export function createWish(input: WishInput, key: string) {

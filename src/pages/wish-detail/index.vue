@@ -16,6 +16,8 @@ import ContentStats from '@/components/ContentStats.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import WishImages from '@/components/WishImages.vue'
 import WishComments from '@/components/WishComments.vue'
+import { useWishCommentCommands } from '@/stores/wish-comment-commands'
+import { discardCommentLocation } from '@/composables/use-comment-location'
 import { useContentView } from '@/composables/use-content-view'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
@@ -34,7 +36,7 @@ import { useWishStore } from '@/stores/wishes'
 import { useActionRecoveryStore } from '@/stores/action-recovery'
 import type { WishActionRecovery } from '@/stores/action-recovery'
 import WishSupportButton from '@/components/WishSupportButton.vue'
-import { getWish, getPublicWish, changeWishState } from '@/api/wishes'
+import { getOwnWish, getWish, getPublicWish, changeWishState } from '@/api/wishes'
 import type { WishLifecycleAction } from '@/api/wishes'
 import type { WishPublicContent, WishResult } from '@/types/wish'
 import { categories, campuses, rewards } from '@/types/wish'
@@ -65,8 +67,14 @@ const menuOpen = ref(false)
 const shareOpen = ref(false)
 const demo = useWishStore()
 const id = ref('')
+const commentRecovery = useWishCommentCommands()
+function discardComments(target: string) {
+  commentRecovery.remove(target)
+  discardCommentLocation('wish', target)
+}
 const reference = ref<string>()
 const sharedEntry = ref(false)
+const manage = ref(false)
 const publicShare = ref<WishPublicContent | null>(null)
 const wish = ref<WishResult | null>(null)
 const busy = ref(false)
@@ -129,7 +137,7 @@ const currentWish = computed(() => {
 })
 const publicContent = computed(() => {
   const value = currentWish.value
-  if (!value || value.privacy_review_required) return null
+  if (!value || value.privacy_review_required || value.hidden) return null
   if (value.current_state !== 'published') return value.participant ?? null
   if (value === publicSnapshot.value) return value.public ?? null
   const projection = publicShare.value
@@ -400,11 +408,15 @@ async function load() {
     const result =
       config.useMock && !sharedEntry.value
         ? demo.demoWishes.find((item) => item.id === targetId)
-        : await (sharedEntry.value ? getPublicWish(targetId) : getWish(targetId, false, true))
+        : await (sharedEntry.value
+            ? getPublicWish(targetId)
+            : manage.value
+              ? getOwnWish(targetId)
+              : getWish(targetId, false, true))
     if (!isCurrent()) return
     if (result?.id !== targetId) throw new Error('心愿不存在或当前不可查看。')
     let projection =
-      result.current_state === 'published' && !result.privacy_review_required
+      result.current_state === 'published' && !result.privacy_review_required && !result.hidden
         ? result.public
         : undefined
     if (
@@ -412,6 +424,7 @@ async function load() {
       !projection &&
       !sharedEntry.value &&
       result.own_content &&
+      !result.hidden &&
       result.current_state === 'published' &&
       !result.privacy_review_required
     ) {
@@ -457,6 +470,7 @@ async function load() {
     if (scoped && owner && user.validated && owner === user.user?.id)
       saveSharedViewer(scoped, owner, epoch)
     publicShare.value = projection ?? null
+    if (!projection) discardComments(targetId)
     publicSnapshot.value = projection ? publicResult(result, projection) : null
     wish.value = sharedEntry.value ? publicSnapshot.value : result
     snapshotEpoch.value = epoch
@@ -468,9 +482,10 @@ async function load() {
     clearProjection()
     shareOpen.value = false
     const status = failure instanceof RequestError ? failure.statusCode : 0
+    if ([401, 403, 404, 410].includes(status)) discardComments(targetId)
     unavailable.value =
       status === 401 || status === 403 || status === 404 || !(failure instanceof RequestError)
-    error.value = unavailable.value ? '该心愿暂不可查看。' : '详情读取失败，请刷新后重试。'
+    error.value = unavailable.value ? '内容暂时不可见。' : '详情读取失败，请刷新后重试。'
   } finally {
     if (visible && current === generation) busy.value = false
   }
@@ -840,6 +855,7 @@ onLoad((query) => {
   readScrollTop = 0
   reference.value = shareReference(query)
   sharedEntry.value = reference.value !== undefined || query?.shared === '1'
+  manage.value = !sharedEntry.value && query?.manage === '1'
   id.value = typeof query?.id === 'string' ? query.id : ''
   commentsRequested.value = query?.section === 'comments'
 })
@@ -916,7 +932,9 @@ onPullDownRefresh(async () => {
                 v-if="currentWish.author_unverified || publicContent?.author_unverified"
               />
               <text class="content-text wish-status">{{
-                wishStateLabels[currentWish.current_state] || '未知状态'
+                currentWish.hidden
+                  ? '运营已隐藏'
+                  : wishStateLabels[currentWish.current_state] || '未知状态'
               }}</text>
             </view>
           </view>
@@ -925,7 +943,11 @@ onPullDownRefresh(async () => {
             article.body
           }}</view>
           <DetailTopics :tags="article.tags" :active="linkTags" />
-          <WishImages v-if="detailImages.length" :images="detailImages" :wish-id="currentWish.id" />
+          <WishImages
+            v-if="detailImages.length"
+            :images="detailImages"
+            :wish-id="currentWish.hidden && manage ? undefined : currentWish.id"
+          />
           <view v-if="articleMeta.length" class="article-meta">
             <text v-for="(label, index) in articleMeta" :key="index" class="content-text">{{
               label
@@ -942,7 +964,7 @@ onPullDownRefresh(async () => {
 
           <text v-if="publicNotice" class="content-text">{{ publicNotice }}</text>
           <text v-if="currentWish.expires_at" class="content-text detail-time"
-            >截止时间（北京时间）{{ displayTime(currentWish.expires_at) }}</text
+            >截止时间 {{ displayTime(currentWish.expires_at) }}</text
           >
           <view
             v-if="
@@ -1195,9 +1217,7 @@ onPullDownRefresh(async () => {
       </view>
       <AppNotice :message="notice" kind="info" />
       <AppNotice :message="actionError" kind="error" />
-      <text v-if="unavailable && !pendingAction" class="content-text notice"
-        >该心愿暂不可查看。</text
-      >
+      <text v-if="unavailable && !pendingAction" class="content-text notice">内容暂时不可见。</text>
       <AppNotice v-else :message="error" :kind="pendingAction ? 'uncertain' : 'error'" />
       <button
         v-if="pendingAction"

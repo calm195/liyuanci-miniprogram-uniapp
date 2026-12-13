@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive, watchEffect } from 'vue'
+import { createPinia, defineStore } from 'pinia'
 import ts from 'typescript'
 import { canWishAction } from '../src/utils/actions.ts'
 import { canApplyToWish } from '../src/utils/application.ts'
@@ -71,6 +72,15 @@ async function setup(
   let token = 'synthetic-token'
   const session = { getEpoch: () => epoch, getToken: () => token }
   const recovery = existingRecovery ?? (await actionRecoveryStore(user, session))
+  const commandModule = await loadRuntime(
+    readFileSync(new URL('../src/stores/wish-comment-commands.ts', import.meta.url), 'utf8'),
+    { defineStore, useUserStore: () => user, session },
+  )
+  const commentRecovery = commandModule.useWishCommentCommands(createPinia())
+  const locations = await loadRuntime(
+    readFileSync(new URL('../src/composables/use-comment-location.ts', import.meta.url), 'utf8'),
+    { session },
+  )
   let row = structuredClone(initial)
   const pages: string[] = []
   let continueLogin: (() => void | Promise<void>) | undefined
@@ -143,6 +153,8 @@ async function setup(
   Object.assign(globalThis, {
     __detail: {
       ...api,
+      useWishCommentCommands: () => commentRecovery,
+      discardCommentLocation: locations.discardCommentLocation,
       useLogin: () => ({
         requestLogin: (after: () => void | Promise<void>) => {
           continueLogin = after
@@ -224,7 +236,7 @@ async function setup(
   const commentsRef = /<WishComments\b[^>]*\bref="(\w+)"/u.exec(file)?.[1]
   const source = file.split('<script setup lang="ts">')[1]!.split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedContentBackStack, sharedContentPath, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
+    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, useWishCommentCommands, discardCommentLocation, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedContentBackStack, sharedContentPath, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
       `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }`,
   )
   hooks.load!(query)
@@ -432,7 +444,7 @@ test('微信卡片和扫码回流只读取公开投影，非法扫码参数不�
 
   const invalid = await setup({ scene: 'wrong', id: sample.id })
   assert.equal(invalid.calls.length, 0)
-  assert.match(invalid.page.error.value, /该心愿暂不可查看/)
+  assert.match(invalid.page.error.value, /内容暂时不可见/)
 })
 
 const actionableWish: WishResult = {
@@ -457,7 +469,7 @@ test('分享心愿二次读取被拒绝时收起已展示的正文、应愿和�
     assert.equal(s.page.sharedActions.value, false)
     assert.equal(s.page.shareOpen.value, false)
     assert.equal(s.shareHooks.friend!(), null)
-    assert.match(s.page.error.value, /该心愿暂不可查看/)
+    assert.match(s.page.error.value, /内容暂时不可见/)
   }
 })
 
@@ -754,7 +766,7 @@ test('认证回跳后复核心愿权限，下架时不进入应愿流程', async
   s.hooks.show!()
   for (let i = 0; i < 20; i++) await Promise.resolve()
   assert.deepEqual(s.pages, [])
-  assert.match(s.page.error.value, /该心愿暂不可查看/)
+  assert.match(s.page.error.value, /内容暂时不可见/)
 })
 
 test('认证期间切换账号时丢弃原账号的操作意图', async () => {

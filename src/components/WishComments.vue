@@ -24,6 +24,8 @@ import { contentSafetyMessage } from '@/utils/content-safety'
 import { session } from '@/utils/session'
 import { useUserStore } from '@/stores/user'
 import { useLogin } from '@/composables/use-login'
+import { mergeLocated, useCommentLocation } from '@/composables/use-comment-location'
+import { mergePublicComments } from '@/utils/comment-order'
 const props = defineProps<{
   wishId: string
   version: number
@@ -42,13 +44,24 @@ const { requestLogin } = useLogin()
 const readComments = (options?: Parameters<typeof listWishComments>[1]) =>
   listWishComments(props.wishId, options, !!props.browseOnly)
 const recovery = useWishCommentCommands()
+const location = useCommentLocation<WishComment>(
+  'wish',
+  () => props.wishId,
+  () => props.contentVersion,
+)
+const { highlighted } = location
 const roots = ref<WishComment[]>([])
 const supplements = ref<WishComment[]>([])
 const own = ref<WishComment[]>([])
 const rootCursor = ref<string | null>(null)
 const supplementCursor = ref<string | null>(null)
 const ownCursor = ref<string | null>(null)
-const replies = ref<Record<string, { items: WishComment[]; cursor: string | null }>>({})
+const replies = ref<
+  Record<
+    string,
+    { items: WishComment[]; cursor: string | null; before?: boolean; after?: string | null }
+  >
+>({})
 const expandedReplies = ref<Record<string, boolean>>({})
 const busy = ref(false)
 const writing = ref(false)
@@ -90,6 +103,7 @@ function revokeOnDenied(failure: unknown) {
   const status = (failure as { statusCode?: number }).statusCode
   if (![401, 403, 404, 409].includes(status ?? 0)) return false
   recovery.remove(props.wishId)
+  location.clear()
   clear()
   error.value = '当前评论访问权限已变化，请刷新后核对。'
   return true
@@ -161,6 +175,7 @@ const locked = computed(() => writing.value || !!pending.value || !!pendingContr
 function statusLabel(status: string) {
   const labels: Record<string, string> = {
     published: '已公开',
+    pending_scan: '安全扫描中',
     pending_review: '审核中',
     scanning: '扫描中',
     review_pending: '审核中',
@@ -206,6 +221,20 @@ async function load() {
     ownCursor.value = results[2].next_cursor
     replies.value = {}
     expandedReplies.value = {}
+    if (!props.browseOnly)
+      await location.locate(active, (window) => {
+        const list = window.section === 'supplements' ? supplements : roots
+        list.value = mergePublicComments(list.value, [window.root], (item) => item.published_at)
+        if (window.replies?.length) {
+          expandedReplies.value[window.root_id] = true
+          replies.value[window.root_id] = {
+            items: window.replies,
+            cursor: window.replies_before_cursor || window.replies_after_cursor || null,
+            before: !!window.replies_before_cursor,
+            after: window.replies_before_cursor ? window.replies_after_cursor : undefined,
+          }
+        }
+      })
   } catch (failure) {
     if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取，请重试。')
   } finally {
@@ -233,10 +262,10 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
     if (!active()) return
     if (result.next_cursor === cursor) throw new Error('分页已变化')
     const list = section === 'comment' ? roots : section === 'own' ? own : supplements
-    list.value = [
-      ...list.value,
-      ...result.items.filter((item) => !list.value.some((old) => old.id === item.id)),
-    ]
+    list.value =
+      section === 'own'
+        ? mergeLocated(list.value, result.items)
+        : mergePublicComments(list.value, result.items, (item) => item.published_at)
     if (section === 'comment') rootCursor.value = result.next_cursor
     else if (section === 'own') ownCursor.value = result.next_cursor
     else supplementCursor.value = result.next_cursor
@@ -263,11 +292,12 @@ async function expand(root: WishComment) {
     if (!active()) return
     if (previous?.cursor && result.next_cursor === previous.cursor) throw new Error('分页已变化')
     replies.value[root.id] = {
-      items: [
-        ...(previous?.items ?? []),
-        ...result.items.filter((item) => !previous?.items.some((old) => old.id === item.id)),
-      ],
-      cursor: result.next_cursor,
+      items: previous?.before
+        ? mergeLocated(result.items, previous.items)
+        : mergeLocated(previous?.items ?? [], result.items),
+      cursor: result.next_cursor ?? previous?.after ?? null,
+      before: !!(previous?.before && result.next_cursor),
+      after: previous?.before && result.next_cursor ? previous.after : undefined,
     }
   } catch (failure) {
     if (active() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败，请重试。')
@@ -371,6 +401,8 @@ async function submit() {
     rememberCommand()
     writing.value = false
     cancel()
+    uni.hideKeyboard?.()
+    location.remember(result.id)
     uni.$emit('app:notice', { message: '已提交评论，审核通过后公开', kind: 'success' })
     await load()
   } catch (failure) {
@@ -547,11 +579,14 @@ defineExpose({ prepareRefresh })
       ><CommentThread
         v-for="item in supplements"
         :key="item.id"
+        :comment-id="item.id"
+        :highlighted="highlighted === item.id"
         :label="label(item)"
         :author-unverified="item.author_unverified"
         :body="item.body"
         author
         :time="item.published_at"
+        @revealed="location.revealed"
       /><button v-if="supplementCursor" :disabled="busy" @click="more('author_supplement')">
         {{ failedRead === 'author_supplement' ? '重试加载更多补充' : '更多补充' }}</button
       ><button v-if="owner && canWrite" :disabled="locked" @click="prepareSupplement">
@@ -560,11 +595,14 @@ defineExpose({ prepareRefresh })
     ><CommentThread
       v-for="item in roots"
       :key="item.id"
+      :comment-id="item.id"
+      :highlighted="highlighted === item.id"
       :label="label(item)"
       :author-unverified="item.author_unverified"
       :body="item.body"
       :author="isAuthor(item)"
       :time="item.published_at"
+      @revealed="location.revealed"
       ><template #actions>
         <CommentActionBar
           :can-reply="!!(canWrite && item.body && item.status !== 'withdrawn')"
@@ -588,12 +626,15 @@ defineExpose({ prepareRefresh })
           v-for="child in replies[item.id]?.items ?? []"
           :key="child.id"
           nested
+          :comment-id="child.id"
+          :highlighted="highlighted === child.id"
           :label="label(child)"
           :author-unverified="child.author_unverified"
           :body="child.body"
           :author="isAuthor(child)"
           :time="child.published_at"
           :reply-to="child.reply_to_label"
+          @revealed="location.revealed"
           ><template #actions>
             <CommentActionBar
               :can-reply="!!(canWrite && child.body && child.status !== 'withdrawn')"
