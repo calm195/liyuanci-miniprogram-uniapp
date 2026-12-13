@@ -9,6 +9,22 @@
       }
     },
     {
+      "path": "pages/events/detail",
+      "style": { "navigationBarTitleText": "活动征集", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/events/mine",
+      "style": { "navigationBarTitleText": "我的投稿", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/events/receipt",
+      "style": { "navigationBarTitleText": "投稿回执", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/events/external",
+      "style": { "navigationBarTitleText": "外部征集" }
+    },
+    {
       "path": "pages/hashtags/index",
       "style": { "navigationBarTitleText": "话题", "enablePullDownRefresh": true }
     },

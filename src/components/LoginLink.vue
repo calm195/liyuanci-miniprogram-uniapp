@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useLogin } from '@/composables/use-login'
 import { mainNavigation, openMainPage } from '@/utils/navigation'
-const props = defineProps<{ target?: string }>()
+defineOptions({ options: { virtualHost: true, styleIsolation: 'apply-shared' } })
+const props = defineProps<{ target?: string; primary?: boolean }>()
 const emit = defineEmits<{ success: [] }>()
 const { requestLogin } = useLogin()
 function open() {
@@ -24,7 +25,7 @@ function open() {
 </script>
 <template>
   <button
-    class="login-link"
+    :class="primary ? 'ui-button ui-button-primary' : 'login-link'"
     :loading="isPageActionPending('login-link-open')"
     @click="runPageAction(open, 'login-link-open')"
   >
