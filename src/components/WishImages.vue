@@ -17,6 +17,7 @@ const props = defineProps<{
   wishId?: string
   compact?: boolean
   whisperPost?: WhisperImagePost
+  privateWhisper?: boolean
   anonymous?: boolean
 }>()
 const paths = ref<{ id: string; path: string }[]>([])
@@ -40,7 +41,7 @@ let observation = 0
 let observer: ReturnType<typeof uni.createIntersectionObserver> | undefined
 
 function download(id: string, variant: 'original' | 'thumbnail' | 'preview', revision?: string) {
-  return props.whisperPost
+  return props.whisperPost || props.privateWhisper
     ? requestWhisperImage(id, props.whisperPost, variant, props.anonymous, revision)
     : requestWishImage(id, props.wishId, variant === 'original' ? undefined : variant, revision)
 }
@@ -114,6 +115,7 @@ watch(
     () => props.compact,
     () => props.whisperPost?.id,
     () => props.whisperPost?.version,
+    () => props.privateWhisper,
     () => props.anonymous,
     () => session.getEpoch(),
   ],
@@ -171,9 +173,10 @@ async function loadSlide(index: number) {
     const cached = previewFiles.get(item.id)
     let revision: string | undefined
     try {
-      const result = props.whisperPost
-        ? await whisperPreviewRevision(item.id, props.whisperPost, props.anonymous)
-        : await wishPreviewRevision(item.id, props.wishId)
+      const result =
+        props.whisperPost || props.privateWhisper
+          ? await whisperPreviewRevision(item.id, props.whisperPost, props.anonymous)
+          : await wishPreviewRevision(item.id, props.wishId)
       if (/^[a-f0-9]{64}$/.test(result?.revision)) revision = result.revision
     } catch (failure) {
       if (current !== previewGeneration) return

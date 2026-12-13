@@ -6,12 +6,14 @@ import CommentActionBar from '@/components/CommentActionBar.vue'
 import CommentReplies from '@/components/CommentReplies.vue'
 import WhisperCommentEditor from '@/components/WhisperCommentEditor.vue'
 import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
+import { mergeLocated, type CommentWindow } from '@/composables/use-comment-location'
 import { callWhisper } from '@/api/whispers'
 import type { PublicComment, PublicPost } from '@/types/whispers'
 import { session } from '@/utils/session'
 const props = defineProps<{
   post: PublicPost
   root: PublicComment
+  location?: CommentWindow<PublicComment>
   reportUrl?: string
   canBlock?: boolean
   canWrite: boolean
@@ -19,10 +21,15 @@ const props = defineProps<{
   blockLoading?: boolean
   editor?: ReturnType<typeof useWhisperCommentEditor>
 }>()
-const emit = defineEmits<{ reply: [rootId: string, replyId: string]; block: [] }>()
+const emit = defineEmits<{
+  reply: [rootId: string, replyId: string]
+  block: []
+  revealed: [id: string]
+}>()
 const items = ref<PublicComment[]>([])
 const cursor = ref<string | null>(null)
 const loaded = ref(false)
+let olderCursor: string | null = null
 const repliesExpanded = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -32,6 +39,7 @@ function clear() {
   generation++
   items.value = []
   cursor.value = null
+  olderCursor = null
   loaded.value = false
   repliesExpanded.value = false
   busy.value = false
@@ -41,6 +49,18 @@ watch(
   () => [props.root.id, props.post.content_version, props.post.comments_epoch, session.getEpoch()],
   clear,
   { flush: 'sync' },
+)
+watch(
+  () => props.location,
+  (selection) => {
+    if (!selection?.replies?.length) return
+    items.value = mergeLocated(items.value, selection.replies)
+    olderCursor = selection.replies_before_cursor || null
+    cursor.value = olderCursor || selection.replies_after_cursor || null
+    repliesExpanded.value = true
+    loaded.value = true
+  },
+  { immediate: true },
 )
 onUnmounted(clear)
 onUnmounted(() => {
@@ -153,11 +173,13 @@ async function load() {
       (previous && result.next_cursor === previous)
     )
       throw Object.assign(new Error('回复上下文已变化'), { statusCode: 409 })
-    items.value = [
-      ...items.value,
-      ...result.items.filter((item) => !items.value.some((old) => old.id === item.id)),
-    ]
-    cursor.value = result.next_cursor
+    items.value = olderCursor
+      ? mergeLocated(result.items, items.value)
+      : mergeLocated(items.value, result.items)
+    if (olderCursor) {
+      olderCursor = result.next_cursor
+      cursor.value = olderCursor || props.location?.replies_after_cursor || null
+    } else cursor.value = result.next_cursor
     loaded.value = true
     error.value = ''
   } catch (failure) {
@@ -201,6 +223,8 @@ async function load() {
         v-for="item in items"
         :key="item.id"
         nested
+        :comment-id="item.id"
+        :highlighted="location?.target_id === item.id"
         :label="item.identity.label"
         :body="item.body"
         :content-notice="item.notice_text"
@@ -209,6 +233,7 @@ async function load() {
         :reply-to="item.reply_to_label"
         :time="item.published_at"
         :tags="item.identity.tags"
+        @revealed="emit('revealed', $event)"
         ><template #actions>
           <CommentActionBar
             :can-reply="!!canReply(item)"

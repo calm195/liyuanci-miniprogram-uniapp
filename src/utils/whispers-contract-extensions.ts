@@ -30,6 +30,7 @@ for (const name of ['OwnerPost', 'PublicPost']) {
     ...baseSchemas[name],
     properties: {
       ...baseSchemas[name]?.properties,
+      ...(name === 'OwnerPost' ? { hidden: { type: 'boolean' } } : {}),
       images: {
         type: 'array',
         maxItems: 3,

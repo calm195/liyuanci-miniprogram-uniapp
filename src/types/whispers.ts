@@ -170,6 +170,7 @@ export type OwnerComment = {
 export type OwnerCommentPage = { items: OwnerComment[]; next_cursor: string | null }
 export type WhisperImage = { id: string; url: string; position: number; scan_state: string }
 export type OwnerPost = {
+  hidden?: boolean
   author_unverified?: boolean
   images?: WhisperImage[]
   topics?: string[]

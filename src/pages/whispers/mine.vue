@@ -53,7 +53,7 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="我的心事" />
+    <PageHeading title="我的悄悄话" />
     <view class="whisper-mine-list">
       <view v-for="post in posts" :key="post.id" class="whisper-mine-card">
         <navigator
@@ -63,28 +63,28 @@ useLoginRefresh(() => load())
           :url="`/pages/whispers/detail?id=${encodeURIComponent(post.id)}&manage=1`"
         >
           <WhisperContent v-if="post.title || post.body" :content="post" preview />
-          <text v-else class="whisper-mine-state">这条心事暂时无法查看</text>
+          <text v-else class="whisper-mine-state">这条悄悄话暂时无法查看</text>
           <view class="whisper-mine-meta">
-            <text>{{ whisperStates[post.status] }}</text
-            ><text>查看心事 ›</text>
+            <text>{{ post.hidden ? '运营已隐藏' : whisperStates[post.status] }}</text
+            ><text>查看悄悄话 ›</text>
           </view>
         </navigator>
         <template v-else>
           <text class="whisper-mine-state">{{ whisperStates[post.status] }}</text>
-          <text class="whisper-mine-meta">这条心事暂时无法查看。</text>
+          <text class="whisper-mine-meta">这条悄悄话暂时无法查看。</text>
         </template>
         <text v-if="post.review_result?.decision === 'rejected'" class="ui-copy"
           >你发布的内容含有违规信息</text
         >
       </view>
       <view v-if="!posts.length && !user.isLoggedIn" class="whisper-mine-card">
-        <LoginLink class="ui-link">登录后查看我的心事</LoginLink>
+        <LoginLink class="ui-link">登录后查看我的悄悄话</LoginLink>
       </view>
       <view v-else-if="busy && !posts.length" class="whisper-mine-card">
-        <text class="whisper-mine-meta">正在加载我的心事…</text>
+        <text class="whisper-mine-meta">正在加载我的悄悄话…</text>
       </view>
       <view v-else-if="ready && !posts.length && !error" class="whisper-mine-card empty-state">
-        <text class="whisper-mine-meta">还没有心事。</text>
+        <text class="whisper-mine-meta">还没有悄悄话。</text>
       </view>
       <button
         v-if="cursor"
@@ -106,7 +106,7 @@ useLoginRefresh(() => load())
         重新读取
       </button>
       <navigator url="/pages/whispers/editor" class="ui-button ui-button-primary">
-        ＋ 写心事
+        ＋ 写悄悄话
       </navigator>
     </view>
   </AppPage>

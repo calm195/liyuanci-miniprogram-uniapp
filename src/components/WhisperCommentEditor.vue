@@ -32,7 +32,7 @@ const {
   canSubmit,
   submit,
 } = props.editor
-const modeNames = { anonymous: '完全匿名', semi: '半匿名', named: '树洞昵称' }
+const modeNames = { anonymous: '完全匿名', semi: '半匿名', named: '悄悄话昵称' }
 const preview = computed(() => {
   const original = record.value?.identity_input
   const unavailable =
@@ -45,6 +45,8 @@ const preview = computed(() => {
     unavailable ? undefined : nickname.value?.active?.label,
     user.user?.hide_identity_tags,
     user.user?.nickname,
+    undefined,
+    module.anonymousName,
   )
 })
 const adjusting = ref(false)
@@ -64,6 +66,13 @@ function saveIdentity() {
 watch([expanded, id, postId, rootId, replyId], () => {
   adjusting.value = false
 })
+watch(
+  [expanded, mode, () => module.config?.enabled],
+  ([open, selected, available]) => {
+    if (open && selected === 'anonymous' && available) void module.loadAnonymousName()
+  },
+  { immediate: true },
+)
 const instance = getCurrentInstance()
 const focusComposer = ref(false)
 let focusGeneration = 0
@@ -115,7 +124,26 @@ watch(
     >
       <template v-if="canSubmit" #identity>
         <text class="comment-identity-caption">本条暖评身份 · {{ modeNames[mode] }}</text>
-        <IdentityDisplayPreview v-if="!adjusting" :value="preview" />
+        <template v-if="!adjusting">
+          <IdentityDisplayPreview v-if="preview" :value="preview" />
+          <text v-if="mode === 'anonymous'" class="comment-identity-caption">
+            固定匿名署名可在不同帖子中被辨认。
+          </text>
+          <text
+            v-if="mode === 'anonymous' && module.anonymousLoading"
+            class="comment-identity-caption"
+          >
+            正在读取匿名署名…
+          </text>
+          <button
+            v-if="mode === 'anonymous' && module.anonymousError"
+            class="ui-button"
+            :loading="isPageActionPending('whisper-comment-anonymous-name')"
+            @click="runPageAction(module.loadAnonymousName, 'whisper-comment-anonymous-name')"
+          >
+            重试读取匿名署名
+          </button>
+        </template>
         <view v-else class="comment-identity-settings">
           <WhisperIdentity
             v-model:mode="draftMode"
@@ -185,9 +213,12 @@ watch(
           :loading="isPageActionPending('pages-whispers-comment-editor-button-3')"
           @click="runPageAction(page.retry, 'pages-whispers-comment-editor-button-3')"
         >
-          使用原请求重试
+          核实本次暖评
         </button>
-        <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+        <AppNotice :message="notice" kind="info" /><AppNotice
+          :message="error"
+          :kind="retryReady ? 'uncertain' : 'error'"
+        />
       </template>
     </CommentComposer>
   </view>

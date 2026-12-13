@@ -100,6 +100,7 @@ test('评论身份：编辑旧评论不采用新默认，旧昵称或字典换�
     { mode: 'semi', tags, dictionary_version: 1 },
   ]) {
     s.setComment({ ...s.comment(), identity_input: identity })
+    await s.runtime.open({ postId, id: commentId })
     await s.runtime.load()
     s.runtime.body.value = '合成不能改变身份'
     const before = s.calls.filter((item) => item.method === 'PUT').length

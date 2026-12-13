@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useLogin, useLoginRefresh } from '@/composables/use-login'
 import { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
+import { useCommentLocation, type CommentWindow } from '@/composables/use-comment-location'
+import { mergePublicComments } from '@/utils/comment-order'
 import WhisperCommentPanel from '@/components/WhisperCommentPanel.vue'
 import WhisperHugButton from '@/components/WhisperHugButton.vue'
 import AppPage from '@/components/AppPage.vue'
@@ -36,7 +38,6 @@ import type { OwnerPost, PublicPost, PublicComment } from '@/types/whispers'
 const { requestLogin } = useLogin()
 const user = useUserStore()
 let openingVerification = false
-const commentEditor = useWhisperCommentEditor(() => openingVerification)
 let pendingComment: { id?: string; rootId?: string; replyId?: string } | null = null
 const module = useWhispersStore()
 const publishingPolicy = useContentPublishingPolicyStore()
@@ -49,6 +50,20 @@ const sharedEntry = ref(false)
 const editor = useWhisperPostEditor(() => openingVerification)
 const ownerPost = ref<OwnerPost | null>(null)
 const post = ref<PublicPost | null>(null)
+const commentLocation = useCommentLocation<PublicComment>(
+  'whisper',
+  () => id.value,
+  () => post.value?.content_version,
+)
+const located = ref<CommentWindow<PublicComment>>()
+const commentEditor = useWhisperCommentEditor(
+  () => openingVerification,
+  async (result) => {
+    commentLocation.remember(result.id)
+    await load()
+  },
+  true,
+)
 const comments = ref<PublicComment[]>([])
 const cursor = ref<string | null>(null)
 const commentsError = ref('')
@@ -78,9 +93,14 @@ function clear() {
 function clearPublic() {
   post.value = null
   comments.value = []
+  located.value = undefined
   cursor.value = null
   commentsError.value = ''
   seen.clear()
+}
+function revokeComments() {
+  commentEditor.discard(id.value)
+  commentLocation.clear()
 }
 const page = useWhisperPage(
   clear,
@@ -93,6 +113,9 @@ const page = useWhisperPage(
   },
 )
 const { busy, writing, error, notice, retryReady, readStatus } = page
+watch(readStatus, (status) => {
+  if ([401, 403, 404, 410].includes(status)) revokeComments()
+})
 const actionsLocked = computed(() => busy.value || writing.value || retryReady.value)
 const share = useWhisperShare(() =>
   browseOnly.value || editing.value || manage.value || actionsLocked.value ? null : post.value,
@@ -222,14 +245,15 @@ async function load(more = false) {
     }
     if (!more) await Promise.all([publishingPolicy.refresh(), module.refresh()])
     if (!active()) return
-    if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
+    if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
     if (manage.value && !more) {
-      if (!session.getToken()) throw new Error('请登录后查看自己的心事。')
+      if (!session.getToken()) throw new Error('请登录后查看自己的悄悄话。')
       const result = await callWhisper('whisperOwnPostGet', { path: { post_id: id.value } })
       if (!active()) return
       if (result.id !== id.value) throw new Error('帖子目标不匹配，请重新打开。')
       ownerPost.value = result
-      if (result.status !== 'published') {
+      if (result.status !== 'published' || result.hidden) {
+        revokeComments()
         clearPublic()
         return
       }
@@ -246,6 +270,7 @@ async function load(more = false) {
     )
       throw new Error('原帖上下文已变化，请刷新重新读取评论。')
     post.value = result
+    if (!more && !browseOnly.value) commentEditor.restoreForPost(result)
     if (!more && !manage.value) void recordView(result.id)
     commentsError.value = ''
     try {
@@ -263,9 +288,20 @@ async function load(more = false) {
         throw Object.assign(new Error('评论与原帖正文版本不匹配，请刷新。'), { statusCode: 409 })
       if (!more) seen.clear()
       const merged = mergeWhisperPage(more ? comments.value : [], list, previous, seen)
-      comments.value = merged.items
+      comments.value = mergePublicComments([], merged.items, (item) => item.published_at)
       cursor.value = merged.cursor
       commentsError.value = ''
+      if (!more) {
+        located.value = undefined
+        await commentLocation.locate(active, (window) => {
+          comments.value = mergePublicComments(
+            comments.value,
+            [window.root],
+            (item) => item.published_at,
+          )
+          located.value = window
+        })
+      }
     } catch (failure) {
       if (!active()) return
       // 父帖失效或上下文冲突不能保留旧正文；其他评论错误只影响评论区。
@@ -405,7 +441,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
       >
     </view>
     <view v-if="editing" class="edit-section">
-      <PageHeading title="编辑心事" />
+      <PageHeading title="编辑悄悄话" />
       <button
         class="ui-button"
         :disabled="editor.locked.value"
@@ -484,8 +520,10 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           <WhisperCommentPanel
             :post="post"
             :comments="comments"
+            :location="located"
             :editor="commentEditor"
             :can-write="canWriteComment"
+            :login-required="!session.getToken()"
             :needs-verification="commentNeedsVerification"
             :can-block="canBlock"
             :has-more="!!cursor"
@@ -497,6 +535,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
             :load-more="() => load(true)"
             :reload="() => load(!!cursor)"
             :block="block"
+            @revealed="commentLocation.revealed"
           />
         </view>
         <view v-if="!browseOnly && (canReportPost || canBlockPost)" class="moderation-actions">
@@ -519,17 +558,20 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
       </template>
       <view v-else-if="ownerPost" class="whisper-detail-card whisper-detail-status">
         <text class="whisper-status-title" role="heading">{{
-          ownerPost.title || '这条心事暂时无法查看'
+          ownerPost.title || '这条悄悄话暂时无法查看'
         }}</text>
-        <text class="ui-meta">{{ whisperStates[ownerPost.status] }}</text>
+        <text class="ui-meta">{{
+          ownerPost.hidden ? '运营已隐藏' : whisperStates[ownerPost.status]
+        }}</text>
         <text v-if="ownerPost.body" class="ui-copy whitespace-pre-wrap">{{ ownerPost.body }}</text>
+        <WishImages v-if="ownerPost.images?.length" :images="ownerPost.images" private-whisper />
         <text v-if="ownerPost.review_result?.decision === 'rejected'" class="ui-copy"
           >你发布的内容含有违规信息</text
         >
       </view>
       <template v-else-if="unavailable">
         <view class="whisper-detail-card">
-          <text class="whisper-status-title" role="heading">这条心事暂时无法查看</text>
+          <text class="whisper-status-title" role="heading">内容暂时不可见</text>
         </view>
         <navigator
           v-if="!browseOnly && !sharedEntry"
@@ -541,11 +583,11 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
         </navigator>
       </template>
       <view v-else-if="busy" class="whisper-detail-card">
-        <text class="ui-state">正在加载这条心事…</text>
+        <text class="ui-state">正在加载这条悄悄话…</text>
       </view>
       <template v-else-if="error || notice">
         <view class="whisper-detail-card">
-          <text class="whisper-status-title" role="heading">暂时无法打开这条心事</text>
+          <text class="whisper-status-title" role="heading">暂时无法打开这条悄悄话</text>
         </view>
         <button
           v-if="error && !retryReady"
@@ -573,7 +615,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
       >
         {{
           post?.viewer_is_author || ownerPost?.allowed_actions.includes('whisperPostUpdate')
-            ? '编辑心事'
+            ? '编辑悄悄话'
             : '管理帖子'
         }}
       </button>
@@ -585,13 +627,15 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
       :loading="isPageActionPending('whisper-detail-retry')"
       @click="runPageAction(page.retry, 'whisper-detail-retry')"
     >
-      使用原请求重试
+      核实本次操作
     </button>
     <AppNotice :message="notice" kind="info" />
-    <AppNotice v-if="!unavailable" :message="error" kind="error" />
+    <AppNotice v-if="!unavailable" :message="error" :kind="retryReady ? 'uncertain' : 'error'" />
   </AppPage>
 </template>
-<style scoped>
+<style scoped lang="scss">
+@use '@/styles/content-detail-actions.scss';
+
 .whisper-share-actions {
   display: flex;
   flex-wrap: wrap;
@@ -626,50 +670,6 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
   font-size: 36rpx;
   font-weight: 680;
   overflow-wrap: anywhere;
-}
-.post-interactions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 0 10rpx;
-  margin-top: 28rpx;
-  padding-top: 8rpx;
-  border-top: 1px solid var(--theme-line);
-}
-.post-tools {
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 12rpx;
-  min-width: 0;
-  margin-left: auto;
-}
-button.post-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6rpx;
-  min-width: 44px;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 4rpx;
-  border: 0;
-  background: transparent;
-  color: var(--theme-muted);
-  font-size: 24rpx;
-  white-space: nowrap;
-}
-button.post-action::after {
-  border: 0;
-}
-.post-action text {
-  margin: 0;
-}
-.post-tools button.post-share {
-  flex: 0 0 auto;
-  gap: 10rpx;
-  color: var(--theme-teal);
-  line-height: 1.5;
 }
 .hug-firework {
   position: fixed;

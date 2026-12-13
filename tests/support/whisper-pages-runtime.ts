@@ -429,7 +429,8 @@ export async function setup(
       ),
     ) + `\nexport { ${exports[name]} }`
   if (name === 'comment-editor')
-    source = `const editor = useWhisperCommentEditor(); const { ${exports[name]}, open, close, expanded, rootId, replyId } = editor; onLoad((query) => { id.value = query.id ?? ''; postId.value = query.postId ?? ''; rootId.value = query.rootId ?? ''; replyId.value = query.replyId ?? ''; }); onShow(() => { void load(); }); export { ${exports[name]}, open, close, expanded, rootId, replyId };`
+    source = `import { ref } from 'vue'
+const lastAccepted = ref(); const editor = useWhisperCommentEditor(undefined, (result) => { lastAccepted.value = result }); const { ${exports[name]}, open, close, expanded, rootId, replyId } = editor; onLoad((query) => { id.value = query.id ?? ''; postId.value = query.postId ?? ''; rootId.value = query.rootId ?? ''; replyId.value = query.replyId ?? ''; }); onShow(() => { void load(); }); export { lastAccepted, ${exports[name]}, open, close, expanded, rootId, replyId };`
   if (name === 'editor')
     source =
       source.replace('const { id, page, load } = editor', `const { ${exports[name]} } = editor`) +

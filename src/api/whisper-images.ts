@@ -78,11 +78,11 @@ export function requestWhisperImage(
   })
 }
 
-export function whisperPreviewRevision(id: string, post: WhisperImagePost, anonymous = false) {
+export function whisperPreviewRevision(id: string, post?: WhisperImagePost, anonymous = false) {
   return request<{ revision: string }>({
     url: imagePath(id, post) + '?variant=preview&metadata=1',
     auth: anonymous ? false : undefined,
-    publicRead: !anonymous,
+    publicRead: !!post && !anonymous,
     silent: true,
   })
 }

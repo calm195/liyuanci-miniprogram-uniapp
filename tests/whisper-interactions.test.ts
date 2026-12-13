@@ -25,9 +25,12 @@ test('REQ-010：未认证正常账号新建暖评不取Workspace，使用当前�
     expected_comments_epoch: 2,
   })
   assert.match(write.header!['Idempotency-Key']!, /^[0-9a-f-]{36}$/)
-  assert.equal(r.record.value.status, 'scanning')
+  assert.equal(r.record.value, null)
+  assert.equal(r.lastAccepted.value.status, 'scanning')
   assert.match(r.page.notice.value, /已受理.*扫描/)
-  assert.equal(r.id.value, commentId)
+  assert.equal(r.lastAccepted.value.id, commentId)
+  assert.equal(r.body.value, '')
+  assert.equal(r.expanded.value, false)
 })
 test('REQ-010：暖评500码点可提交，超长／全空白／孤立代理项拒绝；三档版本来自当前资料', async () => {
   const s = await setup('comment-editor', { postId })
@@ -127,7 +130,8 @@ test('REQ-010：编辑先读本人暖评，不信路由父帖，跨正文重提�
     expected_post_version: 19,
     expected_comments_epoch: 7,
   })
-  assert.equal(s.runtime.record.value.status, 'scanning')
+  assert.equal(s.runtime.record.value, null)
+  assert.equal(s.runtime.lastAccepted.value.status, 'scanning')
 })
 test('REQ-010/018：父帖关闭／删除、隐私屏障与缺动作不能提交，安全候选不复制为草稿或恢复旧父帖', async () => {
   const s = await setup('comment-editor', { id: commentId, postId })
@@ -218,6 +222,7 @@ test('REQ-010/018：暖评结果未知只原键原体重试，离页、同账号
   const writes = s.calls.filter((x) => x.method === 'POST')
   assert.equal(writes.length, 2)
   assert.deepEqual(writes[0], writes[1])
+  await s.runtime.open({ postId })
   let finish!: (value: unknown) => void
   s.transport(
     () =>

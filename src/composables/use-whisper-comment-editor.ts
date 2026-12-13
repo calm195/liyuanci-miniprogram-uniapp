@@ -4,6 +4,7 @@ import { session } from '@/utils/session'
 import { useWhispersStore } from '@/stores/whispers'
 import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useUserStore } from '@/stores/user'
+import { useCommentRecovery } from '@/stores/comment-recovery'
 import {
   readCommentIdentityPreference,
   saveCommentIdentityPreference,
@@ -14,10 +15,15 @@ import { identityFor, whisperTagsDraft, whisperText, whisperStates } from '@/uti
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import type { IdentityInput, NicknameState, OwnerComment, PublicPost } from '@/types/whispers'
 
-export function useWhisperCommentEditor(openingVerification?: () => boolean) {
+export function useWhisperCommentEditor(
+  openingVerification?: () => boolean,
+  onAccepted?: (result: OwnerComment) => Promise<void> | void,
+  recoverOnDetail = false,
+) {
   const module = useWhispersStore()
   const publishingPolicy = useContentPublishingPolicyStore()
   const user = useUserStore()
+  const recovery = useCommentRecovery()
   const id = ref('')
   const postId = ref('')
   const rootId = ref('')
@@ -45,6 +51,11 @@ export function useWhisperCommentEditor(openingVerification?: () => boolean) {
   }
   const page = useWhisperPage(clear, undefined, {
     openingVerification,
+    onPendingChange: (pending) => {
+      if (!recoverOnDetail || !postId.value) return
+      if (pending) recovery.whispers[postId.value] = pending
+      else delete recovery.whispers[postId.value]
+    },
     onVerificationRequired: async () => {
       await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
     },
@@ -98,14 +109,21 @@ export function useWhisperCommentEditor(openingVerification?: () => boolean) {
       return false
     }
   }
-  function accept(result: OwnerComment) {
+  async function accept(result: OwnerComment) {
     if ((id.value && result.id !== id.value) || result.post_id !== post.value?.id)
       throw new Error('返回的暖评目标不匹配，请刷新。')
-    id.value = result.id
-    record.value = result
-    body.value = result.body ?? ''
-    applyIdentity(result.identity_input)
-    notice.value = `请求已受理：${whisperStates[result.status]}；是否公开以当前审核结果为准。`
+    const message = `评论已受理，${whisperStates[result.status]}。`
+    expanded.value = false
+    id.value = ''
+    rootId.value = ''
+    replyId.value = ''
+    clear()
+    notice.value = message
+    if (typeof uni !== 'undefined') {
+      uni.hideKeyboard?.()
+      uni.$emit?.('app:notice', { message, kind: 'success' })
+    }
+    await onAccepted?.(result)
   }
   async function load(preserveDraft = false) {
     const draft = preserveDraft
@@ -121,7 +139,7 @@ export function useWhisperCommentEditor(openingVerification?: () => boolean) {
       if (!user.validated || !user.user) throw new Error('账号资料尚未确认，请稍后重试。')
       await Promise.all([publishingPolicy.refresh(), module.refresh(false)])
       if (!active()) return
-      if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
+      if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
       if (id.value) {
         const own = await callWhisper('whisperOwnCommentGet', { path: { comment_id: id.value } })
         if (!active()) return
@@ -278,6 +296,28 @@ export function useWhisperCommentEditor(openingVerification?: () => boolean) {
   function close() {
     expanded.value = false
   }
+  function discard(post: string) {
+    delete recovery.whispers[post]
+    if (post === postId.value) {
+      expanded.value = false
+      page.reset()
+    }
+  }
+  function restoreForPost(parent: PublicPost) {
+    const pending = recovery.whispers[parent.id]
+    if (!recoverOnDetail || !pending || page.writing.value || page.retryReady.value) return
+    postId.value = parent.id
+    id.value =
+      pending.operation === 'whisperCommentUpdate'
+        ? (pending.input as import('@/types/whispers').WhisperInputs['whisperCommentUpdate']).path
+            .comment_id
+        : ''
+    rootId.value = ''
+    replyId.value = ''
+    post.value = parent
+    expanded.value = true
+    page.restorePending(pending, (result) => accept(result as OwnerComment), load)
+  }
   page.onRefresh(() => (expanded.value ? load(true) : Promise.resolve()))
   return {
     module,
@@ -307,6 +347,8 @@ export function useWhisperCommentEditor(openingVerification?: () => boolean) {
     saveIdentity,
     open,
     close,
+    discard,
+    restoreForPost,
     load,
     submit,
   }

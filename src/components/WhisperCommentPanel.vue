@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import CommentThread from '@/components/CommentThread.vue'
 import WhisperCommentEditor from '@/components/WhisperCommentEditor.vue'
 import WhisperReplies from '@/components/WhisperReplies.vue'
+import type { CommentWindow } from '@/composables/use-comment-location'
 import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
 import type { PublicComment, PublicPost } from '@/types/whispers'
 import { canWhisperAction } from '@/utils/whispers'
@@ -10,8 +11,10 @@ import { canWhisperAction } from '@/utils/whispers'
 const props = defineProps<{
   post: PublicPost
   comments: PublicComment[]
+  location?: CommentWindow<PublicComment>
   editor: ReturnType<typeof useWhisperCommentEditor>
   canWrite: boolean
+  loginRequired?: boolean
   needsVerification: boolean
   canBlock: boolean
   loading: boolean
@@ -24,6 +27,7 @@ const props = defineProps<{
   reload: () => Promise<void>
   block: (comment: PublicComment) => Promise<void>
 }>()
+const emit = defineEmits<{ revealed: [id: string] }>()
 
 const commentLocated = computed(
   () => props.editor.anchor.value === `${props.editor.rootId.value}:${props.editor.replyId.value}`,
@@ -40,7 +44,7 @@ const commentLocated = computed(
         :loading="isPageActionPending('whisper-inline-compose')"
         @click="runPageAction(() => openComment(), 'whisper-inline-compose')"
       >
-        写暖评
+        {{ loginRequired ? '登录后写暖评' : '写暖评' }}
       </button>
       <button
         v-else-if="needsVerification"
@@ -58,6 +62,8 @@ const commentLocated = computed(
     <CommentThread
       v-for="comment in comments"
       :key="comment.id"
+      :comment-id="comment.id"
+      :highlighted="location?.target_id === comment.id"
       :label="comment.identity.label"
       :body="comment.body"
       :content-notice="comment.notice_text"
@@ -65,10 +71,12 @@ const commentLocated = computed(
       :author-unverified="comment.author_unverified"
       :time="comment.published_at"
       :tags="comment.identity.tags"
+      @revealed="emit('revealed', $event)"
     >
       <WhisperReplies
         :post="post"
         :root="comment"
+        :location="location?.root_id === comment.id ? location : undefined"
         :editor="editor"
         :can-write="canWrite"
         :report-url="
@@ -80,6 +88,7 @@ const commentLocated = computed(
         :block-disabled="disabled"
         :block-loading="isPageActionPending('whisper-comment-block:' + comment.id)"
         @reply="openComment"
+        @revealed="emit('revealed', $event)"
         @block="runPageAction(() => block(comment), 'whisper-comment-block:' + comment.id)"
       />
     </CommentThread>
