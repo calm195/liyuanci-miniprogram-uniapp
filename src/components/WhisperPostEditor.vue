@@ -57,7 +57,7 @@ async function saveDraft(submit = false) {
     const confirmed = await new Promise<boolean>((resolve) =>
       uni.showModal({
         title: submit ? '提交修改？' : '保存为草稿？',
-        content: '保存后，这条心事和原评论将暂时撤下。重新提交并通过审核后，心事会再次公开。',
+        content: '保存后，这条悄悄话和原评论将暂时撤下。重新提交并通过审核后，悄悄话会再次公开。',
         confirmText: submit ? '确认提交' : '保存草稿',
         cancelText: '继续编辑',
         success: (result) => resolve(result.confirm),
@@ -78,13 +78,13 @@ async function saveDraft(submit = false) {
     >
 
     <LoginLink v-if="!user.isLoggedIn" class="ui-link"
-      >登录后{{ id ? '编辑心事' : '写心事' }}</LoginLink
+      >登录后{{ id ? '编辑悄悄话' : '写悄悄话' }}</LoginLink
     >
     <button v-else-if="needsVerification" class="ui-button" @click="openVerification">
-      完成学生认证后可提交心事
+      完成学生认证后可提交悄悄话
     </button>
     <text v-else-if="module.workspace?.write_restricted && !canSave" class="ui-copy"
-      >当前账号无法发布心事。</text
+      >当前账号无法发布悄悄话。</text
     >
     <view v-if="canSave" class="editor-fields">
       <EditorHashtagPreview
@@ -94,7 +94,7 @@ async function saveDraft(submit = false) {
         v-model:topics="topics"
         v-model:title-topics="titleTopics"
         id-prefix="whisper"
-        title-placeholder="给心事起个名字"
+        title-placeholder="给悄悄话起个名字"
         body-placeholder="写下想说的话"
         :body-limit="500"
         :disabled="locked"
@@ -124,7 +124,7 @@ async function saveDraft(submit = false) {
     <text v-if="identityNotice" class="editor-status">{{ identityNotice }}</text>
     <view v-if="canSave && identityNeedsConfirmation" class="editor-fields">
       <text class="editor-status"
-        >原身份资料已更新。修改这条心事前，请确认当前选项或重新选择。</text
+        >原身份资料已更新。修改这条悄悄话前，请确认当前选项或重新选择。</text
       >
       <button class="ui-button" :disabled="locked" @click="confirmIdentity">
         {{
@@ -179,10 +179,13 @@ async function saveDraft(submit = false) {
       :loading="isPageActionPending('pages-whispers-editor-button-6')"
       @click="runPageAction(page.retry, 'pages-whispers-editor-button-6')"
     >
-      使用原请求重试
+      核实本次悄悄话
     </button>
     <text v-if="busy" class="ui-copy">加载中…</text
-    ><AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    ><AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </view>
 </template>
 <style scoped>

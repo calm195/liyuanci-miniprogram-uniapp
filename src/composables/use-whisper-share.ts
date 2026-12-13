@@ -89,7 +89,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
       ctx.setFillStyle('#216a60')
       ctx.setFontSize(17)
       ctx.fillText('微信扫一扫', 40, 316)
-      ctx.fillText('打开小程序查看这条心事', 40, 343)
+      ctx.fillText('打开小程序查看这条悄悄话', 40, 343)
       ctx.drawImage(codePath, 264, 276, 108, 108)
     }
     return new Promise<string>((resolve, reject) =>

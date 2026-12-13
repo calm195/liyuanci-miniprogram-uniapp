@@ -192,7 +192,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
     await page.read(async (active) => {
       await Promise.all([publishingPolicy.refresh(), module.refresh()])
       if (!active()) return
-      if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
+      if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
       try {
         const result = await callWhisper('whisperNicknameGet', {})
         if (active()) nickname.value = result

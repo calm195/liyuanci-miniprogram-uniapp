@@ -25,14 +25,16 @@ const displayedBody = computed(() =>
       <text v-if="!('identity' in content) || content.viewer_is_author" class="whisper-byline">
         帖主
       </text>
-      <IdentityTags v-else :tags="content.identity.tags" byline />
+      <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
+      <IdentityTags v-if="'identity' in content" :tags="content.identity.tags" byline />
     </template>
     <view v-else-if="preview" class="preview-heading">
       <text class="whisper-post-title">{{ content.title || '未命名悄悄话' }}</text>
       <text v-if="!('identity' in content) || content.viewer_is_author" class="author-tag"
         >帖主</text
       >
-      <IdentityTags v-else :tags="content.identity.tags" compact />
+      <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
+      <IdentityTags v-if="'identity' in content" :tags="content.identity.tags" compact />
     </view>
     <template v-else>
       <view class="whisper-post-title detail-title" role="heading">{{

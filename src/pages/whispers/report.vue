@@ -25,7 +25,7 @@ async function resolve(active: () => boolean) {
   if (!session.getToken()) throw new Error('请登录后提交举报。')
   await module.refresh(false)
   if (!active()) return
-  if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
+  if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
   if (kind.value !== 'whisper_post' && kind.value !== 'whisper_comment')
     throw new Error('举报来源无效。')
   const post = await callWhisper('whisperPostGet', {
@@ -116,7 +116,10 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="举报树洞内容" description="先核对公开来源，再选择合适的反馈类型。" /><button
+    <PageHeading
+      title="举报悄悄话内容"
+      description="先核对公开来源，再选择合适的反馈类型。"
+    /><button
       class="ui-button"
       :disabled="busy || writing || retryReady"
       :loading="isPageActionPending('pages-whispers-report-button-1')"
@@ -158,8 +161,11 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('pages-whispers-report-button-4')"
       @click="runPageAction(page.retry, 'pages-whispers-report-button-4')"
     >
-      使用原请求重试</button
-    ><AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+      核实本次举报</button
+    ><AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 

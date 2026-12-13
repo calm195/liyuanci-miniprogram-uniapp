@@ -669,7 +669,20 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
     ),
     { mode: 'semi', tags: { grade: 'first' }, dictionary_version: 1 },
   )
-  assert.match(runtime.preview.value, /跨帖/)
+  assert.equal(runtime.preview.value, '')
+  assert.equal(
+    content.whisperIdentityPreview(
+      'anonymous',
+      { campus: '', gender: '', grade: '' },
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      '小鲤鱼aB1234',
+    ),
+    '小鲤鱼aB1234',
+  )
   props.config = { enabled: true }
   runtime.choose('named')
   assert.equal(runtime.nicknameOpen.value, true)
@@ -732,7 +745,7 @@ test('公开旧帖身份版本更新时，未修改不写入，修改后须确�
     dictionary_version: 4,
   })
 })
-test('REQ-009/018：所有树洞页面注册并使用可见性边界，无正文持久化、主页跳转或语音分享入口', () => {
+test('REQ-009/018：所有悄悄话页面注册并使用可见性边界，无正文持久化、主页跳转或语音分享入口', () => {
   const pages = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'))
     .pages as { path: string }[]
   for (const name of ['index', 'detail', 'editor', 'nickname', 'mine', 'report', 'help']) {

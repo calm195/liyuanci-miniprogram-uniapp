@@ -6,8 +6,9 @@ import { session } from '@/utils/session'
 import { useUserStore } from '@/stores/user'
 import { RequestError } from '@/utils/request'
 import { contentSafetyMessage } from '@/utils/content-safety'
-import { createWhisperScope } from '@/utils/whispers'
+import { createWhisperScope, type WhisperPendingCommand } from '@/utils/whispers'
 import type { WhisperInputs, WhisperOperation, WhisperOutputs } from '@/types/whispers'
+import { pendingOperationMessage } from '@/utils/operation-feedback'
 
 export function whisperFailure(failure: unknown): string {
   if (!(failure instanceof RequestError))
@@ -17,8 +18,8 @@ export function whisperFailure(failure: unknown): string {
   if (failure.statusCode === 401) return '登录已过期，请重新登录。'
   if (failure.error_code === 'VERIFICATION_REQUIRED') return '请先完成学生认证再提交内容。'
   if (failure.statusCode === 403) return '当前无法执行此操作，请核对账号与内容状态。'
-  if (failure.statusCode === 404) return '内容不存在或当前不可访问。'
-  if (failure.error_code === 'CLIENT_UPGRADE_REQUIRED') return '请更新客户端后再操作。'
+  if (failure.statusCode === 404) return '内容暂时不可见。'
+  if (failure.error_code === 'CLIENT_UPGRADE_REQUIRED') return '请更新小程序后再操作。'
   if (['DICTIONARY_CHANGED', 'NICKNAME_NOT_READY', 'MODE_UNAVAILABLE'].includes(failure.error_code))
     return '匿名资料已变化，请刷新并重新选择展示方式。'
   if (failure.error_code === 'CAPSULE_LIMIT') return '当前20个活动胶囊额度已满，请先管理已有胶囊。'
@@ -26,7 +27,7 @@ export function whisperFailure(failure: unknown): string {
   if (failure.statusCode === 429) return '操作较频繁，请稍后重试。'
   if (failure.statusCode === 503) return '服务或所需资料尚不可用，请稍后刷新。'
   if (failure.code === -2 || failure.code === -3) return '接口资料不符合约定，已停止本次操作。'
-  return '操作结果尚未确认，请核对或使用原请求重试。'
+  return '暂时无法取得有效回复，请稍后再试。'
 }
 
 // 离页和换会话时清稿，当前页刷新保留同会话内容，异步结果仅回填当前可见页面。
@@ -35,14 +36,18 @@ export function useWhisperPage(
   reloadAsGuest?: () => void,
   {
     embedded = false,
+    preservePublicList = false,
     choosingImage,
     openingVerification,
     onVerificationRequired,
+    onPendingChange,
   }: {
     embedded?: boolean
+    preservePublicList?: boolean
     choosingImage?: () => boolean
     openingVerification?: () => boolean
     onVerificationRequired?: () => Promise<void>
+    onPendingChange?: (pending: WhisperPendingCommand | null) => void
   } = {},
 ) {
   const user = useUserStore()
@@ -66,7 +71,7 @@ export function useWhisperPage(
       () => generation,
       () => session.getEpoch(),
     )
-  function reset() {
+  function reset(resetView = true) {
     imagePickerHid = false
     returnedFromImagePicker = false
     generation++
@@ -74,7 +79,7 @@ export function useWhisperPage(
     scope = null
     acceptRetry = null
     reloadRetry = undefined
-    clear()
+    if (resetView) clear()
     busy.value = false
     writing.value = false
     retryReady.value = false
@@ -91,7 +96,7 @@ export function useWhisperPage(
     readStatus.value = 0
     busy.value = true
     try {
-      if (config.useMock) throw new Error('树洞需连接真实服务，合成模式不加载业务资料。')
+      if (config.useMock) throw new Error('悄悄话需连接真实服务，合成模式不加载业务资料。')
       await task(active)
     } catch (failure) {
       if (active()) {
@@ -104,7 +109,20 @@ export function useWhisperPage(
         )
           clear()
         readStatus.value = failure instanceof RequestError ? failure.statusCode : 0
-        error.value = whisperFailure(failure)
+        const command = scope?.pending.value
+        if (command) {
+          const operation = command.operation
+          const label = operation.startsWith('whisperComment')
+            ? '处理暖评'
+            : operation.startsWith('whisperPost')
+              ? '处理悄悄话'
+              : /capsule/i.test(operation)
+                ? '处理胶囊'
+                : /nickname/i.test(operation)
+                  ? '修改昵称'
+                  : '处理请求'
+          error.value = pendingOperationMessage(failure, label, '核实本次操作')
+        } else error.value = whisperFailure(failure)
       }
     } finally {
       if (active()) busy.value = false
@@ -126,6 +144,7 @@ export function useWhisperPage(
       const result = await task()
       if (active()) {
         await accept(result)
+        if (active()) onPendingChange?.(null)
         acceptRetry = null
         reloadRetry = undefined
       }
@@ -134,6 +153,7 @@ export function useWhisperPage(
         retryReady.value = !!scope?.pending.value
         error.value = whisperFailure(failure)
         if (!retryReady.value) {
+          onPendingChange?.(null)
           acceptRetry = null
           reloadRetry = undefined
         }
@@ -142,6 +162,7 @@ export function useWhisperPage(
         refresh =
           !refreshVerification &&
           failure instanceof RequestError &&
+          failure.error_code !== 'CLIENT_UPGRADE_REQUIRED' &&
           [403, 404, 409].includes(failure.statusCode)
         if (refresh) {
           refreshReason =
@@ -182,6 +203,7 @@ export function useWhisperPage(
     )
       return
     if (!scope) scope = createWhisperScope()
+    onPendingChange?.({ operation, input })
     acceptRetry = (result) => accept(result as WhisperOutputs[K])
     reloadRetry = reload
     await execute(() => scope!.send(operation, input), acceptRetry, reload)
@@ -190,6 +212,20 @@ export function useWhisperPage(
     if (!visible || busy.value || writing.value || !scope || !retryReady.value || !acceptRetry)
       return
     await execute(() => scope!.retry(), acceptRetry, reloadRetry)
+  }
+
+  function restorePending(
+    pending: WhisperPendingCommand,
+    accept: (result: unknown) => void | Promise<void>,
+    reload: () => Promise<void>,
+  ) {
+    if (!visible || writing.value || retryReady.value) return
+    if (!scope) scope = createWhisperScope()
+    scope.pending.value = pending
+    acceptRetry = accept
+    reloadRetry = reload
+    retryReady.value = true
+    error.value = '上一次没有收到有效回复，请核实这次操作。'
   }
   function onRefresh(reload: () => Promise<void>) {
     onPullDownRefresh(async () => {
@@ -210,13 +246,13 @@ export function useWhisperPage(
       returnedFromImagePicker = true
       return
     }
-    reset()
+    reset(!preservePublicList)
     visible = true
     scope = createWhisperScope()
   })
-  const leave = () => {
+  const leave = (resetView = true) => {
     visible = false
-    reset()
+    reset(resetView)
   }
   onHide(() => {
     if (openingVerification?.()) {
@@ -227,11 +263,11 @@ export function useWhisperPage(
       imagePickerHid = true
       return
     }
-    leave()
+    leave(!preservePublicList)
   })
-  onUnload(leave)
-  if (embedded) onUnmounted(leave)
-  watch([() => session.getEpoch(), () => user.user?.id], reset, { flush: 'sync' })
+  onUnload(() => leave())
+  if (embedded) onUnmounted(() => leave())
+  watch([() => session.getEpoch(), () => user.user?.id], () => reset(), { flush: 'sync' })
   if (reloadAsGuest) {
     // 先清除旧账号投影和待续接操作，再以游客身份重新读取当前页面。
     watch(
@@ -251,6 +287,7 @@ export function useWhisperPage(
     read,
     write,
     retry,
+    restorePending,
     reset,
     returnedFromImagePicker: () => returnedFromImagePicker,
     onRefresh,

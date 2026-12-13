@@ -36,9 +36,10 @@ export function whisperIdentityPreview(
   hidden?: boolean,
   profileNickname?: string,
   hiddenLabel = '小鲤鱼',
+  anonymousName = '',
 ) {
-  if (mode === 'named') return approvedLabel || '树洞昵称暂不可用'
-  if (mode === 'anonymous') return '小鲤鱼 · 跨帖重新分配匿名身份'
+  if (mode === 'named') return approvedLabel || '悄悄话昵称暂不可用'
+  if (mode === 'anonymous') return anonymousName
   if (hidden) return `${hiddenLabel} · 全局隐藏已开启`
   const labels = Object.values(whisperTagLabels(tags, config)).filter(Boolean)
   if (!labels.length) return '请选择要展示的标签'
@@ -82,10 +83,10 @@ export function identityFor(
   config: ModuleConfig | null,
   nickname: NicknameState | null,
 ): IdentityInput {
-  if (!config?.enabled) throw new Error('树洞尚未开放。')
+  if (!config?.enabled) throw new Error('悄悄话尚未开放。')
   if (mode === 'anonymous') return { mode }
   if (mode === 'named') {
-    if (!nickname?.active) throw new Error('请先设置并等待树洞昵称审核通过。')
+    if (!nickname?.active) throw new Error('请先设置并等待悄悄话昵称审核通过。')
     return { mode, nickname_version: nickname.active.nickname_version }
   }
   return semiIdentityFor(tags, config)

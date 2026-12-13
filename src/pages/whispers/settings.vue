@@ -261,7 +261,7 @@ useLoginRefresh(() => load())
       >
         提交新昵称
       </button>
-      <text class="ui-meta notice">新昵称审核通过后使用，旧心事中的昵称保持原样。</text>
+      <text class="ui-meta notice">新昵称审核通过后使用，旧悄悄话中的昵称保持原样。</text>
     </view>
     <view v-if="tab === 'comments'">
       <view v-for="comment in comments" :key="comment.id" class="ui-section ce-group">
@@ -329,7 +329,7 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('whisper-settings-retry')"
       @click="runPageAction(page.retry, 'whisper-settings-retry')"
     >
-      使用原请求重试
+      核实本次设置
     </button>
     <AppNotice :message="notice" :kind="notice === '评论已撤回。' ? 'success' : 'info'" /><AppNotice
       :message="error"

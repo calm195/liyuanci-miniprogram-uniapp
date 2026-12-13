@@ -297,7 +297,7 @@ test('REQ-018：页面作用域未知结果保留原键原体，仅内存重试�
   assert.equal(next.draft.value, '')
   await assert.rejects(next.send('interactionBlockCreate', input))
 })
-test('树洞写入遇到损坏回执、超时状态或限流时使用同一请求重试', async () => {
+test('悄悄话写入遇到损坏回执、超时状态或限流时使用同一请求重试', async () => {
   for (const [code, status] of [
     [-2, 0],
     [200, 200],

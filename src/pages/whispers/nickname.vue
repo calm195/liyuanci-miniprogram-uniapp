@@ -34,10 +34,10 @@ const candidateLabels = {
 }
 async function load() {
   await page.read(async (active) => {
-    if (!session.getToken()) throw new Error('请登录后管理树洞昵称。')
+    if (!session.getToken()) throw new Error('请登录后管理悄悄话昵称。')
     await module.refresh()
     if (!active()) return
-    if (!module.config?.enabled) throw new Error('树洞尚未开放或当前不可用。')
+    if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
     const result = await callWhisper('whisperNicknameGet', {})
     if (active()) state.value = result
   })
@@ -68,9 +68,9 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="树洞昵称" description="已审核的昵称才会用于新内容，旧内容保留原身份。" />
+    <PageHeading title="悄悄话昵称" description="已审核的昵称才会用于新内容，旧内容保留原身份。" />
     <text class="ui-copy"
-      >这是独立的树洞昵称，可重名，不关联公开主页。新昵称先审后用，旧内容保留原身份快照。</text
+      >这是独立的悄悄话昵称，可重名，不关联公开主页。新昵称先审后用，旧内容保留原身份快照。</text
     >
 
     <view v-if="state" class="ui-section ce-group">
@@ -111,9 +111,12 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('pages-whispers-nickname-button-3')"
       @click="runPageAction(page.retry, 'pages-whispers-nickname-button-3')"
     >
-      使用原请求重试
+      核实本次昵称修改
     </button>
-    <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    <AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 

@@ -174,7 +174,7 @@
     {
       "path": "pages/whispers/nickname",
       "style": {
-        "navigationBarTitleText": "树洞昵称",
+        "navigationBarTitleText": "悄悄话昵称",
         "enablePullDownRefresh": true
       }
     },
@@ -188,7 +188,7 @@
     {
       "path": "pages/whispers/report",
       "style": {
-        "navigationBarTitleText": "举报树洞内容",
+        "navigationBarTitleText": "举报悄悄话内容",
         "enablePullDownRefresh": true
       }
     },

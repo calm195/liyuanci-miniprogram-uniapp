@@ -72,7 +72,7 @@ async function save() {
       },
     )
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : '请核对树洞昵称。'
+    error.value = failure instanceof Error ? failure.message : '请核对悄悄话昵称。'
   }
 }
 
@@ -81,9 +81,9 @@ onShow(load)
 </script>
 <template>
   <view class="nickname-setup">
-    <text class="nickname-setup-title">配置树洞昵称</text>
+    <text class="nickname-setup-title">配置悄悄话昵称</text>
     <text v-if="state?.active" class="nickname-setup-caption">
-      「{{ state.active.label }}」已通过审核，可选择树洞昵称。
+      「{{ state.active.label }}」已通过审核，可选择悄悄话昵称。
     </text>
     <template v-else>
       <text v-if="candidate" class="nickname-setup-caption">
@@ -98,7 +98,7 @@ onShow(load)
           class="ui-input"
           :disabled="locked"
           :maxlength="-1"
-          aria-label="树洞昵称"
+          aria-label="悄悄话昵称"
           placeholder="填写2至20个字"
           placeholder-class="field-placeholder"
         />
@@ -136,11 +136,11 @@ onShow(load)
         :loading="isPageActionPending('whisper-nickname-inline-retry')"
         @click="runPageAction(page.retry, 'whisper-nickname-inline-retry')"
       >
-        使用原请求重试
+        核实本次昵称修改
       </button>
     </view>
     <AppNotice :message="notice" kind="info" />
-    <AppNotice :message="error" kind="error" />
+    <AppNotice :message="error" :kind="retryReady ? 'uncertain' : 'error'" />
   </view>
 </template>
 <style scoped>

@@ -34,6 +34,12 @@ export async function loadRuntime(source: string, context: Record<string, unknow
   }
   context = {
     ...(source.includes("from '@/utils/operation-feedback'") ? operationFeedback : {}),
+    ...(source.includes('const whispers = useWhispersStore()') && !context.useWhispersStore
+      ? {
+          useWhispersStore: () => ({ loadAnonymousName: async () => {} }),
+          session: { getEpoch: () => 1, getToken: () => '' },
+        }
+      : {}),
     ...(source.includes('import { contentSafetyMessage }') ? { contentSafetyMessage } : {}),
     ...(source.includes("from '@/utils/image-upload'") ? imageUpload : {}),
     ...(source.includes("from '@/api/content-image-status'")

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { campuses, genders } from '@/types/wish'
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import {
@@ -12,6 +12,8 @@ import IdentityDisplayPreview from '@/components/IdentityDisplayPreview.vue'
 import WhisperNicknameSetup from '@/components/WhisperNicknameSetup.vue'
 import type { IdentityInput, ModuleConfig, NicknameState } from '@/types/whispers'
 import { useUserStore } from '@/stores/user'
+import { useWhispersStore } from '@/stores/whispers'
+import { session } from '@/utils/session'
 const props = defineProps<{
   mode: IdentityInput['mode']
   tags: WhisperTagsDraft
@@ -24,6 +26,7 @@ const props = defineProps<{
   wish?: { locked?: boolean; namedPreview: string }
 }>()
 const user = useUserStore()
+const whispers = useWhispersStore()
 const identityCampuses = campuses.filter((item) => item.value !== 'any')
 const emit = defineEmits<{
   'update:mode': [value: IdentityInput['mode']]
@@ -61,7 +64,7 @@ const fields = { campus: '校区', grade: '年级', gender: '性别' } as const
 const modes = [
   { value: 'anonymous', label: '完全匿名' },
   { value: 'semi', label: '半匿名' },
-  { value: 'named', label: '树洞昵称' },
+  { value: 'named', label: '悄悄话昵称' },
 ] as const
 const availableModes = computed(() =>
   props.wish
@@ -83,7 +86,16 @@ const preview = computed(() =>
         user.user?.hide_identity_tags,
         props.comment ? user.user?.nickname : undefined,
         props.wish ? '心愿匿名编号' : undefined,
+        whispers.anonymousName,
       ),
+)
+watch(
+  [displayedMode, () => session.getEpoch(), () => props.config?.enabled],
+  () => {
+    if (!props.wish && displayedMode.value === 'anonymous' && props.config?.enabled)
+      void whispers.loadAnonymousName()
+  },
+  { immediate: true },
 )
 function unavailable(mode: IdentityInput['mode']) {
   if (props.wish) return !!props.wish.locked || (mode === 'semi' && !semi.value)
@@ -147,7 +159,7 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
       v-if="!wish && !nickname?.active && !nicknameOpen && !(comment && mode === 'semi')"
       class="identity-hint"
     >
-      点击树洞昵称可配置或查看审核进度。
+      点击悄悄话昵称可配置或查看审核进度。
     </text>
     <template v-if="nicknameOpen">
       <WhisperNicknameSetup
@@ -157,7 +169,7 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
         @close="nicknameOpen = false"
       />
       <text v-if="mode !== 'named'" class="identity-hint">
-        选用已审核的树洞昵称前，当前身份仍为{{ mode === 'semi' ? '半匿名' : '完全匿名' }}。
+        选用已审核的悄悄话昵称前，当前身份仍为{{ mode === 'semi' ? '半匿名' : '完全匿名' }}。
       </text>
     </template>
     <view v-else-if="displayedMode === 'semi' && semi && profileTags" class="tag-settings">
@@ -222,8 +234,20 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
     <text v-if="displayedMode === 'semi' && noTags" class="identity-hint identity-warning">
       {{ wish ? '请至少选择一项身份标签。' : '保留至少一项，或选择完全匿名。' }}
     </text>
+    <template v-if="!wish && displayedMode === 'anonymous'">
+      <text class="identity-hint">使用固定匿名署名，其他读者可在不同帖子中辨认同一署名。</text>
+      <text v-if="whispers.anonymousLoading" class="identity-hint">正在读取匿名署名…</text>
+      <button
+        v-if="whispers.anonymousError"
+        class="ui-button"
+        :loading="isPageActionPending('whisper-anonymous-name')"
+        @click="runPageAction(whispers.loadAnonymousName, 'whisper-anonymous-name')"
+      >
+        重试读取匿名署名
+      </button>
+    </template>
     <slot />
-    <IdentityDisplayPreview v-if="!nicknameOpen" :value="preview" />
+    <IdentityDisplayPreview v-if="!nicknameOpen && preview" :value="preview" />
   </view>
 </template>
 

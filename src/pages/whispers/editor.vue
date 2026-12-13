@@ -32,7 +32,7 @@ useLoginRefresh(() => load(true))
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading :title="id ? '编辑心事' : '写心事'" />
+    <PageHeading :title="id ? '编辑悄悄话' : '写悄悄话'" />
     <WhisperPostEditor :editor="editor" :open-verification="openPublishingVerification" />
   </AppPage>
 </template>

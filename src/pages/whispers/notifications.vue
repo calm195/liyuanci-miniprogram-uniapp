@@ -159,7 +159,7 @@ useLoginRefresh(() => load())
     >
     <view v-for="item in items" :key="item.id" class="ui-section ce-group">
       <text class="ui-copy">{{
-        item.kind === 'whisper_comment' ? '树洞有暖评进展' : '本人胶囊有新进展'
+        item.kind === 'whisper_comment' ? '悄悄话有暖评进展' : '本人胶囊有新进展'
       }}</text>
       <text class="ui-meta"
         >{{ item.read ? '已读' : '未读' }} · {{ beijingTime(item.created_at) }}</text
@@ -222,9 +222,12 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('pages-whispers-notifications-button-6')"
       @click="runPageAction(page.retry, 'pages-whispers-notifications-button-6')"
     >
-      使用原请求重试
+      核实本次操作
     </button>
-    <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    <AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 

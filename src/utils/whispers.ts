@@ -61,13 +61,15 @@ export function whisperVersionFields(
 }
 
 // 每个可编辑页面独享内存作用域；离页必须 close，同账号换会话也立即销毁。
+export type WhisperPendingCommand = {
+  operation: WhisperOperation
+  input: WhisperInputs[WhisperOperation]
+}
+
 export function createWhisperScope() {
   const epoch = session.getEpoch()
   const draft = ref('')
-  const pending = ref<{
-    operation: WhisperOperation
-    input: WhisperInputs[WhisperOperation]
-  } | null>(null)
+  const pending = ref<WhisperPendingCommand | null>(null)
   const busy = ref(false)
   let active = true
   function clear() {

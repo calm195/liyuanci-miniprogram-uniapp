@@ -6,6 +6,21 @@ import { contentSearchParams } from '@/utils/content-search'
 import type { ContentSearch } from '@/types/content'
 import type { WhisperInputs, WhisperOutputs, WhisperOperation } from '@/types/whispers'
 
+export async function getAnonymousWhisperName() {
+  const result = await request<{ display_name: string }>({
+    url: '/me/whispers/anonymous-name',
+    method: 'POST',
+    silent: true,
+  })
+  if (
+    !/^小鲤鱼(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6}$/.test(
+      result?.display_name,
+    )
+  )
+    throw new Error('署名暂不可用，请重试。')
+  return result.display_name
+}
+
 function normalizeCapsuleDetail(result: unknown): unknown {
   if (typeof result !== 'object' || result === null || Array.isArray(result)) return result
   const { preview, ...detail } = result as Record<string, unknown>
@@ -73,6 +88,7 @@ async function requestWhisper<K extends WhisperOperation>(
     data: snapshot.data,
     header: {
       'X-Whisper-Media-Version': '1',
+      'X-Whisper-Anonymous-Name-Version': '1',
       ...(snapshot.key ? { 'Idempotency-Key': snapshot.key } : {}),
     },
     publicRead,

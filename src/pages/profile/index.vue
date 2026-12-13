@@ -74,7 +74,7 @@ const groups = [
   ],
   [
     { label: '悄悄话设置', icon: 'settings', url: '/pages/whispers/settings' },
-    { label: '我的心事', icon: 'chat', url: '/pages/whispers/mine' },
+    { label: '我的悄悄话', icon: 'chat', url: '/pages/whispers/mine' },
     { label: '时光胶囊', icon: 'clock', url: '/pages/capsules/index' },
   ],
   [
@@ -244,7 +244,7 @@ onPullDownRefresh(async () => {
         {{ state }}
       </button></view
     >
-    <text class="ui-text-reset page-footnote">许愿有人应，心事有人听。</text>
+    <text class="ui-text-reset page-footnote">许愿有人应，悄悄话有人听。</text>
     <view v-if="appearanceOpen" class="appearance-shade" @click="appearanceOpen = false"
       ><view class="appearance-panel" role="dialog" aria-label="选择外观" @click.stop
         ><view class="appearance-heading"
