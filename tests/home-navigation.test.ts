@@ -3,99 +3,47 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive, ref } from 'vue'
 import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
-import { publicWishBody } from '../src/utils/wish.ts'
 import {
   mainNavigation,
   switchMainTab,
   openMainPage,
   takeMainQuery,
 } from '../src/utils/navigation.ts'
-import type { WishResult } from '../src/types/wish.ts'
-
-const sample: WishResult = {
-  id: 'synthetic-preview',
-  version: 1,
-  current_state: 'published',
-  allowed_actions: [],
-  public: {
-    id: 'synthetic-preview',
-    body: '合成公开心愿',
-    content_version: 1,
-    school_related: false,
-    notice_codes: [],
-    notice_text: '',
-  },
-}
-async function setup() {
-  const epoch = ref(1)
-  const hooks: Record<string, () => void> = {}
-  const user = reactive({ user: { id: 'synthetic-student-a' } })
-  const hidden = ref(new Set<string>())
-  const requests: ((data: unknown) => void)[] = []
-  const { useHomeWishes } = await loadRuntime(
-    readFileSync(new URL('../src/composables/use-home-wishes.ts', import.meta.url), 'utf8'),
-    {
-      config: { useMock: false },
-      useUserStore: () => user,
-      useWishStore: () => ({ demoWishes: [] }),
-      useHiddenWishes: () => ({ hidden }),
-      publicWishBody,
-      session: { getEpoch: () => epoch.value },
-      listWishes: () => new Promise((resolve) => requests.push(resolve)),
-      onShow: (fn: () => void) => {
-        hooks.show = fn
-      },
-      onHide: (fn: () => void) => {
-        hooks.hide = fn
-      },
-      onUnload: (fn: () => void) => {
-        hooks.unload = fn
+test('首页下拉仅重读热点、推荐和轮播', async () => {
+  const source = readFileSync(new URL('../src/pages/index/index.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /useHomeWishes|useWhisperFeed|新鲜心愿|去听一听/)
+  assert.match(source, /<HotContentList[\s\S]*?hotWishes\.slice\(0, 3\)/)
+  assert.match(source, /<HotContentList[\s\S]*?hotWhispers\.slice\(0, 3\)/)
+  const hooks: { show?: () => void; refresh?: () => Promise<void> } = {}
+  const calls: string[] = []
+  await loadRuntime(pageScript(new URL('../src/pages/index/index.vue', import.meta.url)), {
+    config: { useMock: false },
+    useUserStore: () => ({}),
+    session: { getEpoch: () => 1 },
+    useHotContent: () => ({ load: (kind: string) => calls.push(kind) }),
+    recommendedGuides: async () => {
+      calls.push('guide')
+      return { items: [] }
+    },
+    onShow: (fn: () => void) => {
+      hooks.show = fn
+    },
+    onPullDownRefresh: (fn: () => Promise<void>) => {
+      hooks.refresh = fn
+    },
+    uni: {
+      stopPullDownRefresh: () => {
+        calls.push('stopped')
       },
     },
-  )
-  const feed = useHomeWishes()
-  return { hooks, user, feed, hidden, requests, changeSession: () => epoch.value++ }
-}
-
-test('首页只展示公开上架投影，不使用草稿或隐私屏障内容补位', async () => {
-  const s = await setup()
-  s.hooks.show!()
-  s.requests[0]!({
-    items: [
-      { ...sample, privacy_review_required: true },
-      { ...sample, current_state: 'draft', own_content: { body: '私人草稿' } },
-      sample,
-    ],
   })
+  hooks.show!()
   await settle()
-  assert.deepEqual(
-    s.feed.rows.value.map((x: WishResult) => x.id),
-    [sample.id],
-  )
-  s.hidden.value = new Set([sample.id])
-  assert.equal(s.feed.rows.value.length, 0)
-  s.hidden.value = new Set()
-  assert.equal(s.feed.rows.value[0].id, sample.id)
+  assert.deepEqual(calls, ['wish', 'whisper', 'guide'])
+  await hooks.refresh!()
+  assert.deepEqual(calls, ['wish', 'whisper', 'guide', 'wish', 'whisper', 'guide', 'stopped'])
 })
-test('首页隐藏、换账号与乱序响应不会重新显示旧内容', async () => {
-  const s = await setup()
-  s.hooks.show!()
-  s.hooks.hide!()
-  s.requests[0]!({ items: [sample] })
-  await settle()
-  assert.equal(s.feed.rows.value.length, 0)
-  s.hooks.show!()
-  s.changeSession()
-  s.user.user.id = 'synthetic-student-b'
-  s.requests[1]!({ items: [sample] })
-  await settle()
-  assert.equal(s.feed.rows.value.length, 0)
-  s.requests[2]!({ items: [{ ...sample, id: 'current-session' }] })
-  await settle()
-  assert.equal(s.feed.rows.value[0].id, 'current-session')
-  s.hooks.unload!()
-  assert.equal(s.feed.rows.value.length, 0)
-})
+
 test('五个主入口都注册为页面，重复点击当前栏不入栈，换栏使用原生缓存页面', async () => {
   const pages = JSON.parse(
     readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'),
@@ -162,20 +110,43 @@ test('快速跨栏点击只发起一次原生切换，失败后允许再次切�
   await next
 })
 
-test('同账号会话更新时重载首页，旧请求不能让加载状态卡住', async () => {
-  const s = await setup()
-  s.hooks.show!()
-  assert.equal(s.feed.busy.value, true)
-  s.changeSession()
-  assert.equal(s.requests.length, 2)
-  s.requests[0]!({ items: [sample] })
+test('热点隐藏与会话变化不会恢复过期内容', async () => {
+  const hooks: { show?: () => void; hide?: () => void } = {}
+  const epoch = ref(1)
+  const hidden = ref(new Set<string>())
+  const requests: ((entries: { id: string }[]) => void)[] = []
+  const { useHotContent } = await loadRuntime(
+    readFileSync(new URL('../src/composables/use-hot-content.ts', import.meta.url), 'utf8'),
+    {
+      config: { useMock: false },
+      session: { getEpoch: () => epoch.value },
+      useHiddenWishes: () => ({ hidden }),
+      listHotContent: () => new Promise((resolve) => requests.push(resolve)),
+      onShow: (fn: () => void) => {
+        hooks.show = fn
+      },
+      onHide: (fn: () => void) => {
+        hooks.hide = fn
+      },
+    },
+  )
+  const feed = useHotContent()
+  hooks.show!()
+  void feed.load('wish')
+  requests[0]!([{ id: 'first' }])
   await settle()
-  assert.equal(s.feed.rows.value.length, 0)
-  s.requests[1]!({ items: [{ ...sample, id: 'renewed-session' }] })
+  assert.equal(feed.wish.value[0].id, 'first')
+  hidden.value = new Set(['first'])
+  assert.deepEqual(feed.wish.value, [])
+  void feed.load('wish')
+  epoch.value++
+  requests[1]!([{ id: 'late' }])
   await settle()
-  assert.equal(s.feed.busy.value, false)
-  assert.equal(s.feed.rows.value[0].id, 'renewed-session')
-  s.hooks.unload!()
+  assert.deepEqual(feed.wish.value, [])
+  hooks.hide!()
+  requests[2]!([{ id: 'after-leave' }])
+  await settle()
+  assert.deepEqual(feed.wish.value, [])
 })
 
 test('个人页心愿状态进入对应筛选，游客先登录且不遗留筛选意图', async () => {

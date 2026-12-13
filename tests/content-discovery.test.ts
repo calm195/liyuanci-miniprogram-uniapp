@@ -81,7 +81,7 @@ test('悄悄话换批与加载更多共用当前轮次，耗尽后同样保留�
   assert.deepEqual(reads, [null, '20', '40', null])
 })
 
-test('热点榜保持服务端顺序，映射详情路由并拒绝过量结果', async () => {
+test('热点榜保持服务端顺序与卡片公开投影，拒绝过量结果', async () => {
   const urls: string[] = []
   const wish = {
     id: 'wish-one',
@@ -115,10 +115,12 @@ test('热点榜保持服务端顺序，映射详情路由并拒绝过量结果',
     RequestError: Error,
   })
   assert.deepEqual(
-    (await listHotContent('wish')).map((entry: { url: string }) => entry.url),
-    ['/pages/wish-detail/index?id=wish-one', '/pages/wish-detail/index?id=wish-two'],
+    await listHotContent('wish'),
+    wishes.map((content) => ({ id: content.id, kind: 'wish', content })),
   )
-  assert.equal((await listHotContent('whisper'))[0].url, '/pages/whispers/detail?id=' + post.id)
+  assert.deepEqual(await listHotContent('whisper'), [
+    { id: post.id, kind: 'whisper', content: post },
+  ])
   post.view_count = -1
   await assert.rejects(listHotContent('whisper'), /格式/)
   wishes = Array.from({ length: 11 }, () => wish)

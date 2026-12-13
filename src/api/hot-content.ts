@@ -6,29 +6,9 @@ import type { HotContentKind } from '@/types/content'
 import type { WishPublicContent } from '@/types/wish'
 import type { PublicPost } from '@/types/whispers'
 
-export interface HotContentEntry {
-  id: string
-  title: string
-  url: string
-  authorUnverified?: boolean
-}
-
-function wishEntry(item: WishPublicContent): HotContentEntry {
-  return {
-    id: item.id,
-    title: (typeof item.title === 'string' && item.title.trim()) || '未命名心愿',
-    url: '/pages/wish-detail/index?id=' + encodeURIComponent(item.id),
-    ...(item.author_unverified === true ? { authorUnverified: true } : {}),
-  }
-}
-function whisperEntry(item: PublicPost): HotContentEntry {
-  return {
-    id: item.id,
-    title: item.title?.trim() || '未命名悄悄话',
-    url: '/pages/whispers/detail?id=' + encodeURIComponent(item.id),
-    ...(item.author_unverified === true ? { authorUnverified: true } : {}),
-  }
-}
+export type HotContentEntry =
+  | { id: string; kind: 'wish'; content: WishPublicContent }
+  | { id: string; kind: 'whisper'; content: PublicPost }
 
 export async function listHotContent(kind: HotContentKind): Promise<HotContentEntry[]> {
   const result = await request<{ items: unknown[] }>({
@@ -39,7 +19,7 @@ export async function listHotContent(kind: HotContentKind): Promise<HotContentEn
   const items = result?.items
   if (Array.isArray(items) && items.length <= 10) {
     if (kind === 'wish' && items.every((item) => isPublicContent(item as WishPublicContent))) {
-      return (items as WishPublicContent[]).map(wishEntry)
+      return (items as WishPublicContent[]).map((content) => ({ id: content.id, kind, content }))
     }
     if (
       kind === 'whisper' &&
@@ -47,7 +27,7 @@ export async function listHotContent(kind: HotContentKind): Promise<HotContentEn
         matchesSchema({ $ref: '#/components/schemas/PublicPost' }, item, whisperSchemas),
       )
     ) {
-      return (items as PublicPost[]).map(whisperEntry)
+      return (items as PublicPost[]).map((content) => ({ id: content.id, kind, content }))
     }
   }
   throw new RequestError('热点榜返回格式不符合约定，请刷新后重试', -3)

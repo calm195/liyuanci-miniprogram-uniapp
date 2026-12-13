@@ -1,25 +1,43 @@
 <script setup lang="ts">
 import { openMainPage } from '@/utils/navigation'
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { ref, watch } from 'vue'
+import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import AppIcon from '@/components/AppIcon.vue'
-import WishPreview from '@/components/WishPreview.vue'
-import WhisperContent from '@/components/WhisperContent.vue'
 import HotContentList from '@/components/HotContentList.vue'
+import HomeBanners from '@/components/HomeBanners.vue'
+import GuidePreview from '@/components/GuidePreview.vue'
+import { recommendedGuides, type GuideCard } from '@/api/guides'
+import { session } from '@/utils/session'
 import { useHotContent } from '@/composables/use-hot-content'
-import { useHomeWishes } from '@/composables/use-home-wishes'
-import { useWhisperFeed } from '@/composables/use-whisper-feed'
 import { useUserStore } from '@/stores/user'
 import { config } from '@/config'
 const user = useUserStore()
-const { rows, busy, error, load } = useHomeWishes()
-const {
-  items: latestWhispers,
-  ready: whispersReady,
-  busy: whispersBusy,
-  error: whispersError,
-  load: refreshWhispers,
-} = useWhisperFeed(1)
+const banners = ref<InstanceType<typeof HomeBanners> | null>(null)
+const recommendations = ref<GuideCard[]>([])
+const recommendationError = ref(false)
+const recommendationReady = ref(false)
+let recommendationGeneration = 0
+let visible = false
+async function refreshGuides() {
+  if (!visible || config.useMock) return
+  const run = ++recommendationGeneration
+  const account = session.getEpoch()
+  const active = () => visible && run === recommendationGeneration && account === session.getEpoch()
+  recommendationError.value = false
+  try {
+    const result = await recommendedGuides()
+    if (active()) {
+      recommendations.value = result.items
+      recommendationReady.value = true
+    }
+  } catch {
+    if (active()) {
+      recommendations.value = []
+      recommendationError.value = true
+    }
+  }
+}
 const {
   wish: hotWishes,
   whisper: hotWhispers,
@@ -29,8 +47,30 @@ const {
 } = useHotContent()
 const refreshHot = () => Promise.all([loadHot('wish'), loadHot('whisper')])
 onShow(() => {
+  visible = true
   void refreshHot()
+  void banners.value?.show()
+  void refreshGuides()
 })
+function leave() {
+  visible = false
+  recommendationGeneration++
+  banners.value?.hide()
+}
+onHide(leave)
+onUnload(leave)
+watch(banners, (instance) => {
+  if (visible) void instance?.show()
+})
+watch(
+  () => session.getEpoch(),
+  () => {
+    recommendations.value = []
+    recommendationReady.value = false
+    void refreshGuides()
+  },
+  { flush: 'sync' },
+)
 const shortcuts = [
   {
     label: '许个心愿',
@@ -38,7 +78,7 @@ const shortcuts = [
     art: 'entry-wish',
     url: '/pages/wishes/shortcut?compose=1',
   },
-  { label: '说说心事', caption: '有人在听', art: 'entry-whisper', url: '/pages/whispers/editor' },
+  { label: '说说悄悄话', caption: '有人在听', art: 'entry-whisper', url: '/pages/whispers/editor' },
   {
     label: '找个搭子',
     caption: '遇见同路人',
@@ -51,7 +91,7 @@ function openShortcut(url: string) {
 }
 onPullDownRefresh(async () => {
   try {
-    await Promise.all([load(), refreshWhispers(), refreshHot()])
+    await Promise.all([refreshHot(), refreshGuides(), banners.value?.refresh()])
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -72,14 +112,7 @@ onPullDownRefresh(async () => {
         >我的主页 ›</navigator
       ><LoginLink v-else class="small-link">登录 ›</LoginLink>
     </view>
-    <view class="home-hero"
-      ><image src="/static/illustrations/pond.jpg" mode="aspectFill" class="home-hero-art" /><view
-        class="home-hero-copy"
-        ><text class="hero-kicker">鲤愿池 · 把善意交给彼此</text
-        ><text class="hero-title">小小心愿，<br />也值得被看见。</text
-        ><text class="hero-subtitle">许愿有人应，心事有人听。</text></view
-      ></view
-    >
+    <HomeBanners ref="banners" />
     <view class="quick-grid">
       <view
         v-for="entry in shortcuts"
@@ -102,6 +135,27 @@ onPullDownRefresh(async () => {
       >
       <text class="ui-text-reset small-link">查看 ›</text>
     </navigator>
+    <view v-if="!config.useMock">
+      <view class="section-heading">
+        <text class="ui-section-title">推荐攻略</text>
+        <navigator class="ui-link small-link" url="/pages/guides/index">全部攻略 ›</navigator>
+      </view>
+      <GuidePreview v-for="item in recommendations" :key="item.id" :item="item" recommended />
+      <text
+        v-if="recommendationReady && !recommendationError && !recommendations.length"
+        class="ui-state"
+      >
+        暂无可推荐攻略。
+      </text>
+      <button
+        v-if="recommendationError"
+        class="ui-button"
+        :loading="isPageActionPending('home-guides-refresh')"
+        @click="runPageAction(refreshGuides, 'home-guides-refresh')"
+      >
+        重新读取推荐
+      </button>
+    </view>
     <view
       role="button"
       class="kindness-strip"
@@ -131,94 +185,12 @@ onPullDownRefresh(async () => {
         :error="hotErrors.whisper"
       />
     </view>
-    <view class="section-heading"
-      ><text class="ui-section-title">新鲜心愿</text
-      ><view
-        role="button"
-        class="small-link"
-        @click="runPageAction(() => openMainPage('/pages/wishes/index'))"
-        >去捞一捞 ›</view
-      ></view
-    >
-    <WishPreview v-for="wish in rows" :key="wish.id" :wish="wish" compact />
-    <view v-if="!rows.length && !error" class="ui-state">
-      <AppIcon name="fish" :size="52" />
-      <text class="ui-copy">{{
-        busy ? '正在捞起新鲜心愿…' : '心愿池静静的，等你投下第一份期待。'
-      }}</text>
-    </view>
-    <view class="section-heading"
-      ><text class="ui-section-title">悄悄话</text
-      ><view
-        role="button"
-        class="small-link"
-        @click="runPageAction(() => openMainPage('/pages/whispers/index'))"
-        >去听一听 ›</view
-      ></view
-    >
-    <navigator
-      v-for="item in latestWhispers"
-      :key="item.id"
-      :url="`/pages/whispers/detail?id=${encodeURIComponent(item.id)}`"
-      class="ui-section home-whisper"
-    >
-      <WhisperContent :content="item" preview />
-      <view class="card-meta"
-        ><AppIcon name="heart" :size="28" /><text class="ui-text"
-          >{{ item.hug_count }} 个抱抱 · {{ item.comment_count }} 条暖评</text
-        ></view
-      >
-    </navigator>
-    <view v-if="!latestWhispers.length && !whispersError" class="ui-state">
-      <text class="ui-copy">{{
-        whispersBusy
-          ? '正在听见你的心事…'
-          : whispersReady
-            ? '有些话，轻轻说就好。这里有人愿意听。'
-            : '心事也值得被温柔以待。'
-      }}</text>
-    </view>
-    <AppNotice :message="error" kind="error" />
-    <AppNotice :message="whispersError" kind="error" />
-    <text class="ui-text-reset page-footnote">许愿有人应，心事有人听。</text>
+    <text class="ui-text-reset page-footnote">许愿有人应，悄悄话有人听。</text>
   </AppPage>
 </template>
 <style scoped>
 .greeting-row {
   padding: 10rpx 0;
-}
-.home-hero {
-  height: 340rpx;
-  margin-bottom: 12rpx;
-}
-.home-hero-art {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  inset: 0;
-  opacity: 0.72;
-}
-.home-hero-copy {
-  position: relative;
-  padding: 40rpx 32rpx;
-  color: #091d3d;
-}
-.hero-kicker {
-  display: block;
-  font-size: 20rpx;
-  margin: 0 0 12rpx;
-}
-.hero-title {
-  display: block;
-  font-size: 46rpx;
-  line-height: 1.35;
-  font-weight: 700;
-  margin: 0;
-}
-.hero-subtitle {
-  display: block;
-  font-size: 24rpx;
-  margin-top: 18rpx;
 }
 .quick-grid {
   margin: 0 0 12rpx;
@@ -236,10 +208,6 @@ onPullDownRefresh(async () => {
 .section-heading + .section-heading {
   padding-top: 0;
 }
-.home-whisper {
-  color: var(--theme-ink);
-}
-
 .matchmaking-entry {
   display: flex;
   align-items: center;
