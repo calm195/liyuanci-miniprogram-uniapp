@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { contentSafetyMessage } from '../../src/utils/content-safety.ts'
 import * as imageUpload from '../../src/utils/image-upload.ts'
+import { mergePublicComments } from '../../src/utils/comment-order.ts'
 import * as operationFeedback from '../../src/utils/operation-feedback.ts'
 
 // 执行实际页面脚本及API适配器，仅替换平台、会话与传输边界。
@@ -32,8 +33,33 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     const store = module.useWishCommentCommands(createPinia())
     context.useWishCommentCommands = () => store
   }
+  if (source.includes("from '@/composables/use-comment-location'") && !context.useCommentLocation) {
+    const location = await loadRuntime(
+      readFileSync(
+        new URL('../../src/composables/use-comment-location.ts', import.meta.url),
+        'utf8',
+      ),
+      {
+        session: context.session,
+        request: context.request ?? (async () => ({ state: 'pending' })),
+        RequestError: context.RequestError ?? Error,
+        uni: context.uni,
+      },
+    )
+    context = { ...location, ...context }
+  }
+  if (source.includes("from '@/stores/comment-recovery'") && !context.useCommentRecovery) {
+    const { createPinia, defineStore } = await import('pinia')
+    const module = await loadRuntime(
+      readFileSync(new URL('../../src/stores/comment-recovery.ts', import.meta.url), 'utf8'),
+      { defineStore, session: context.session },
+    )
+    const store = module.useCommentRecovery(createPinia())
+    context = { useCommentRecovery: () => store, ...context }
+  }
   context = {
     ...(source.includes("from '@/utils/operation-feedback'") ? operationFeedback : {}),
+    ...(source.includes("from '@/utils/comment-order'") ? { mergePublicComments } : {}),
     ...(source.includes('const whispers = useWhispersStore()') && !context.useWhispersStore
       ? {
           useWhispersStore: () => ({ loadAnonymousName: async () => {} }),
