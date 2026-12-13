@@ -68,6 +68,8 @@ const groups = [
     { label: '我的收藏', icon: 'star', url: '/pages/favorites/index' },
     { label: '聊天', icon: 'chat', url: '/pages/inbox/index?view=conversations' },
     { label: '我的学习申请', icon: 'book', url: '/pages/resources/applications' },
+    { label: '我的攻略', icon: 'book', url: '/pages/guides/mine' },
+    { label: '我的投稿', icon: 'send', url: '/pages/events/mine' },
     { label: '我的应愿', icon: 'send', url: '/pages/applications/index' },
     { label: '包分配资料', icon: 'heart', url: '/pages/matchmaking/profile' },
     { label: '包分配活动', icon: 'heart', url: '/pages/matchmaking/index' },
@@ -151,12 +153,11 @@ onPullDownRefresh(async () => {
           <text class="ui-text-reset profile-name">{{
             user.user?.nickname || (user.isLoggedIn ? '一条热心的锦鲤' : '遇见你，真好')
           }}</text>
-          <text class="ui-text-reset profile-arrow" aria-hidden="true">→</text>
         </view>
       </button>
       <button
         v-if="canOpenVerification"
-        class="ui-text-reset profile-verification category-pill mint"
+        class="ui-text-reset profile-verification profile-verification-label"
         hover-class="tap-feedback"
         aria-label="打开身份认证"
         :loading="isPageActionPending('profile-open-verification')"
@@ -164,9 +165,18 @@ onPullDownRefresh(async () => {
       >
         {{ user.label }}
       </button>
-      <text v-else class="ui-text-reset category-pill mint">{{
+      <text v-else class="ui-text-reset profile-verification-label">{{
         user.isLoggedIn && !user.validated ? '资格待校验' : user.label
       }}</text>
+      <button
+        class="ui-link profile-arrow"
+        hover-class="tap-feedback"
+        aria-label="打开个人资料"
+        :loading="isPageActionPending('profile-open-details-arrow')"
+        @click="runPageAction(openProfile, 'profile-open-details-arrow')"
+      >
+        <text class="ui-text-reset" aria-hidden="true">→</text>
+      </button>
     </view>
     <view class="profile-tools">
       <button
@@ -451,23 +461,31 @@ onPullDownRefresh(async () => {
   white-space: nowrap;
   font-size: 34rpx;
 }
-.profile-heading .category-pill {
+.page .profile-verification-label {
   flex-shrink: 0;
   margin: 0;
+  background: transparent;
+  color: var(--theme-teal);
   white-space: nowrap;
   font-size: 22rpx;
   padding: 8rpx 12rpx;
 }
-.profile-verification {
+.page .profile-verification {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   border: 0;
+  line-height: 1.4;
 }
 .profile-verification::after {
   border: 0;
 }
-.profile-heading-row .profile-arrow {
+.page .profile-arrow {
   flex-shrink: 0;
-  margin: 0;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 36rpx;
   color: var(--theme-teal);
 }
