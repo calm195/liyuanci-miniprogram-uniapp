@@ -136,10 +136,7 @@ const canSubmitDemo = computed(
 function scanTime(value: string) {
   const parsed = Date.parse(value)
   if (!Number.isFinite(parsed)) return ''
-  return (
-    new Date(parsed + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ') +
-    '（北京时间）'
-  )
+  return new Date(parsed + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ')
 }
 function stopScanPolling() {
   scanPoller.stop()

@@ -150,12 +150,13 @@ useLoginRefresh(() => reload())
               :loading="isPageActionPending('matchmaking-save-profile')"
               @click="runPageAction(() => saveForm(), 'matchmaking-save-profile')"
             >
-              {{ pending ? '原样重试保存' : '保存包分配资料' }}
+              {{ pending ? '核实本次保存' : '保存包分配资料' }}
             </button></template
           >
         </MatchmakingForm>
         <view class="save-status" aria-live="polite"
-          ><text v-if="pending" class="content-text">上次保存结果尚未确认，请使用原请求重试。</text
+          ><text v-if="pending && !error" class="content-text"
+            >上次保存未收到有效回复，请核实。</text
           ><text v-else-if="saving" class="content-text">正在保存…</text
           ><text v-else-if="dirty" class="content-text">有改动尚未保存</text
           ><text v-else class="content-text">修改后自动保存，也可手动保存。</text
@@ -166,7 +167,7 @@ useLoginRefresh(() => reload())
             :loading="isPageActionPending('matchmaking-save-draft')"
             @click="runPageAction(() => saveForm(), 'matchmaking-save-draft')"
           >
-            {{ pending ? '原样重试保存' : '保存当前资料' }}
+            {{ pending ? '核实本次保存' : '保存当前资料' }}
           </button></view
         >
       </template>
@@ -185,7 +186,8 @@ useLoginRefresh(() => reload())
       >
         保存并返回活动
       </button>
-      <AppNotice :message="error" kind="error" /><AppNotice :message="notice" kind="info" />
+      <AppNotice :message="error" :kind="pending ? 'uncertain' : 'error'" />
+      <AppNotice :message="notice" kind="info" />
     </view>
   </AppPage>
 </template>

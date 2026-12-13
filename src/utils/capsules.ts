@@ -16,7 +16,7 @@ export const capsuleStates: Record<Capsule['status'], string> = {
 // 预约时间须为完整北京时间；输入和协议均精确到秒。
 export function capsuleUnlockAt(local: string, serverNow: number): string {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(local))
-    throw new Error('请选择完整的北京时间，秒数为00至59。')
+    throw new Error('请选择完整的日期和时间，秒数为00至59。')
   const instant = Date.parse(local.replace(' ', 'T') + '+08:00')
   if (!Number.isFinite(instant) || beijingTime(new Date(instant).toISOString()) !== local)
     throw new Error('预约日期或时间无效。')

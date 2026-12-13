@@ -7,6 +7,7 @@ import { config } from '@/config'
 import { RequestError } from '@/utils/request'
 import { writeMatchmaking } from '@/api/matchmaking'
 import type { MatchmakingCommand } from '@/types/matchmaking'
+import { pendingOperationMessage } from '@/utils/operation-feedback'
 
 export function matchmakingFailure(failure: unknown): string {
   if (!(failure instanceof RequestError))
@@ -20,7 +21,7 @@ export function matchmakingFailure(failure: unknown): string {
   if (failure.statusCode === 409) return '活动、报名或配对状态已变化，请刷新后核对再操作。'
   if (failure.statusCode === 400) return '资料或操作不符合活动规则，请核对填写内容和活动时间。'
   if (failure.statusCode === 429) return '操作较频繁，请稍后再试。'
-  return '尚未确认操作结果，请检查网络后原样重试。'
+  return '暂时无法获取有效回复，请稍后再试。'
 }
 
 // 将敏感页面绑定到账号与可见代次；隐藏时清理展示，待确认命令跨页面保留在账号内存仓。
@@ -134,7 +135,15 @@ export function useMatchmakingPage(
         ![408, 429].includes(failure.statusCode)
       )
         commands.remove(command.activityId)
-      const message = matchmakingFailure(failure)
+      const action = {
+        profile: '保存包分配资料',
+        enroll: '报名',
+        withdraw: '退出活动',
+        open: '保存查看记录',
+      }
+      const message = commands.get(command.activityId)
+        ? pendingOperationMessage(failure, action[command.kind], '核实本次操作')
+        : matchmakingFailure(failure)
       // 已获明确的访问拒绝时立即撤下旧资料，不能等用户手动刷新才停止展示。
       if (failure instanceof RequestError && [401, 403, 404].includes(failure.statusCode)) reset()
       error.value = message

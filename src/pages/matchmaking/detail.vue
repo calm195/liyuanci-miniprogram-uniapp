@@ -463,7 +463,7 @@ watch(
           ><text class="content-text">活动结束</text
           ><text class="content-text">{{ beijingTime(activity.ends_at) }}</text></view
         >
-        <text class="content-text muted">以上时间均为北京时间。结果以运营实际发布为准。</text>
+        <text class="content-text muted">结果以运营实际发布为准。</text>
         <text v-if="publicActivity" class="content-text muted">报名需要通过平台学生认证。</text>
         <LoginLink
           v-if="publicActivity && activity.phase === 'registration'"
@@ -491,13 +491,13 @@ watch(
         </button></view
       >
       <view v-if="pending" class="match-card"
-        ><text class="content-text">上次操作结果尚未确认，已保留原始请求。请原样重试核实结果。</text
+        ><text v-if="!error" class="content-text">上次没有收到有效回复，请核实这次操作。</text
         ><button
           :disabled="busy || writing"
           :loading="isPageActionPending('matchmaking-retry-command')"
           @click="runPageAction(() => retry(), 'matchmaking-retry-command')"
         >
-          原样重试上次操作
+          核实本次操作
         </button></view
       >
       <button
@@ -508,7 +508,8 @@ watch(
         刷新活动状态
       </button>
       <navigator url="/pages/matchmaking/index" class="small-link">返回包分配活动列表 ›</navigator>
-      <AppNotice :message="error" kind="error" /><AppNotice :message="notice" kind="success" />
+      <AppNotice :message="error" :kind="pending ? 'uncertain' : 'error'" />
+      <AppNotice :message="notice" kind="success" />
     </view>
   </AppPage>
 </template>

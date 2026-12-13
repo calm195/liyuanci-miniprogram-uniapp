@@ -105,7 +105,7 @@ useLoginRefresh(() => load())
       </view>
       <view class="ui-section ce-group">
         <text class="ui-section-title">约定一个时间</text>
-        <text class="ui-meta">北京时间，精确到秒</text>
+        <text class="ui-meta">精确到秒</text>
         <view class="ui-field"
           ><text class="ui-label">日期</text
           ><picker
@@ -180,9 +180,12 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('pages-capsules-create-button-3')"
       @click="runPageAction(page.retry, 'pages-capsules-create-button-3')"
     >
-      使用原请求重试
+      核实本次胶囊操作
     </button>
-    <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    <AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 <style scoped>

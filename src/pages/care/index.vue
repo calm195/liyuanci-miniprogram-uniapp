@@ -143,8 +143,7 @@ useLoginRefresh(() => load())
     <text class="ui-copy">你可以在这里查看为你提供的援助资料。</text>
     <view class="notice">
       <text class="ui-copy"
-        >平台人工处理时段为北京时间
-        8:00–22:00，夜间由自动措施处理并保留待办，次日由危机处置人员接手。</text
+        >平台人工处理时段为 8:00–22:00，夜间由自动措施处理并保留待办，次日由危机处置人员接手。</text
       >
       <text class="ui-copy"
         >援助渠道的服务时间与平台人工处理时间分别说明；平台不承诺全天人工值守或首次响应时限。</text

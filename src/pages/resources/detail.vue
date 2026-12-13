@@ -329,7 +329,7 @@ useLoginRefresh(() => load())
         /></view>
         <view class="learning-detail-info"
           ><ContentStats :views="detail.view_count" /><text class="learning-meta"
-            >更新时间 · {{ beijingTime(detail.updated_at) }}（北京时间）</text
+            >更新时间 · {{ beijingTime(detail.updated_at) }}</text
           ></view
         ></view
       >

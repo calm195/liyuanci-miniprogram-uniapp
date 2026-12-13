@@ -75,7 +75,7 @@ useLoginRefresh(() => load())
               ? '有一份期待，正在路上'
               : '写给自己的一封信'
         }}</text>
-        <text class="ui-meta">预约时间 · {{ beijingTime(record.unlock_at) }}（北京时间）</text>
+        <text class="ui-meta">预约时间 · {{ beijingTime(record.unlock_at) }}</text>
         <button
           class="ui-button"
           :disabled="locked"
@@ -139,9 +139,12 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('pages-capsules-detail-button-4')"
       @click="runPageAction(page.retry, 'pages-capsules-detail-button-4')"
     >
-      使用原请求重试
+      核实本次胶囊操作
     </button>
-    <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+    <AppNotice :message="notice" kind="info" /><AppNotice
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 <style scoped>
