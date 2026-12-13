@@ -29,9 +29,9 @@ export function openMainPage(url: string): Promise<void> {
   const entry = mainNavigation.find((item) => item.url === path)
   if (!entry) return Promise.reject(new Error('导航目标无效'))
   pendingQuery =
-    entry.key === 'pond'
+    entry.key === 'pond' && query
       ? Object.fromEntries(
-          (query ? query.split('&') : []).map((part) => {
+          query.split('&').map((part) => {
             const [key, value = ''] = part.split('=')
             return [decodeURIComponent(key ?? ''), decodeURIComponent(value)]
           }),

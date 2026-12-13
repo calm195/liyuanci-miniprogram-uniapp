@@ -13,6 +13,7 @@ export function useContentDraft<T extends object>(
   kind: 'wish' | 'whisper',
   owner: () => string,
   fields: () => T,
+  serialize: (value: T) => string = JSON.stringify,
 ) {
   const message = ref('')
   let current: {
@@ -42,7 +43,7 @@ export function useContentDraft<T extends object>(
       .map(encodeURIComponent)
       .join(':')
     const stored = storage.get<SavedDraft<T>>(key)
-    const defaultFields = JSON.stringify(fields())
+    const defaultFields = serialize(fields())
     const draft = unsaved ?? stored?.value
     if (draft && typeof draft === 'object' && !Array.isArray(draft)) apply(draft)
     current = {
@@ -62,22 +63,35 @@ export function useContentDraft<T extends object>(
   }
 
   function persist() {
-    if (!current || !active()) return
+    if (!current || !active()) return false
     const value = fields()
-    if (JSON.stringify(value) === current.baseline) {
-      storage.remove(current.key)
-      message.value = ''
-      return
-    }
     try {
+      if (serialize(value) === current.baseline) return remove()
       storage.set(current.key, { value, version: current.version } satisfies SavedDraft<T>)
       message.value =
         current.version === current.serverVersion
           ? '草稿已自动保存到本机'
           : '云端版本已更新，已恢复本机草稿，请核对后提交。'
+      return true
     } catch {
       message.value = '本机草稿保存失败，请暂时保留当前编辑页面。'
+      return false
     }
+  }
+
+  function remove() {
+    if (current && (!active() || storage.remove(current.key) === false)) {
+      message.value = '暂时无法删除本机草稿，请留在编辑页重试。'
+      return false
+    }
+    message.value = ''
+    return true
+  }
+
+  function discard() {
+    if (!remove()) return false
+    pause()
+    return true
   }
 
   function finish() {
@@ -86,6 +100,16 @@ export function useContentDraft<T extends object>(
   }
 
   watch(fields, persist, { deep: true, flush: 'sync' })
-  watch([owner, () => session.getEpoch() ?? 0], pause, { flush: 'sync' })
-  return { message, open, pause, finish }
+  watch(() => session.getEpoch() ?? 0, pause, { flush: 'sync' })
+  watch(
+    owner,
+    (account) => {
+      // 同一会话资格暂时无法确认时暂停写入，重新确认后保存当前编辑内容。
+      if (!account || !current) return
+      if (account !== current.owner) pause()
+      else persist()
+    },
+    { flush: 'sync' },
+  )
+  return { message, open, pause, finish, discard, persist }
 }

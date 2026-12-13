@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { editableArticle } from '@/utils/topic-editor'
 import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
-import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
-import { useLoginRefresh } from '@/composables/use-login'
+import { restoreFeedHashtagOrigin } from '@/utils/hashtag-navigation'
+import { useLogin, useLoginRefresh } from '@/composables/use-login'
 import { useContentDraft } from '@/composables/use-content-draft'
+import { operationWasNotSent, pendingOperationMessage } from '@/utils/operation-feedback'
 import AppPage from '@/components/AppPage.vue'
+import AppSheet from '@/components/AppSheet.vue'
 import FeedPageHero from '@/components/FeedPageHero.vue'
 import WishPreview from '@/components/WishPreview.vue'
 import WishImageEditor from '@/components/WishImageEditor.vue'
 import WishIdentityEditor from '@/components/WishIdentityEditor.vue'
 import StoryWall from '@/components/StoryWall.vue'
 import ContentSearchBar from '@/components/ContentSearchBar.vue'
+import FeedActions from '@/components/FeedActions.vue'
 import type { ContentSort } from '@/types/content'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { config } from '@/config'
 import { useUserStore } from '@/stores/user'
 import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
@@ -31,13 +34,23 @@ import {
   deleteWishDraft,
   submitWishReview,
   publishWish,
-  getWish,
+  getOwnWish,
+  recheckPublicWishCard,
 } from '@/api/wishes'
+import {
+  emptyFeedRound,
+  FeedCursorError,
+  FeedRecheckError,
+  feedCursor,
+  recheckFeedRows,
+  takeFeedBatch,
+} from '@/utils/feed-round'
 import { categories, campuses, rewards } from '@/types/wish'
 import type { WishInput, WishResult, WishState } from '@/types/wish'
 import { emptyWish, validateWish, wishStateLabels, publicWishBody } from '@/utils/wish'
 const props = defineProps<{ mainTab?: boolean }>()
 const user = useUserStore()
+const { requestLogin } = useLogin()
 const publishingPolicy = useContentPublishingPolicyStore()
 const { hidden } = useHiddenWishes()
 const store = useWishStore()
@@ -47,18 +60,39 @@ const storyWall = ref<{ refresh: () => Promise<void>; hide: () => void; show: ()
   null,
 )
 const requestedEdit = ref('')
-const category = ref<WishInput['category'] | ''>('')
-const campus = ref<WishInput['campus'] | ''>('')
+const plazaCategory = ref<WishInput['category'] | ''>('')
+const myCategory = ref<WishInput['category'] | ''>('')
+const plazaCampus = ref<WishInput['campus'] | ''>('')
+const myCampus = ref<WishInput['campus'] | ''>('')
+const category = computed({
+  get: () => (own.value ? myCategory.value : plazaCategory.value),
+  set: (value: WishInput['category'] | '') => {
+    if (own.value) myCategory.value = value
+    else plazaCategory.value = value
+  },
+})
+const campus = computed({
+  get: () => (own.value ? myCampus.value : plazaCampus.value),
+  set: (value: WishInput['campus'] | '') => {
+    if (own.value) myCampus.value = value
+    else plazaCampus.value = value
+  },
+})
 const state = ref<WishState | ''>('')
 const keyword = ref('')
 const sort = ref<ContentSort>('time')
 const items = ref<WishResult[]>([])
 const cursor = ref<string | null>(null)
 const busy = ref(false)
+const batchReady = ref(false)
+let round = emptyFeedRound<WishResult>()
+let scrollTop = 0
 const error = ref('')
 const editing = ref(false)
 const editingId = ref<string>()
 const editingWish = ref<WishResult | null>(null)
+const confirmDraftReturn = ref(false)
+const limitedRevision = computed(() => editingWish.value?.limited_revision === true)
 const imageScanStates = computed(() =>
   Object.fromEntries(
     editingWish.value?.images?.map(({ id, scan_state }) => [id, scan_state]) ?? [],
@@ -72,9 +106,12 @@ const pendingWrite = ref<{
   epoch: number
   owner: string
   commitsDraft: boolean
+  operation: string
+  createsDraft: boolean
   savedDraft?: string
 } | null>(null)
 const commandLocked = computed(() => writing.value || !!pendingWrite.value)
+const showBatchAction = computed(() => !own.value && !config.useMock && batchReady.value)
 const listEpoch = ref(-1)
 const listOwner = ref('')
 let writeGeneration = 0
@@ -124,10 +161,15 @@ function allowed(wish: WishResult, action: WishAction) {
   )
 }
 const form = ref(emptyWish())
+function serializeDraft({ image_ids, ...fields }: WishInput) {
+  return JSON.stringify({ ...fields, image_ids: image_ids ?? [] })
+}
+const emptyForm = serializeDraft(emptyWish())
 const localDraft = useContentDraft(
   'wish',
   () => (user.validated ? user.user?.id || '' : ''),
   () => form.value,
+  serializeDraft,
 )
 const draftMessage = localDraft.message
 const identityEditor = ref<{
@@ -159,7 +201,129 @@ const rows = computed(() => {
     )
   })
 })
+const cursorInvalid = ref(false)
+const retryBatchRead = ref<'first' | 'recheck' | null>(null)
+let plazaItems: WishResult[] = []
+
+function clearRound() {
+  round = emptyFeedRound()
+  batchReady.value = false
+  cursorInvalid.value = false
+  retryBatchRead.value = null
+  plazaItems = []
+  scrollTop = 0
+}
+function matchesWish(wish: WishResult) {
+  const content = wish.public
+  if (!content || !publicWishBody(wish) || hidden.value.has(wish.id)) return false
+  if (category.value && content.category !== category.value) return false
+  if (campus.value && content.campus !== campus.value) return false
+  const query = keyword.value.trim().toLocaleLowerCase()
+  return (
+    !query ||
+    [content.title, content.body].some((value) => value?.toLocaleLowerCase().includes(query))
+  )
+}
+async function recheckWish(wish: WishResult) {
+  try {
+    const current = await recheckPublicWishCard(wish.id)
+    return matchesWish(current) ? current : undefined
+  } catch (failure) {
+    if (failure instanceof RequestError && [404, 410].includes(failure.statusCode)) return
+    throw failure
+  }
+}
+async function loadBatch(change: 'first' | 'append' | 'replace' | 'recheck') {
+  if (!visible.value || busy.value || own.value || wall.value) return
+  const current = ++generation
+  const epoch = session.getEpoch()
+  const active = () =>
+    visible.value &&
+    generation === current &&
+    epoch === session.getEpoch() &&
+    !own.value &&
+    !wall.value
+  const previous = change === 'first' ? emptyFeedRound<WishResult>() : round
+  busy.value = true
+  retryBatchRead.value = null
+  error.value = ''
+  try {
+    if (change === 'recheck') {
+      const updated = await recheckFeedRows(items.value, recheckWish, active)
+      if (active()) {
+        items.value = updated.rows
+        if (updated.failed) {
+          retryBatchRead.value = 'recheck'
+          error.value = '部分内容暂未核对，请重试。'
+        }
+      }
+      return
+    }
+    const result = await takeFeedBatch(
+      previous,
+      20,
+      (cursor) =>
+        listWishes(
+          false,
+          {
+            ...(cursor ? { cursor } : {}),
+            keyword: keyword.value,
+            sort: sort.value,
+            limit: 20,
+            ...(category.value ? { category: category.value } : {}),
+            ...(campus.value ? { campus: campus.value } : {}),
+          },
+          // 登录失效时由页面丢弃旧轮次，使用游客身份重新请求首批。
+          false,
+        ),
+      matchesWish,
+      recheckWish,
+      active,
+      change === 'replace',
+    )
+    if (!result || !active()) return
+    round = result.round
+    cursor.value = feedCursor(round)
+    cursorInvalid.value = false
+    if (result.items.length || change !== 'append') {
+      items.value = change === 'append' ? [...items.value, ...result.items] : result.items
+      if (change !== 'append') {
+        scrollTop = 0
+        uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+      }
+    }
+    listEpoch.value = epoch
+    listOwner.value = ''
+    batchReady.value = true
+  } catch (failure) {
+    if (!active()) return
+    if (failure instanceof FeedRecheckError) {
+      round.remainder = failure.rows
+      cursor.value = feedCursor(round)
+    }
+    if (
+      failure instanceof FeedCursorError ||
+      (change !== 'first' &&
+        failure instanceof RequestError &&
+        [400, 409].includes(failure.statusCode))
+    ) {
+      cursorInvalid.value = true
+      error.value = '分页已变化，请再次点击换一批。'
+    } else {
+      if (change === 'first') retryBatchRead.value = 'first'
+      error.value = '加载失败，请重试。'
+    }
+  } finally {
+    if (current === generation) busy.value = false
+  }
+}
+async function nextBatch() {
+  if (busy.value || commandLocked.value || editing.value || wall.value || !showBatchAction.value)
+    return
+  await loadBatch(cursor.value && !cursorInvalid.value ? 'replace' : 'first')
+}
 async function load(more = false) {
+  if (!config.useMock && !own.value) return loadBatch(more ? 'append' : 'first')
   const current = ++generation
   const epoch = session.getEpoch()
   error.value = ''
@@ -197,18 +361,47 @@ async function load(more = false) {
   }
 }
 async function search(value: string, order: ContentSort) {
+  if (own.value || wall.value || commandLocked.value) return
   keyword.value = value
   sort.value = order
-  items.value = []
+  resetList(true)
   await load()
 }
-function tab(value: boolean) {
-  if (commandLocked.value) return
-  own.value = value
-  wall.value = false
+function resetList(resetRound: boolean) {
+  generation++
+  busy.value = false
   items.value = []
-  state.value = ''
-  return load()
+  cursor.value = null
+  if (resetRound) clearRound()
+}
+function rememberPlaza() {
+  if (!own.value && !wall.value && batchReady.value) plazaItems = items.value
+}
+function useRememberedPlaza() {
+  items.value = plazaItems
+  listEpoch.value = session.getEpoch()
+  listOwner.value = ''
+  cursor.value = feedCursor(round)
+}
+async function tab(value: boolean, forWall = false) {
+  if (commandLocked.value) return
+  if (own.value === value && wall.value === forWall) return
+  rememberPlaza()
+  const savedPosition = scrollTop
+  resetList(false)
+  own.value = value
+  wall.value = forWall
+  error.value = ''
+  if (forWall) return
+  if (!value && !config.useMock && batchReady.value) {
+    useRememberedPlaza()
+    const activeGeneration = generation + 1
+    await loadBatch('recheck')
+    if (generation === activeGeneration && visible.value && savedPosition > 0)
+      uni.pageScrollTo({ scrollTop: savedPosition, duration: 0 })
+    return
+  }
+  await load()
 }
 function edit(wish?: WishResult) {
   if (commandLocked.value) return
@@ -239,6 +432,30 @@ function edit(wish?: WishResult) {
     form.value = draft
   })
 }
+
+function composeWish() {
+  if (commandLocked.value) return
+  if (config.useMock || user.isLoggedIn) {
+    edit()
+    return
+  }
+  requestLogin(async () => {
+    const epoch = session.getEpoch()
+    const account = user.user?.id
+    const entry = entryGeneration
+    await publishingPolicy.refresh()
+    if (
+      !visible.value ||
+      entry !== entryGeneration ||
+      epoch !== session.getEpoch() ||
+      !account ||
+      account !== user.user?.id ||
+      !user.validated
+    )
+      return
+    if (config.wishWritesReady && canCreate.value) edit()
+  })
+}
 async function save(submit = false) {
   if (topicEditor.value?.finish() === false) return
   if (imagesBusy.value) {
@@ -246,9 +463,22 @@ async function save(submit = false) {
     return
   }
   try {
-    const identity = identityEditor.value?.prepare()
+    const original = limitedRevision.value ? editingWish.value?.own_content : undefined
+    const identity = original
+      ? {
+          identity_mode: original.identity_mode,
+          identity_tags: original.identity_tags,
+          identity_tags_from_profile: original.identity_tags_from_profile,
+          identity_dictionary_version: original.identity_dictionary_version,
+          campus: original.campus,
+          category: original.category,
+          reward_method: original.reward_method || form.value.reward_method,
+          reward_text: original.reward_text,
+          duration_days: original.duration_days || form.value.duration_days,
+        }
+      : identityEditor.value?.prepare()
     const input: WishInput = JSON.parse(JSON.stringify({ ...form.value, ...identity }))
-    if (input.identity_mode !== 'semi') {
+    if (!limitedRevision.value && input.identity_mode !== 'semi') {
       input.identity_tags_from_profile = true
       delete input.identity_tags
       delete input.identity_dictionary_version
@@ -274,9 +504,18 @@ async function save(submit = false) {
       let saved: WishResult | undefined
       await write(
         async (key, active) => {
-          saved ??= target
-            ? await updateWish(target, input, false, key)
-            : await createWish(input, key)
+          if (!saved) {
+            const result = target
+              ? await updateWish(target, input, false, key)
+              : await createWish(input, key)
+            if (
+              !result?.id ||
+              (target && result.id !== target.id) ||
+              !Number.isSafeInteger(result.version)
+            )
+              throw new RequestError('草稿回执不完整。', -2)
+            saved = result
+          }
           if (submit && active()) {
             // 草稿落库后只续办提交。响应丢失时复用同一草稿编号和提交键。
             localDraft.finish()
@@ -286,6 +525,8 @@ async function save(submit = false) {
         },
         submit ? '已提交，审核通过后自动发布' : '草稿已保存',
         true,
+        '保存心愿草稿',
+        !target,
       )
       return
     }
@@ -333,6 +574,8 @@ async function act(
           : action === 'publish'
             ? '发布成功'
             : '草稿已删除',
+        false,
+        action === 'submit' ? '心愿送审' : action === 'publish' ? '发布心愿' : '删除心愿草稿',
       )
       return
     }
@@ -346,6 +589,8 @@ async function write(
   command: (key: string, active: () => boolean) => Promise<unknown>,
   successMessage = '草稿已保存',
   commitsDraft = false,
+  operation = '保存心愿',
+  createsDraft = false,
 ) {
   if (commandLocked.value) return
   pendingWrite.value = {
@@ -355,6 +600,8 @@ async function write(
     epoch: session.getEpoch(),
     owner: user.user?.id || '',
     commitsDraft,
+    operation,
+    createsDraft,
   }
   await retryWrite(true)
 }
@@ -379,6 +626,34 @@ async function retryWrite(firstAttempt = false) {
   writing.value = true
   error.value = ''
   try {
+    if (!firstAttempt && attempt.createsDraft && !attempt.savedDraft) {
+      // 新建丢回执时没有服务端 ID，且旧键可能已过保留期限。仅核对本人记录。
+      const page = await listWishes(true, { limit: 8 })
+      if (!isCurrent()) return
+      const labels = page.items
+        .map((wish) => wish.own_content?.title?.trim())
+        .filter(Boolean)
+        .join('、')
+      const choice = await uni.showModal({
+        title: '核对最近的心愿',
+        content: labels
+          ? `最近记录包括「${labels}」。返回后可查看详情，请先确认是否已有本次心愿。`
+          : '最近列表暂无心愿。目前无法确认本次是否已保存，返回时会保留本机草稿。',
+        cancelText: '留在此页',
+        confirmText: '去我的心愿',
+      })
+      if (!isCurrent()) return
+      if (choice.confirm && localDraft.persist()) {
+        pendingWrite.value = null
+        cancelEdit()
+        own.value = true
+        await load()
+      } else
+        error.value = choice.confirm
+          ? '本机草稿保存失败，请继续保留当前编辑。'
+          : '本次保存尚无有效回执，当前编辑已保留。'
+      return
+    }
     await attempt.command(attempt.key, isCurrent)
     if (!isCurrent()) return
     pendingWrite.value = null
@@ -390,6 +665,15 @@ async function retryWrite(firstAttempt = false) {
   } catch (failure) {
     if (!isCurrent()) return
     const status = failure instanceof RequestError ? failure.statusCode || failure.code : 0
+    if (!firstAttempt && attempt.createsDraft && !attempt.savedDraft) {
+      error.value = '暂时无法核对我的心愿，请稍后再试。当前编辑已保留。'
+      return
+    }
+    if (firstAttempt && !attempt.savedDraft && operationWasNotSent(failure)) {
+      pendingWrite.value = null
+      error.value = '本次心愿操作未发出，请稍后再试。当前编辑已保留。'
+      return
+    }
     if (attempt.savedDraft && status >= 400 && status < 500 && ![408, 429].includes(status)) {
       pendingWrite.value = null
       cancelEdit()
@@ -440,7 +724,14 @@ async function retryWrite(firstAttempt = false) {
         cursor.value = null
         error.value = '当前无法完成操作，请刷新资格和心愿状态。'
       }
-    } else error.value = '操作结果尚未确认，草稿已保留，请使用原请求重试。'
+    } else {
+      error.value = pendingOperationMessage(
+        failure,
+        attempt.savedDraft ? '心愿送审' : attempt.operation,
+        attempt.createsDraft && !attempt.savedDraft ? '核对我的心愿' : '核实本次心愿操作',
+        attempt.savedDraft ? '心愿已存入草稿箱。' : undefined,
+      )
+    }
   } finally {
     if (writeId === writeGeneration) writing.value = false
   }
@@ -458,6 +749,7 @@ function selectFormOption(
   }
 }
 function cancelEdit() {
+  confirmDraftReturn.value = false
   localDraft.pause()
   editing.value = false
   editingWish.value = null
@@ -466,6 +758,45 @@ function cancelEdit() {
   imagesBusy.value = false
   imagesPicking.value = false
   pickerHid = false
+}
+async function returnToPlaza() {
+  cancelEdit()
+  error.value = ''
+  if (own.value || wall.value) {
+    await tab(false)
+    return
+  }
+  if (!batchReady.value) await load()
+  if (scrollTop > 0) {
+    await nextTick()
+    if (visible.value && !editing.value && !own.value && !wall.value)
+      uni.pageScrollTo({ scrollTop, duration: 0 })
+  }
+}
+function requestDraftReturn() {
+  if (!editing.value || editingId.value || commandLocked.value || confirmDraftReturn.value) return
+  if (imagesBusy.value || imagesPicking.value) {
+    error.value = '请等待图片处理完成，或移除未完成的图片后再返回。'
+    return
+  }
+  if (topicEditor.value?.finish() === false) return
+  if (serializeDraft(form.value) === emptyForm && localDraft.discard()) return returnToPlaza()
+  confirmDraftReturn.value = true
+}
+async function finishDraftReturn(saveLocally: boolean) {
+  if (!visible.value || !confirmDraftReturn.value || !editing.value || commandLocked.value) return
+  if (saveLocally && !localDraft.persist()) {
+    confirmDraftReturn.value = false
+    error.value = '本机草稿保存失败，请重试或继续编辑。'
+    return
+  }
+  if (saveLocally) uni.$emit?.('app:notice', { message: '心愿草稿已保存到本机。', kind: 'success' })
+  else if (!localDraft.discard()) {
+    confirmDraftReturn.value = false
+    error.value = '本机草稿未删除，请重试或继续编辑。'
+    return
+  }
+  await returnToPlaza()
 }
 function selectFilter(
   kind: 'category' | 'campus' | 'state',
@@ -476,15 +807,14 @@ function selectFilter(
   if (kind === 'category') category.value = categories[index]?.value || ''
   if (kind === 'campus') campus.value = campuses[index]?.value || ''
   if (kind === 'state') state.value = (Object.keys(wishStateLabels)[index] as WishState) || ''
-  items.value = []
+  resetList(!own.value)
   return load()
 }
-function clearProjection() {
+function clearProjection(keepRound = false, keepPlaza = false) {
   localDraft.pause()
+  confirmDraftReturn.value = false
   generation++
   writeGeneration++
-  listEpoch.value = -1
-  listOwner.value = ''
   writing.value = false
   pendingWrite.value = null
   imagesBusy.value = false
@@ -493,8 +823,13 @@ function clearProjection() {
   openingVerification = false
   editingId.value = undefined
   editingWish.value = null
-  items.value = []
-  cursor.value = null
+  if (!keepRound) {
+    listEpoch.value = -1
+    listOwner.value = ''
+    items.value = []
+    cursor.value = null
+    if (!keepPlaza) clearRound()
+  }
   busy.value = false
   form.value = emptyWish()
   editing.value = false
@@ -507,31 +842,57 @@ function leave() {
   entryGeneration++
   storyWall.value?.hide()
   visible.value = false
-  if (!openingVerification) clearProjection()
+  if (openingVerification) return
+  if (pendingWrite.value) {
+    items.value = []
+    cursor.value = null
+    listEpoch.value = -1
+    listOwner.value = ''
+  } else clearProjection(!own.value && !wall.value, true)
 }
-// 资格刷新会替换同一账号对象；仅在账号或会话真正变化时清理草稿。
-watch([() => user.user?.id, () => session.getEpoch()], clearProjection, { flush: 'sync' })
-function applyNavigationQuery(query: Record<string, string | undefined> | undefined) {
+// 清除旧账号正文和轮次，公共筛选条件与本人筛选分开保管。
+watch(
+  [() => user.user?.id, () => session.getEpoch()],
+  () => {
+    clearProjection()
+    myCategory.value = ''
+    myCampus.value = ''
+    state.value = ''
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => session.getEpoch(),
+  () => {
+    if (!config.useMock && visible.value && !session.getToken()) void loadBatch('first')
+  },
+)
+function applyNavigationQuery(query: Record<string, string | undefined>) {
   // 导航参数仅选择视图，发布资格仍由最新账号动作判定。
-  own.value = query?.own === '1'
-  const selected = categories.find((item) => item.value === query?.category)
-  category.value = selected?.value || ''
-  const selectedState = query?.state
-  state.value =
-    own.value &&
-    typeof selectedState === 'string' &&
-    Object.prototype.hasOwnProperty.call(wishStateLabels, selectedState)
-      ? (selectedState as WishState)
-      : ''
-  composeRequested = query?.compose === '1'
-  requestedEdit.value = typeof query?.edit === 'string' ? query.edit : ''
+  const ownView = query.own === '1'
+  rememberPlaza()
+  resetList(!ownView && 'category' in query)
+  own.value = ownView
+  wall.value = false
+  if ('category' in query)
+    category.value = categories.find((item) => item.value === query.category)?.value || ''
+  if (ownView) {
+    const selectedState = query.state
+    state.value =
+      typeof selectedState === 'string' &&
+      Object.prototype.hasOwnProperty.call(wishStateLabels, selectedState)
+        ? (selectedState as WishState)
+        : ''
+  } else if (batchReady.value) useRememberedPlaza()
+  composeRequested = query.compose === '1'
+  requestedEdit.value = typeof query.edit === 'string' ? query.edit : ''
 }
 async function show(query?: Record<string, string | undefined>) {
   if (pickerHid) {
     pickerHid = false
     return
   }
-  if (query) applyNavigationQuery(query)
+  if (query && Object.keys(query).length) applyNavigationQuery(query)
   visible.value = true
   const entry = ++entryGeneration
   const returningToDraft = openingVerification
@@ -541,7 +902,7 @@ async function show(query?: Record<string, string | undefined>) {
   if (!config.useMock)
     await Promise.all([publishingPolicy.refresh(), user.refresh(false, true).catch(() => {})])
   if (!visible.value || entry !== entryGeneration) return
-  if (returningToDraft && editing.value) return
+  if ((returningToDraft || pendingWrite.value) && editing.value) return
   if (compose) {
     if (config.useMock || (config.wishWritesReady && canCreate.value)) {
       edit()
@@ -552,19 +913,35 @@ async function show(query?: Record<string, string | undefined>) {
     storyWall.value?.show()
     return
   }
-  await load()
-  if (!visible.value || entry !== entryGeneration) return
-  await restoreHashtagOrigin(
-    'wish',
-    () => items.value.length,
-    () => cursor.value,
-    () => load(true),
-  )
+  const savedPosition = scrollTop
+  const epoch = session.getEpoch()
+  const before = rows.value.map((item) => item.id)
+  if (!config.useMock && !own.value && batchReady.value) await loadBatch('recheck')
+  else await load()
+  if (!visible.value || entry !== entryGeneration || epoch !== session.getEpoch()) return
+  if (!own.value) {
+    const read = generation
+    const active = () =>
+      visible.value &&
+      entry === entryGeneration &&
+      read === generation &&
+      epoch === session.getEpoch()
+    const restored = await restoreFeedHashtagOrigin(
+      'wish',
+      before,
+      rows.value.map((item) => item.id),
+      active,
+    )
+    if (!restored && savedPosition > 0) {
+      await nextTick()
+      if (active()) uni.pageScrollTo({ scrollTop: savedPosition, duration: 0 })
+    }
+  }
   if (requestedEdit.value) {
     const editId = requestedEdit.value
     requestedEdit.value = ''
     try {
-      const target = await getWish(editId)
+      const target = await getOwnWish(editId)
       if (!visible.value || entry !== entryGeneration) return
       // 将重新读取的版本写回列表，权限校验使用同一个对象，避免引用失配。
       const index = items.value.findIndex((item) => item.id === target.id)
@@ -593,7 +970,14 @@ async function refresh() {
     uni.stopPullDownRefresh()
   }
 }
-defineExpose({ show, leave, refresh })
+defineExpose({
+  show,
+  leave,
+  refresh,
+  rememberScroll: (top: number) => {
+    if (visible.value && !editing.value && !own.value && !wall.value) scrollTop = top
+  },
+})
 useLoginRefresh(() => load())
 </script>
 <template>
@@ -601,6 +985,7 @@ useLoginRefresh(() => load())
     responsive-padding
     :tab="props.mainTab ? 'pond' : undefined"
     :title="props.mainTab ? '心愿池' : undefined"
+    @tab-reselect="requestDraftReturn"
   >
     <FeedPageHero
       :title="
@@ -635,11 +1020,7 @@ useLoginRefresh(() => load())
         :class="{ selected: wall }"
         :disabled="commandLocked"
         :loading="isPageActionPending('src-pages-wishes-index.vue-action-2')"
-        @click="
-          runPageAction(() => {
-            wall = true
-          }, 'src-pages-wishes-index.vue-action-2')
-        "
+        @click="runPageAction(() => tab(false, true), 'src-pages-wishes-index.vue-action-2')"
       >
         还愿墙
       </button>
@@ -662,9 +1043,18 @@ useLoginRefresh(() => load())
       :loading="isPageActionPending('wish-write-retry')"
       @click="runPageAction(retryWrite, 'wish-write-retry')"
     >
-      使用原请求重试
+      {{
+        pendingWrite.createsDraft && !pendingWrite.savedDraft
+          ? '核对我的心愿'
+          : pendingWrite.savedDraft
+            ? '核实送审结果'
+            : '核实本次心愿操作'
+      }}
     </button>
     <view v-if="editing && !wall" class="ui-section wish-editor">
+      <text v-if="limitedRevision" class="ui-copy">
+        这条心愿已有应愿记录，可修改标题、正文和配图。原应愿继续办理。
+      </text>
       <EditorHashtagPreview
         ref="topicEditor"
         v-model:title="form.title"
@@ -680,6 +1070,7 @@ useLoginRefresh(() => load())
         :disabled="commandLocked"
       >
         <picker
+          v-if="!limitedRevision"
           class="ui-picker"
           :disabled="commandLocked"
           :range="categories.map((item) => item.label)"
@@ -690,6 +1081,7 @@ useLoginRefresh(() => load())
           ></picker
         >
         <picker
+          v-if="!limitedRevision"
           class="ui-picker"
           :disabled="commandLocked"
           :range="campuses.map((item) => item.label)"
@@ -709,6 +1101,7 @@ useLoginRefresh(() => load())
         @picking="imagesPicking = $event"
       />
       <WishIdentityEditor
+        v-if="!limitedRevision"
         ref="identityEditor"
         :mode="form.identity_mode ?? 'named'"
         :tags="form.identity_tags ?? {}"
@@ -724,6 +1117,7 @@ useLoginRefresh(() => load())
         @update:tags="form.identity_tags = $event"
       />
       <picker
+        v-if="!limitedRevision"
         class="ui-picker"
         :disabled="commandLocked"
         :range="rewards.map((item) => item.label)"
@@ -734,14 +1128,14 @@ useLoginRefresh(() => load())
         ></picker
       >
       <input
-        v-if="form.reward_method === 'custom'"
+        v-if="!limitedRevision && form.reward_method === 'custom'"
         v-model="form.reward_text"
         class="ui-input"
         :disabled="commandLocked"
         :maxlength="100"
         placeholder="想怎样表达感谢？"
       />
-      <view class="duration-options"
+      <view v-if="!limitedRevision" class="duration-options"
         ><button
           v-for="days in [7, 14, 30, 60, 90]"
           :key="days"
@@ -753,8 +1147,9 @@ useLoginRefresh(() => load())
           {{ days }} 天
         </button></view
       >
-      <text class="ui-copy">有效期（1 至 90 天，默认 7 天）</text
+      <text v-if="!limitedRevision" class="ui-copy">有效期（1 至 90 天，默认 7 天）</text
       ><input
+        v-if="!limitedRevision"
         v-model.number="form.duration_days"
         class="ui-input"
         :disabled="commandLocked"
@@ -863,7 +1258,12 @@ useLoginRefresh(() => load())
         ><text class="ui-copy">暂时没有符合条件的心愿</text
         ><text class="ui-copy">换个分类看看，或写下自己的期待。</text></view
       >
-      <view v-for="wish in rows" :key="wish.id" :class="{ 'ui-section': own }">
+      <view
+        v-for="wish in rows"
+        :id="!own ? 'wish-feed-' + wish.id : undefined"
+        :key="wish.id"
+        :class="{ 'ui-section': own }"
+      >
         <WishPreview
           :wish="wish"
           :own="own"
@@ -871,6 +1271,7 @@ useLoginRefresh(() => load())
           :range="items.length"
           @support-change="sort === 'support' && load()"
         />
+        <text v-if="own && wish.hidden" class="ui-copy">运营已隐藏</text>
         <text v-if="own && wish.review_result?.decision === 'rejected'" class="ui-copy"
           >你发布的内容含有违规信息</text
         >
@@ -999,7 +1400,18 @@ useLoginRefresh(() => load())
       </view>
 
       <button
-        v-if="!config.useMock && cursor"
+        v-if="!own && retryBatchRead"
+        class="ui-button"
+        :disabled="busy || commandLocked"
+        :loading="isPageActionPending('wish-feed-recheck')"
+        @click="
+          runPageAction(() => retryBatchRead && loadBatch(retryBatchRead), 'wish-feed-recheck')
+        "
+      >
+        {{ retryBatchRead === 'recheck' ? '重试核对当前内容' : '重试加载心愿' }}
+      </button>
+      <button
+        v-if="!config.useMock && cursor && (own || !cursorInvalid)"
         class="ui-button"
         :disabled="busy || commandLocked"
         :loading="isPageActionPending('pages-wishes-index-button-18')"
@@ -1008,44 +1420,59 @@ useLoginRefresh(() => load())
         加载更多
       </button>
     </view>
-    <view v-if="!editing && !wall" class="compose-space" aria-hidden="true" />
-    <button
-      v-if="!editing && !wall && (config.useMock || (config.wishWritesReady && canCreate))"
-      class="floating-compose pond-compose"
-      :disabled="commandLocked"
-      :loading="isPageActionPending('pages-wishes-index-button-19')"
-      @click="runPageAction(() => edit(), 'pages-wishes-index-button-19')"
+    <AppSheet v-if="confirmDraftReturn" title="保存心愿草稿？" @close="confirmDraftReturn = false">
+      <text class="ui-copy wish-draft-copy">保存到本机后，下次点「许个心愿」可继续编辑。</text>
+      <view class="wish-draft-actions">
+        <button class="ui-button ui-button-primary" @click="finishDraftReturn(true)">
+          保存并返回
+        </button>
+        <button class="ui-button" @click="finishDraftReturn(false)">不保存</button>
+        <button class="ui-button" @click="confirmDraftReturn = false">继续编辑</button>
+      </view>
+    </AppSheet>
+    <FeedActions
+      v-if="!editing && !wall"
+      :show-refresh="showBatchAction"
+      :refreshing="isPageActionPending('wish-next-batch')"
+      :disabled="busy || commandLocked"
+      @refresh="runPageAction(nextBatch, 'wish-next-batch', false)"
     >
-      ＋ 许个心愿
-    </button>
-    <navigator
-      v-else-if="!editing && !wall && wishNeedsVerification"
-      class="floating-compose pond-compose"
-      url="/pages/verification/index"
-      >认证后许愿</navigator
-    ><LoginLink
-      v-else-if="!editing && !wall && !user.isLoggedIn"
-      class="floating-compose pond-compose"
-      target="/pages/wishes/shortcut?compose=1"
-      >登录后许愿</LoginLink
-    >
+      <button
+        v-if="config.useMock || (config.wishWritesReady && canCreate) || !user.isLoggedIn"
+        class="floating-compose"
+        :disabled="commandLocked"
+        :loading="isPageActionPending('pages-wishes-index-button-19')"
+        @click="runPageAction(composeWish, 'pages-wishes-index-button-19')"
+      >
+        {{ config.useMock || user.isLoggedIn ? '＋ 许个心愿' : '登录后许愿' }}
+      </button>
+      <navigator
+        v-else-if="wishNeedsVerification"
+        class="floating-compose"
+        url="/pages/verification/index"
+        >认证后许愿</navigator
+      >
+    </FeedActions>
   </AppPage>
 </template>
 
 <style scoped>
-.pond-compose.pond-compose {
-  left: auto;
-  right: 28rpx;
-}
-.compose-space {
-  height: 88rpx;
-}
-
 .wish-editor {
   display: grid;
   gap: 24rpx;
 }
 .wish-editor .ui-label {
+  margin: 0;
+}
+.wish-draft-copy {
+  display: block;
+  margin: 14px 0;
+}
+.wish-draft-actions {
+  display: grid;
+  gap: 8px;
+}
+.wish-draft-actions .ui-button {
   margin: 0;
 }
 .segment-tabs {
@@ -1055,9 +1482,6 @@ useLoginRefresh(() => load())
   line-height: 0;
 }
 .segment-tabs .ui-button {
-  min-height: 72rpx;
-  padding: 12rpx 16rpx;
-  border-radius: 16rpx;
   font-size: 26rpx;
 }
 .filter-row {

@@ -133,7 +133,7 @@ test('缓存心愿页的编辑与筛选意图只消费一次，切换失败清�
   assert.deepEqual(takeMainQuery(), { own: '1', edit: 'synthetic-id' })
   assert.equal(takeMainQuery(), null)
   await openMainPage('/pages/wishes/index')
-  assert.deepEqual(takeMainQuery(), {})
+  assert.equal(takeMainQuery(), null)
   fail = true
   await assert.rejects(openMainPage('/pages/wishes/index?compose=1'), /切换失败/)
   assert.equal(takeMainQuery(), null)

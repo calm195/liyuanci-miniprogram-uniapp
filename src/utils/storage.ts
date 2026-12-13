@@ -34,11 +34,13 @@ export const storage = {
       return null
     }
   },
-  remove(key: string): void {
+  remove(key: string): boolean {
     try {
       uni.removeStorageSync(PREFIX + key)
+      return true
     } catch {
       // 缓存清理失败仍按未命中处理，不能阻断主题初始化或页面启动。
+      return false
     }
   },
 }

@@ -4,7 +4,16 @@ import { useUnreadStore } from '@/stores/unread'
 const unread = useUnreadStore()
 import { mainNavigation, switchMainTab } from '@/utils/navigation'
 import type { MainTab } from '@/utils/navigation'
-defineProps<{ active: MainTab; compact?: boolean }>()
+const props = defineProps<{ active: MainTab; compact?: boolean }>()
+const emit = defineEmits<{ reselect: [] }>()
+
+function activate(tab: MainTab) {
+  if (tab === props.active) {
+    emit('reselect')
+    return
+  }
+  return switchMainTab(tab, props.active)
+}
 </script>
 <template>
   <view class="app-tabbar" :class="{ 'learning-tabbar': compact }">
@@ -15,10 +24,7 @@ defineProps<{ active: MainTab; compact?: boolean }>()
       :class="{ 'tabbar-active': active === item.key }"
       :aria-label="item.label + (active === item.key ? '，当前页面' : '')"
       @click="
-        runPageAction(
-          () => switchMainTab(item.key, active),
-          'components-AppTabBar-button-1' + ':' + item.key,
-        )
+        runPageAction(() => activate(item.key), 'components-AppTabBar-button-1' + ':' + item.key)
       "
     >
       <view class="tab-icon"

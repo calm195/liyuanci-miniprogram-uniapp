@@ -1,4 +1,11 @@
-import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
+import {
+  onHide,
+  onLoad,
+  onPageScroll,
+  onPullDownRefresh,
+  onShow,
+  onUnload,
+} from '@dcloudio/uni-app'
 import { ref, watch } from 'vue'
 import { takeMainQuery } from '@/utils/navigation'
 import type WishPond from '@/components/WishPond.vue'
@@ -8,7 +15,7 @@ export function useWishPondPage(mainTab = false) {
   let visible = false
   let query: Record<string, string | undefined> | undefined
   onLoad((options) => {
-    query = options
+    query = options && Object.keys(options).length ? options : undefined
   })
   function show() {
     if (!visible || !pond.value) return
@@ -28,6 +35,7 @@ export function useWishPondPage(mainTab = false) {
   }
   onHide(leave)
   onUnload(leave)
+  onPageScroll(({ scrollTop }) => pond.value?.rememberScroll(scrollTop))
   onPullDownRefresh(() => pond.value?.refresh() ?? uni.stopPullDownRefresh())
   return pond
 }

@@ -14,7 +14,7 @@ defineProps<{
   responsivePadding?: boolean
   learning?: boolean
 }>()
-const emit = defineEmits<{ loginCancel: [] }>()
+const emit = defineEmits<{ loginCancel: []; tabReselect: [] }>()
 const theme = useThemeStore()
 const notifications = usePageNotices()
 // 主页面恢复品牌导航，胶囊所在行本身承载标题，不再额外叠加一段顶部留白。
@@ -54,7 +54,7 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
       </view>
     </view>
     <view class="page-content"><slot /></view>
-    <AppTabBar v-if="tab" :active="tab" :compact="learning" />
+    <AppTabBar v-if="tab" :active="tab" :compact="learning" @reselect="emit('tabReselect')" />
     <EntryPrompts
       v-if="isPageVisible && !hideEntryPrompts"
       :hide-guide="hideEntryGuide"
