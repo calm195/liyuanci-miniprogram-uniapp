@@ -1,4 +1,4 @@
-export type ContentKind = 'wish' | 'whisper_post' | 'resource'
+export type ContentKind = 'wish' | 'whisper_post' | 'resource' | 'guide'
 export interface FavoriteItem {
   kind: ContentKind
   target_id: string

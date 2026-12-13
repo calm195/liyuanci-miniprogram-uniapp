@@ -7,15 +7,18 @@ import AppIcon from '@/components/AppIcon.vue'
 import { interactionKey, setFavorite } from '@/api/interactions'
 import type { ContentKind } from '@/types/interactions'
 import { session } from '@/utils/session'
+import { pendingOperationMessage } from '@/utils/operation-feedback'
 const props = defineProps<{
   kind: ContentKind
   targetId: string
   favorited?: boolean
+  count?: number
   compact?: boolean
   browseOnly?: boolean
+  deferLogin?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
 }>()
-const emit = defineEmits<{ change: [active: boolean] }>()
+const emit = defineEmits<{ change: [active: boolean]; guest: [chosen: boolean] }>()
 const active = ref(props.favorited === true)
 const busy = ref(false)
 const error = ref('')
@@ -68,6 +71,10 @@ async function toggle(chosen?: boolean) {
   if (!session.getToken()) {
     const { kind, targetId } = props
     const intent = !active.value
+    if (props.deferLogin) {
+      emit('guest', intent)
+      return
+    }
     requestLogin(async () => {
       if (props.refreshTarget && !(await props.refreshTarget(targetId))) return
       await nextTick()
@@ -100,12 +107,18 @@ async function toggle(chosen?: boolean) {
       if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
         pending.value = null
         error.value = '当前内容无法收藏，请刷新后重试。'
-      } else error.value = '收藏结果尚未确认，请点击原请求重试。'
+      } else
+        error.value = pendingOperationMessage(
+          failure,
+          command.active ? '收藏' : '取消收藏',
+          '核实本次收藏操作',
+        )
     }
   } finally {
     if (generation === current) busy.value = false
   }
 }
+defineExpose({ toggle })
 </script>
 <template>
   <view class="favorite-control" :class="{ compact }"
@@ -116,10 +129,11 @@ async function toggle(chosen?: boolean) {
       :aria-pressed="active"
       @click.stop="runPageAction(toggle, 'favorite-toggle')"
     >
-      <AppIcon name="star" :active="active" :size="32" /><text>{{
-        pending ? (compact ? '重试收藏' : '原请求重试') : active ? '已收藏' : '收藏'
-      }}</text></button
-    ><AppNotice :message="error" kind="uncertain"
+      <AppIcon name="star" :active="active" :size="32" /><text
+        >{{ pending ? '核实收藏' : active ? '已收藏' : '收藏'
+        }}{{ !pending && count !== undefined ? ' ' + count : '' }}</text
+      ></button
+    ><AppNotice :message="error" :kind="pending ? 'uncertain' : 'error'"
   /></view>
 </template>
 <style scoped>

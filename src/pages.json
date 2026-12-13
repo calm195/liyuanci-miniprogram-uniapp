@@ -25,6 +25,14 @@
       "style": { "navigationBarTitleText": "外部征集" }
     },
     {
+      "path": "pages/guides/index",
+      "style": { "navigationBarTitleText": "校园攻略", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/guides/detail",
+      "style": { "navigationBarTitleText": "攻略详情", "enablePullDownRefresh": true }
+    },
+    {
       "path": "pages/guides/mine",
       "style": { "navigationBarTitleText": "我的攻略", "enablePullDownRefresh": true }
     },

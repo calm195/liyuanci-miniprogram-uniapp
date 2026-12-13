@@ -12,6 +12,7 @@ const choices: { kind: ContentKind; label: string }[] = [
   { kind: 'wish', label: '心愿' },
   { kind: 'whisper_post', label: '悄悄话' },
   { kind: 'resource', label: '资料' },
+  { kind: 'guide', label: '攻略' },
 ]
 const kind = ref<ContentKind>('wish')
 const items = ref<FavoriteItem[]>([])
@@ -69,7 +70,9 @@ function destination(item: FavoriteItem) {
       ? 'wish-detail/index'
       : item.kind === 'whisper_post'
         ? 'whispers/detail'
-        : 'resources/detail'
+        : item.kind === 'guide'
+          ? 'guides/detail'
+          : 'resources/detail'
   return `/pages/${path}?id=${encodeURIComponent(item.target_id)}`
 }
 function leave() {

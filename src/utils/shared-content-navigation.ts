@@ -5,7 +5,7 @@ import type { ShareKind } from '../types/story.ts'
 declare const wx: { getApiCategory?: () => string }
 
 const home = mainNavigation[0].url
-export type SharedContentKind = ShareKind | 'whisper'
+export type SharedContentKind = ShareKind | 'whisper' | 'guide'
 let rebuilding: { detail: string; ready: Promise<boolean> } | undefined
 let latest: { detail: string } | undefined
 
@@ -18,7 +18,12 @@ export function isShareBrowseOnly() {
 }
 
 export function sharedContentPath(kind: SharedContentKind, id: string, reference?: string) {
-  const page = kind === 'whisper' ? '/pages/whispers/detail' : sharePage(kind)
+  const page =
+    kind === 'whisper'
+      ? '/pages/whispers/detail'
+      : kind === 'guide'
+        ? '/pages/guides/detail'
+        : sharePage(kind)
   // 无效引用也保留分享来源，详情显示不可查看后仍能返回首页。
   const query =
     reference === undefined
@@ -97,7 +102,9 @@ export async function prepareSharedContentBackStack(detail: string) {
 export async function openSharedContentDestination(kind: SharedContentKind | 'home') {
   if (isShareBrowseOnly()) return
   try {
-    if (kind === 'story') {
+    if (kind === 'guide') {
+      await uni.redirectTo({ url: '/pages/guides/index' })
+    } else if (kind === 'story') {
       await uni.redirectTo({ url: sharePage('story') })
     } else {
       const tab = kind === 'wish' ? 'pond' : kind === 'whisper' ? 'whispers' : 'home'

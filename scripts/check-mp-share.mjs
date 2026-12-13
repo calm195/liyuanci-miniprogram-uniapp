@@ -63,12 +63,16 @@ let requests = 0
 let pageTitle
 let shareMenus
 let whisperFeed
+let guideDetail
+let guideReadHeaders
 const runtimeErrors = []
 globalThis.wx = {
   getLaunchOptionsSync: () => ({}),
   getSystemInfoSync: () => ({}),
   getAppBaseInfo: () => ({}),
   getStorageSync: () => '',
+  setStorageSync() {},
+  removeStorageSync() {},
   setStorage() {},
   setNavigationBarColor() {},
   showShareMenu({ menus }) {
@@ -83,6 +87,14 @@ globalThis.wx = {
       options.success({
         statusCode: 200,
         data: { code: 0, request_id: 'local', data: whisperFeed },
+      })
+      return
+    }
+    if (guideDetail && options.url === `${compiled.apiBaseUrl}/guides/${guideDetail.id}`) {
+      guideReadHeaders = options.header
+      options.success({
+        statusCode: 200,
+        data: { code: 0, request_id: 'local', data: guideDetail },
       })
       return
     }
@@ -115,6 +127,10 @@ function verifyWxml(route) {
     assert.match(template, /<button[^>]+open-type="share"/, '悄悄话必须保留微信原生会话转发按钮')
     assert.match(template, /分享带码卡片/, '悄悄话应保留图片分享入口')
     assert.doesNotMatch(template, /朋友圈卡片|share-preview-image/, '悄悄话已移除独立朋友圈卡片')
+  }
+  if (route === 'pages/guides/detail') {
+    assert.match(template, /<button[^>]+open-type="share"/, '攻略应展示原生分享按钮')
+    assert.doesNotMatch(template, /热度|total_heat/, '攻略详情不应展示热度')
   }
   const views = baseParse(template).children
   const conditions = views.map(
@@ -187,6 +203,63 @@ async function verifyStoryShare(route) {
     lifetimes.detached.call(currentPage)
     currentPage = undefined
     user.$patch({ validated: false, user: null })
+  }
+}
+
+async function verifyGuideShare(route) {
+  const { session } = build('./utils/session.js')
+  guideDetail = {
+    id: '01234567-89ab-cdef-0123-456789abcdef',
+    title: '已经公开的攻略标题',
+    body_blocks: [{ type: 'paragraph', spans: [{ text: '公开正文', bold: false }] }],
+    image_ids: [],
+    category: 'life',
+    public_revision: 1,
+    revision_pending: true,
+    author: { label: '测试作者' },
+    images: [],
+    like_count: 3,
+    favorite_count: 2,
+    comment_count: 1,
+    total_heat: 88,
+  }
+  const { methods, lifetimes } = registration
+  session.setToken('local-share-fixture')
+  try {
+    mountPage(route)
+    methods.onLoad.call(currentPage, { id: guideDetail.id })
+    methods.onShow.call(currentPage)
+    await setImmediate()
+    const query = `id=${guideDetail.id}&shared=1`
+    const contentCard = { title: guideDetail.title, imageUrl: card.imageUrl }
+    assert.deepEqual(
+      methods.onShareAppMessage.call(currentPage, { from: 'button' }),
+      { ...contentCard, path: `/${route}?${query}` },
+      '攻略改稿审核中应继续分享已公开版本',
+    )
+    assert.deepEqual(methods.onShareTimeline.call(currentPage), { ...contentCard, query })
+    methods.onHide.call(currentPage)
+    verifyBrandCard(methods, route)
+    lifetimes.detached.call(currentPage)
+
+    globalThis.wx.getApiCategory = () => 'browseOnly'
+    guideReadHeaders = undefined
+    mountPage(route)
+    methods.onLoad.call(currentPage, { id: guideDetail.id, shared: '1' })
+    methods.onShow.call(currentPage)
+    await setImmediate()
+    assert.ok(guideReadHeaders, '仅浏览入口应请求公开攻略')
+    assert.ok(
+      !Object.keys(guideReadHeaders).some((key) => key.toLowerCase() === 'authorization'),
+      '仅浏览入口不应发送本机登录凭据',
+    )
+    verifyBrandCard(methods, route)
+  } finally {
+    lifetimes.detached.call(currentPage)
+    currentPage = undefined
+    delete globalThis.wx.getApiCategory
+    session.clear()
+    guideDetail = guideReadHeaders = undefined
   }
 }
 
@@ -277,8 +350,10 @@ for (const route of routes) {
     currentPage = undefined
   }
   if (route === 'pages/stories/index') await verifyStoryShare(route)
+  if (route === 'pages/guides/detail') await verifyGuideShare(route)
   if (runtimeErrors.length)
     throw new AggregateError(runtimeErrors, `${route} 微信页面生命周期执行失败`)
 }
 log(`已验证 ${routes.length} 个微信页面的原生分享回调、品牌卡片和朋友圈预览隔离。`)
 log('已验证悄悄话列表在不支持 Unicode 属性转义的环境中读入有效话题并拒绝无效话题。')
+log('已验证攻略原生分享使用已公开版本，分享仅浏览入口不发送登录凭据。')
