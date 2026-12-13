@@ -394,7 +394,10 @@ export async function setup(
     readFileSync(new URL('../../src/composables/use-whisper-feed.ts', import.meta.url), 'utf8'),
     {
       ...platform,
-      listWhisperPosts: api.listWhisperPosts,
+      ...api,
+      RequestError,
+      session,
+      uni: { pageScrollTo() {} },
       useWhispersStore: () => module,
       useWhisperPage: controller.useWhisperPage,
       mergeWhisperPage: content.mergeWhisperPage,
@@ -419,7 +422,8 @@ export async function setup(
     notifications: 'items,cursor,ready,capsule,capsuleNotice,unread,load,markRead,open,page',
     help: 'directory,load,page',
     report: 'target,typeCode,load,submit,page',
-    index: 'items,cursor,ready,busy,error,load,search,hug,retryReady,retry',
+    index:
+      'items,cursor,ready,busy,error,load,search,hug,retryReady,retry,nextBatch,recheckFailed,retryRecheck',
   }
   let source =
     pageScript(

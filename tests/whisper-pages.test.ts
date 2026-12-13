@@ -433,7 +433,7 @@ test('REQ-009：昵称候选独立展示，提交使用NicknameState版本，旧
   assert.equal(r.state.value, null)
   assert.equal(r.label.value, '')
 })
-test('REQ-009：公开空页保留游标可继续、跨页去重，循环游标停止，停用不展示入口资料', async () => {
+test('REQ-009：公开空页继续补齐、跨页去重，循环游标停止，停用不展示入口资料', async () => {
   const s = await setup('index', {}, true)
   const r = s.runtime
   const original = s.defaultTransport()
@@ -442,16 +442,21 @@ test('REQ-009：公开空页保留游标可继续、跨页去重，循环游标�
     input.url.startsWith('/whispers/posts?')
       ? ++count === 1
         ? { items: [], next_cursor: 'a/b' }
-        : { items: [s.publicPost(), s.publicPost()], next_cursor: 'a/b' }
+        : { items: [s.publicPost(), s.publicPost()], next_cursor: null }
       : original(input),
   )
   await r.load()
-  assert.equal(r.items.value.length, 0)
-  assert.equal(r.cursor.value, 'a/b')
-  await r.load(true)
-  assert.equal(r.items.value.length, 0)
+  assert.equal(count, 2)
+  assert.equal(r.items.value.length, 1)
   assert.equal(r.cursor.value, null)
-  assert.match(r.error.value, /游标/)
+  s.transport(async (input) =>
+    input.url.startsWith('/whispers/posts?')
+      ? { items: [s.publicPost()], next_cursor: 'a/b' }
+      : original(input),
+  )
+  await r.load()
+  assert.equal(r.cursor.value, null)
+  assert.match(r.error.value, /分页/)
   s.moduleConfig.enabled = false
   await r.load()
   assert.equal(r.ready.value, false)
@@ -826,6 +831,56 @@ test('下拉期间保留当前列表，成功替换且权威失效清空，编�
   })
   await editing.refresh()
   assert.equal(editing.runtime.body.value, '尚未保存的正文')
+})
+
+test('悄悄话返回保留轮次，剔除失效项，暂时不可读的内容可单独重试', async () => {
+  const s = await setup('index', {}, true)
+  const original = s.defaultTransport()
+  const items = Array.from({ length: 42 }, (_, index) => ({
+    ...s.publicPost(),
+    id: 'fc500000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
+  }))
+  const cursors: (string | null)[] = []
+  let removed = false
+  let unavailable = false
+  s.transport(async (input) => {
+    const url = new URL(input.url, 'https://example.test')
+    if (url.pathname === '/whispers/posts') {
+      const cursor = url.searchParams.get('cursor')
+      cursors.push(cursor)
+      const start = Number(cursor ?? 0)
+      return {
+        items: items.slice(start, start + 20),
+        next_cursor: start < 40 ? String(start + 20) : null,
+      }
+    }
+    const row = items.find(({ id }) => url.pathname === '/whispers/posts/' + id)
+    if (row === items[7] && removed) throw new RequestError('已失效', 404, '', '', 404)
+    if (row === items[9] && unavailable) throw new RequestError('暂不可读', 503, '', '', 503)
+    return row ?? original(input)
+  })
+  await s.runtime.load()
+  assert.equal(s.runtime.items.value.length, 20)
+  s.hide()
+  removed = true
+  unavailable = true
+  await s.show()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(s.runtime.items.value.length, 19)
+  assert.equal(
+    s.runtime.items.value.some(({ id }: { id: string }) => id === items[9]!.id),
+    true,
+  )
+  assert.equal(s.runtime.recheckFailed.value, true)
+  assert.deepEqual(cursors, [null])
+  unavailable = false
+  await s.runtime.retryRecheck()
+  assert.equal(s.runtime.recheckFailed.value, false)
+  await s.runtime.nextBatch()
+  assert.equal(s.runtime.items.value[0].id, items[20]!.id)
+  await s.runtime.nextBatch()
+  assert.equal(s.runtime.items.value[0].id, items[40]!.id)
+  assert.deepEqual(cursors, [null, '20', '40'])
 })
 
 test('本人详情原地打开共用编辑器，内容正常回显，改稿后不继续展示旧公开投影', async () => {

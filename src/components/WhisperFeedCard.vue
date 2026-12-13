@@ -24,7 +24,7 @@ function openPost() {
 }
 </script>
 <template>
-  <view class="whisper-feed-card">
+  <view :id="'whisper-feed-' + post.id" class="whisper-feed-card">
     <view class="whisper-content-link" role="link" hover-class="tap-feedback" @click="openPost">
       <WhisperContent :content="post" preview feed />
     </view>

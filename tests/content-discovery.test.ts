@@ -9,11 +9,21 @@ import { setup, sample } from './support/whisper-pages-runtime.ts'
 test('悄悄话关键词及排序绑定分页，切换排序重新请求首页', async () => {
   const page = await setup('index')
   const original = page.defaultTransport()
-  page.transport(async (input) =>
-    input.url.startsWith('/whispers/posts?')
-      ? { items: [page.publicPost()], next_cursor: 'feed.cursor' }
-      : original(input),
-  )
+  page.transport(async (input) => {
+    if (!input.url.startsWith('/whispers/posts?')) return original(input)
+    const query = new URL(input.url, 'https://example.test').searchParams
+    const keyword = query.get('keyword')
+    if (!keyword || query.has('cursor'))
+      return { items: [{ ...page.publicPost(), title: keyword || '新结果' }], next_cursor: null }
+    return {
+      items: Array.from({ length: 20 }, (_, index) => ({
+        ...page.publicPost(),
+        id: '6c500000-0000-4000-8000-' + String(index + 100).padStart(12, '0'),
+        title: keyword,
+      })),
+      next_cursor: 'feed.cursor',
+    }
+  })
   await page.runtime.search('考研 & 自习', 'hot')
   const requests = () => page.calls.filter((call) => call.url.startsWith('/whispers/posts?'))
   let url = new URL(requests().at(-1)!.url, 'https://example.test')
@@ -30,6 +40,45 @@ test('悄悄话关键词及排序绑定分页，切换排序重新请求首页',
   assert.equal(url.searchParams.get('sort'), 'time')
   assert.equal(url.searchParams.has('keyword'), false)
   assert.equal(url.searchParams.has('cursor'), false)
+})
+
+test('悄悄话换批与加载更多共用当前轮次，耗尽后同样保留搜索与排序', async () => {
+  const s = await setup('index')
+  const original = s.defaultTransport()
+  const posts = Array.from({ length: 42 }, (_, index) => ({
+    ...s.publicPost(),
+    id: '6c500000-0000-4000-8000-' + String(100 + index).padStart(12, '0'),
+    title: '同学自习',
+  }))
+  const reads: (string | null)[] = []
+  s.transport(async (input) => {
+    if (!input.url.startsWith('/whispers/posts?')) return original(input)
+    const query = new URL(input.url, 'https://example.test').searchParams
+    assert.equal(query.get('keyword'), '自习')
+    assert.equal(query.get('sort'), 'hot')
+    const cursor = query.get('cursor')
+    reads.push(cursor)
+    const start = Number(cursor ?? 0)
+    const end = Math.min(start + 20, posts.length)
+    return { items: posts.slice(start, end), next_cursor: end < posts.length ? String(end) : null }
+  })
+  const r = s.runtime
+  await r.search('自习', 'hot')
+  assert.equal(r.items.value.length, 20)
+  await r.load(true)
+  assert.equal(r.items.value.length, 40)
+  await Promise.all([r.nextBatch(), r.nextBatch()])
+  assert.deepEqual(
+    r.items.value.map(({ id }: { id: string }) => id),
+    posts.slice(40).map(({ id }) => id),
+  )
+  await r.nextBatch()
+  assert.deepEqual(
+    r.items.value.map(({ id }: { id: string }) => id),
+    posts.slice(0, 20).map(({ id }) => id),
+  )
+  assert.equal(r.error.value, '')
+  assert.deepEqual(reads, [null, '20', '40', null])
 })
 
 test('热点榜保持服务端顺序，映射详情路由并拒绝过量结果', async () => {

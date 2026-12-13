@@ -5,11 +5,20 @@ import FeedPageHero from '@/components/FeedPageHero.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ContentSearchBar from '@/components/ContentSearchBar.vue'
 import WhisperFeedCard from '@/components/WhisperFeedCard.vue'
+import FeedActions from '@/components/FeedActions.vue'
 import { useWhisperFeed } from '@/composables/use-whisper-feed'
+import { useLogin } from '@/composables/use-login'
+import { useUserStore } from '@/stores/user'
+import { config } from '@/config'
 import { brandFriendShare, nativeShareQuery, shareCover } from '@/utils/share'
+const user = useUserStore()
+const { requestLogin } = useLogin()
 const {
   items,
   cursor,
+  cursorInvalid,
+  recheckFailed,
+  retryRecheck,
   ready,
   busy,
   writing,
@@ -19,10 +28,20 @@ const {
   keyword,
   sort,
   load,
+  nextBatch,
   search,
   hug,
   retry,
 } = useWhisperFeed()
+
+async function openEditor() {
+  await uni.navigateTo({ url: '/pages/whispers/editor' })
+}
+
+function composeWhisper() {
+  if (config.useMock || user.isLoggedIn) return openEditor()
+  requestLogin(openEditor)
+}
 onShareAppMessage((event) => {
   const id = event.target?.dataset?.postId as unknown
   if (
@@ -45,7 +64,7 @@ onShareAppMessage((event) => {
       <view class="whisper-shortcuts">
         <navigator
           v-for="item in [
-            { label: '我的心事', icon: 'chat', url: '/pages/whispers/mine' },
+            { label: '我的悄悄话', icon: 'chat', url: '/pages/whispers/mine' },
             { label: '我的回响', icon: 'bell', url: '/pages/whispers/notifications' },
             { label: '时光胶囊', icon: 'clock', url: '/pages/capsules/index' },
           ]"
@@ -79,7 +98,16 @@ onShareAppMessage((event) => {
         keyword ? '暂时没有符合条件的悄悄话' : '这里静静的，等一个轻轻的声音。'
       }}</text>
       <button
-        v-if="cursor"
+        v-if="recheckFailed"
+        class="ui-button"
+        :disabled="busy || writing || retryReady"
+        :loading="isPageActionPending('whisper-feed-recheck')"
+        @click="runPageAction(retryRecheck, 'whisper-feed-recheck')"
+      >
+        重试核对当前内容
+      </button>
+      <button
+        v-if="cursor && !cursorInvalid"
         class="ui-button"
         :disabled="busy"
         :loading="isPageActionPending('pages-whispers-index-button-2')"
@@ -94,14 +122,27 @@ onShareAppMessage((event) => {
         :loading="isPageActionPending('whisper-feed-retry')"
         @click="runPageAction(retry, 'whisper-feed-retry')"
       >
-        使用原请求重试
+        核实本次操作
       </button>
-      <AppNotice :message="notice" kind="info" /><AppNotice :message="error" kind="error" />
+      <AppNotice :message="notice" kind="info" /><AppNotice
+        :message="error"
+        :kind="retryReady ? 'uncertain' : 'error'"
+      />
     </view>
-    <view class="compose-space" aria-hidden="true" />
-    <navigator url="/pages/whispers/editor" class="floating-compose whisper-compose">
-      ＋ 写心事
-    </navigator>
+    <FeedActions
+      :show-refresh="ready"
+      :refreshing="isPageActionPending('whisper-next-batch')"
+      :disabled="busy || writing || retryReady"
+      @refresh="runPageAction(nextBatch, 'whisper-next-batch', false)"
+    >
+      <button
+        class="floating-compose"
+        :loading="isPageActionPending('whisper-compose')"
+        @click="runPageAction(composeWhisper, 'whisper-compose')"
+      >
+        {{ config.useMock || user.isLoggedIn ? '＋ 写悄悄话' : '登录后写悄悄话' }}
+      </button>
+    </FeedActions>
   </AppPage>
 </template>
 <style scoped>
@@ -110,13 +151,6 @@ onShareAppMessage((event) => {
   display: flex;
   flex-direction: column;
   gap: 24rpx;
-}
-.whisper-compose.whisper-compose {
-  left: auto;
-  right: 28rpx;
-}
-.compose-space {
-  height: 88rpx;
 }
 .whisper-shortcuts {
   display: flex;

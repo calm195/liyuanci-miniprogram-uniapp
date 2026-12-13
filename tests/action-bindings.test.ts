@@ -108,3 +108,38 @@ test('所有页面和组件按钮的进度绑定只指向自己的动作与循�
   }
   assert.ok(checked > 0, '必须覆盖实际页面按钮')
 })
+
+test('两个广场用布尔值控制换批入口，异步动作身份与箭头进度一致', () => {
+  for (const [file, key] of [
+    ['components/WishPond.vue', 'wish-next-batch'],
+    ['pages/whispers/index.vue', 'whisper-next-batch'],
+  ]) {
+    const ast = parse(readFileSync(join(sourceRoot, file), 'utf8')).descriptor.template?.ast
+    assert.ok(ast)
+    const findActions = (node: RootNode | TemplateChildNode): ElementNode | undefined => {
+      if (node.type === NodeTypes.ELEMENT && node.tag === 'FeedActions') return node
+      if (node.type === NodeTypes.ROOT || node.type === NodeTypes.ELEMENT) {
+        for (const child of node.children) {
+          const found = findActions(child)
+          if (found) return found
+        }
+      }
+    }
+    const actions = findActions(ast)
+    assert.ok(actions)
+    assert.match(
+      expression(directive(actions, 'bind', 'show-refresh')),
+      /^(showBatchAction|ready)$/,
+    )
+    assert.equal(expression(directive(actions, 'bind', 'refresh')), '')
+    const refresh = call(expression(directive(actions, 'on', 'refresh')))
+    assert.deepEqual(refresh, {
+      name: 'runPageAction',
+      args: ['nextBatch', `'${key}'`, 'false'],
+    })
+    assert.deepEqual(call(expression(directive(actions, 'bind', 'refreshing'))), {
+      name: 'isPageActionPending',
+      args: [`'${key}'`],
+    })
+  }
+})
