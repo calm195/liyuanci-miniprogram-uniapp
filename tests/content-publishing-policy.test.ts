@@ -38,7 +38,7 @@ test('发布策略首次按现行权限处理，合并并发读取，旧服务�
   await Promise.all([policy.refresh(), policy.refresh()])
   assert.deepEqual(calls, [
     {
-      url: '/content-publishing-policy',
+      url: '/content-publishing-policy?version=2',
       method: 'GET',
       auth: false,
       publicRead: true,

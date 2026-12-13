@@ -11,17 +11,21 @@ const require = createRequire(import.meta.url)
 const uni = require('@dcloudio/vite-plugin-uni')
   .default as typeof import('@dcloudio/vite-plugin-uni').default
 const projectRoot = dirname(fileURLToPath(import.meta.url))
-const topicCharactersModule = normalizePath(resolve(projectRoot, 'src/utils/topic-characters.ts'))
+const unicodeModules = new Set(
+  ['src/utils/topic-characters.ts', 'src/utils/guide-characters.ts'].map((path) =>
+    normalizePath(resolve(projectRoot, path)),
+  ),
+)
 const { transformSync } = require('@babel/core')
 const unicodePropertyRegex = require('@babel/plugin-transform-unicode-property-regex')
 
 export default defineConfig({
   plugins: [
     {
-      name: 'weixin-topic-characters',
+      name: 'weixin-unicode-characters',
       enforce: 'pre',
       transform(code, id) {
-        if (process.env.UNI_PLATFORM !== 'mp-weixin' || id !== topicCharactersModule) return
+        if (process.env.UNI_PLATFORM !== 'mp-weixin' || !unicodeModules.has(id)) return
         return transformSync(code, {
           babelrc: false,
           configFile: false,

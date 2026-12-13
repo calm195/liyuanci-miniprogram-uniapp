@@ -8,27 +8,30 @@ type PublishingPolicy = {
   whisper_requires_verification: boolean
   wish_requires_verification: boolean
   comment_requires_verification: boolean
+  guide_requires_verification?: boolean
 }
 
 const defaults = {
   whisper_requires_verification: true,
   wish_requires_verification: true,
   comment_requires_verification: false,
+  guide_requires_verification: false,
 }
 
 export const useContentPublishingPolicyStore = defineStore('contentPublishingPolicy', () => {
   const current = ref<PublishingPolicy | null>(null)
   let reading: Promise<void> | undefined
 
-  function requiresVerification(kind: 'whisper' | 'wish' | 'comment') {
-    return (current.value ?? defaults)[`${kind}_requires_verification`]
+  function requiresVerification(kind: 'whisper' | 'wish' | 'comment' | 'guide') {
+    const key = `${kind}_requires_verification` as const
+    return current.value?.[key] ?? defaults[key]
   }
 
   function refresh() {
     if (config.useMock) return Promise.resolve()
     if (reading) return reading
     reading = request<PublishingPolicy>({
-      url: '/content-publishing-policy',
+      url: '/content-publishing-policy?version=2',
       method: 'GET',
       auth: false,
       publicRead: true,
@@ -41,7 +44,9 @@ export const useContentPublishingPolicyStore = defineStore('contentPublishingPol
           result.version < 1 ||
           typeof result.whisper_requires_verification !== 'boolean' ||
           typeof result.wish_requires_verification !== 'boolean' ||
-          typeof result.comment_requires_verification !== 'boolean'
+          typeof result.comment_requires_verification !== 'boolean' ||
+          (result.guide_requires_verification !== undefined &&
+            typeof result.guide_requires_verification !== 'boolean')
         )
           return
         current.value = result
