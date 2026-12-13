@@ -8,6 +8,7 @@ const props = defineProps<{
   disabled?: boolean
   supportSort?: boolean
   hideSort?: boolean
+  placeholder?: string
 }>()
 const emit = defineEmits<{ search: [keyword: string, sort: ContentSort] }>()
 const draft = ref(props.keyword)
@@ -49,8 +50,8 @@ function changeSort(event: { detail: { value: string | number } }) {
       <input
         v-model="draft"
         class="search-input"
-        aria-label="搜索标题或正文"
-        placeholder="搜索标题或正文"
+        :aria-label="placeholder ?? '搜索标题或正文'"
+        :placeholder="placeholder ?? '搜索标题或正文'"
         confirm-type="search"
         :maxlength="80"
         :disabled="disabled"
@@ -112,13 +113,17 @@ function changeSort(event: { detail: { value: string | number } }) {
   border-radius: 16rpx;
 }
 .search-field button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
   width: auto;
-  min-height: 58rpx;
+  min-height: 32px;
   margin: 0;
   padding: 0 12rpx;
   font-size: 24rpx;
-  line-height: 58rpx;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 .search-field .clear-button {
   color: var(--theme-teal);

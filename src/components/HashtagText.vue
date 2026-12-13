@@ -8,6 +8,7 @@ const props = defineProps<{
   value: string
   active?: boolean
   origin?: HashtagKind
+  contentId?: string
   range?: number
 }>()
 const parts = computed(() =>
@@ -21,7 +22,7 @@ const parts = computed(() =>
         v-if="part.name"
         class="hashtag-link"
         role="link"
-        @click.stop="openHashtag(part.name, origin, range)"
+        @click.stop="openHashtag(part.name, origin, range, contentId)"
         >{{ part.text }}</text
       ><text v-else>{{ part.text }}</text></template
     ></text

@@ -397,9 +397,14 @@
 .page .segment-tabs button,
 .page .segment-tabs navigator {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: 1;
+  min-width: 0;
+  min-height: 40px;
   margin: 0;
-  padding: 24rpx 4rpx;
+  padding: 0 4rpx;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -426,9 +431,12 @@
   margin: 22rpx 0 8rpx;
 }
 .page button.filter-chip {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
   margin: 0 12rpx 6rpx 0;
-  padding: 12rpx 26rpx;
+  padding: 0 26rpx;
   border: 0;
   background: var(--theme-surface);
   color: var(--theme-muted);
@@ -470,6 +478,16 @@
   line-height: 1.5;
   font-size: 29rpx;
   box-shadow: 0 8rpx 24rpx #ff4c3e38;
+}
+.page .feed-actions .floating-compose {
+  // 微信原生按钮的边框伪元素按最近的定位层展开，需限制在发布按钮内。
+  position: relative;
+  right: auto;
+  bottom: auto;
+  pointer-events: auto;
+}
+.page .feed-actions button.floating-compose::after {
+  pointer-events: none;
 }
 .module-shortcuts {
   display: grid;

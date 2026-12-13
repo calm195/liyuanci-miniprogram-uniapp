@@ -182,6 +182,7 @@ test('源广场凭原生页面实例恢复已读范围及滚动，同账号不�
   const source = current
   let epoch = 1
   let top = 0
+  let target: string | undefined
   const visited: string[] = []
   const runtime = await loadRuntime(
     readFileSync(new URL('../src/utils/hashtag-navigation.ts', import.meta.url), 'utf8'),
@@ -201,8 +202,9 @@ test('源广场凭原生页面实例恢复已读范围及滚动，同账号不�
           visited.push(url)
           success()
         },
-        pageScrollTo: ({ scrollTop }: { scrollTop: number }) => {
+        pageScrollTo: ({ scrollTop, selector }: { scrollTop: number; selector?: string }) => {
           top = scrollTop
+          target = selector
         },
       },
     },
@@ -233,6 +235,19 @@ test('源广场凭原生页面实例恢复已读范围及滚动，同账号不�
   await restore()
   assert.equal(count, 20)
   assert.equal(top, 0)
+  for (const kind of ['wish', 'whisper']) {
+    const before = ['first', 'middle', 'last']
+    await runtime.openHashtag('考研', kind, before.length, 'middle')
+    await runtime.restoreFeedHashtagOrigin(kind, before, ['first', 'last'], () => true)
+    assert.equal(target, '#' + kind + '-feed-last')
+    await runtime.openHashtag('考研', kind, before.length, 'middle')
+    await runtime.restoreFeedHashtagOrigin(kind, before, ['middle', 'last'], () => true)
+    assert.equal(target, '#' + kind + '-feed-middle')
+    await runtime.openHashtag('考研', kind, before.length, 'middle')
+    await runtime.restoreFeedHashtagOrigin(kind, before, before, () => true)
+    assert.equal(target, undefined)
+    assert.equal(top, 568)
+  }
 })
 
 test('历史原文保留句中词义，独立标签进入详情行，显式清空与只读继承互相独立', () => {

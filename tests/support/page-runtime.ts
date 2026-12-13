@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { contentSafetyMessage } from '../../src/utils/content-safety.ts'
 import * as imageUpload from '../../src/utils/image-upload.ts'
+import * as feedRound from '../../src/utils/feed-round.ts'
 import { mergePublicComments } from '../../src/utils/comment-order.ts'
 import * as operationFeedback from '../../src/utils/operation-feedback.ts'
 
@@ -59,6 +60,7 @@ export async function loadRuntime(source: string, context: Record<string, unknow
   }
   context = {
     ...(source.includes("from '@/utils/operation-feedback'") ? operationFeedback : {}),
+    ...(source.includes("from '@/utils/feed-round'") ? feedRound : {}),
     ...(source.includes("from '@/utils/comment-order'") ? { mergePublicComments } : {}),
     ...(source.includes('const whispers = useWhispersStore()') && !context.useWhispersStore
       ? {
@@ -83,12 +85,16 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     ...(source.includes('import { restoreHashtagOrigin }')
       ? { restoreHashtagOrigin: async () => {} }
       : {}),
+    ...(source.includes('import { restoreFeedHashtagOrigin }')
+      ? { restoreFeedHashtagOrigin: async () => false }
+      : {}),
     defineExpose: () => {},
     onHide: () => {},
     onUnload: () => {},
     onPullDownRefresh: () => {},
     onLoad: () => {},
     onShow: () => {},
+    onPageScroll: () => {},
     ...context,
   }
   const key = `runtime_${Math.random().toString(36).slice(2)}`

@@ -141,7 +141,7 @@ test('实际话题按钮按本卡展开，点按钮阻止冒泡并保留来源�
   assert.equal(second.visible.value.length, 2)
   assert.deepEqual(entered, [])
   buttons()[2]!.props!.onClick(event)
-  assert.deepEqual(entered, [['自习', 'story', 42]])
+  assert.deepEqual(entered, [['自习', 'story', 42, 'one']])
   second.expanded.value = true
   currentPage = {}
   assert.equal((await mount('one')).expanded.value, false)

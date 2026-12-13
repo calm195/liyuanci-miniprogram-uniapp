@@ -20,7 +20,7 @@ const visible = computed(() => (expanded.value ? props.tags : props.tags.slice(0
       :key="tag.name"
       class="hashtag-target"
       :aria-label="'查看话题 ' + tag.text"
-      @click.stop="openHashtag(tag.name, origin, range)"
+      @click.stop="openHashtag(tag.name, origin, range, contentId)"
     >
       <text class="hashtag-pill">{{ tag.text }}</text>
     </button>

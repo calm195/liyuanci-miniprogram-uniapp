@@ -92,13 +92,16 @@
   background: var(--learn-tabs);
 }
 .page .learning-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   width: 100%;
-  min-height: 0;
+  min-height: 40px;
   line-height: 1.4;
   font-size: 14px;
   font-weight: 650;
-  padding: 9px 4px;
+  padding: 0 4px;
   border-radius: 9px;
   border: 0;
   background: transparent;
@@ -302,11 +305,16 @@
   margin: 0;
 }
 .page .learning-search button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
   width: auto;
   min-height: 32px;
   padding: 5px 8px;
   margin: 0;
   line-height: 1.4;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 650;
   color: var(--learn-teal);
@@ -319,11 +327,14 @@
   gap: 6px;
 }
 .page .learning-chips button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   min-width: 0;
   width: auto;
   min-height: 32px;
-  padding: 6px 9px;
+  padding: 0 9px;
   border: 1px solid var(--learn-line);
   border-radius: 20px;
   background: var(--learn-surface);
