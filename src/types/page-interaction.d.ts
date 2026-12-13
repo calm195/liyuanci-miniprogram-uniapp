@@ -11,7 +11,7 @@ declare module 'vue' {
     pageActionKey: string
     pageActionEpoch: number
     isPageActionPending(key: string): boolean
-    runPageAction<T>(action: () => T, key?: string): T | undefined
+    runPageAction<T>(action: () => T, key?: string, showProgress?: boolean): T | undefined
   }
 }
 

@@ -35,6 +35,8 @@ export interface ApiResponse<T> {
   request_id: string
   details?: unknown
   error_code?: string
+  block_index?: number
+  image_position?: number
 }
 
 export interface StudentCardAsset {

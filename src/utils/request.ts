@@ -10,6 +10,9 @@ export class RequestError extends Error {
     public readonly request_id = '',
     public readonly statusCode = 0,
     public readonly details?: unknown,
+    public readonly block_index?: number,
+    public readonly image_position?: number,
+    public readonly businessError = false,
   ) {
     super(message)
     this.name = 'RequestError'
@@ -19,6 +22,26 @@ export interface RequestResponse {
   statusCode: number
   data: unknown
   header?: Record<string, unknown>
+}
+
+// 普通 HTTP 错误也会包装成 RequestError，只有服务端信封可用于结束写命令。
+function hasBusinessError(response: RequestResponse) {
+  if (!response.data || typeof response.data !== 'object' || Array.isArray(response.data))
+    return false
+  const body = response.data as Partial<ApiResponse<unknown>>
+  const responseId = Object.entries(response.header ?? {}).find(
+    ([name]) => name.toLowerCase() === 'x-request-id',
+  )?.[1]
+  return (
+    response.statusCode >= 400 &&
+    body.code === response.statusCode &&
+    typeof body.message === 'string' &&
+    typeof body.request_id === 'string' &&
+    !!body.request_id.trim() &&
+    (responseId === undefined || responseId === body.request_id) &&
+    typeof body.error_code === 'string' &&
+    /^[A-Z][A-Z_0-9]*$/.test(body.error_code)
+  )
 }
 type RequestOptions = Omit<UniApp.RequestOptions, 'success' | 'fail' | 'complete' | 'url'> & {
   url: string
@@ -39,6 +62,7 @@ function responseErrorMessage(
   path: string,
   auth: boolean | undefined,
 ) {
+  if (code === 'CLIENT_UPGRADE_REQUIRED') return '请更新小程序后再操作'
   const safetyMessage = contentSafetyMessage({ error_code: code })
   if (safetyMessage) return safetyMessage
   if (status === 401) {
@@ -97,13 +121,14 @@ export async function request<T>(options: RequestOptions): Promise<T> {
   // 本请求引起的过期清理可以反馈；换号后的旧请求不能向新会话弹出提示。
   let feedbackEpoch = epoch
   try {
-    if (config.useMock) throw new RequestError('合成模式不发送 API 请求', -1)
+    if (config.useMock) throw new RequestError('合成模式不发送 API 请求', -1, 'REQUEST_NOT_SENT')
     if (!isAllowedApiBaseUrl(config.apiBaseUrl))
       throw new RequestError(
         config.isDev
           ? '请配置 HTTPS 或本机、局域网 HTTP API 地址（含 /api/v1）'
           : '请配置 HTTPS API 地址（含 /api/v1）',
         -1,
+        'REQUEST_NOT_SENT',
       )
     // 游标是不透明字符串，点号等合法查询字符不能当作路径穿越。
     const pathname = options.url.split('?')[0]!
@@ -128,7 +153,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
       decodedPath = next
     }
     if (!/^\/(?!\/)[a-zA-Z0-9/_?=&%~.!'()*-]*$/.test(options.url) || invalidPath)
-      throw new RequestError('接口路径无效', -1)
+      throw new RequestError('接口路径无效', -1, 'REQUEST_NOT_SENT')
     const token = session.getToken()
     const canRetryPublic =
       options.publicRead &&
@@ -155,7 +180,15 @@ export async function request<T>(options: RequestOptions): Promise<T> {
           ...(options.auth !== false && token ? { Authorization: `Bearer ${token}` } : {}),
         },
         success: resolve,
-        fail: () => reject(new RequestError('网络异常，请检查网络后重试', -1)),
+        fail: (failure: UniApp.GeneralCallbackResult) => {
+          // 微信错误可能携带地址等内部细节，只保留可识别的故障类别。
+          const timeout = /timeout|timed out/i.test(failure?.errMsg ?? '')
+          reject(
+            timeout
+              ? new RequestError('等待服务回复超时，请稍后再试', -1, 'REQUEST_TIMEOUT')
+              : new RequestError('连接服务失败，请稍后再试', -1, 'REQUEST_TRANSPORT_FAILED'),
+          )
+        },
       }
       if (options.filePath) {
         let finished = false
@@ -217,6 +250,18 @@ export async function request<T>(options: RequestOptions): Promise<T> {
     if (options.validateResponse && !options.validateResponse(response))
       throw new RequestError('接口返回格式不符合约定，请刷新后重试', -3)
     if (response.statusCode === 204) return undefined as T
+    if (
+      response.statusCode >= 200 &&
+      response.statusCode < 300 &&
+      (!body || typeof body.code !== 'number' || typeof body.request_id !== 'string')
+    )
+      throw new RequestError(
+        '接口返回格式错误',
+        -2,
+        'INVALID_RECEIPT',
+        typeof body?.request_id === 'string' ? body.request_id : '',
+        response.statusCode,
+      )
     if (response.statusCode < 200 || response.statusCode >= 300 || body?.code !== 0)
       throw new RequestError(
         responseErrorMessage(
@@ -230,9 +275,18 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         body?.request_id,
         response.statusCode,
         body?.details,
+        typeof body?.block_index === 'number' ? body.block_index : undefined,
+        typeof body?.image_position === 'number' ? body.image_position : undefined,
+        hasBusinessError(response),
       )
     if (!body || typeof body.request_id !== 'string' || !('data' in body))
-      throw new RequestError('接口返回格式错误', -2)
+      throw new RequestError(
+        '接口返回格式错误',
+        -2,
+        'INVALID_RECEIPT',
+        body.request_id,
+        response.statusCode,
+      )
     return body.data
   } catch (error) {
     if (feedbackEpoch !== session.getEpoch())
