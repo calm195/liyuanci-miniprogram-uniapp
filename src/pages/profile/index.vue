@@ -21,6 +21,7 @@ import { useEntryStore } from '@/stores/entry'
 import { useUserStore } from '@/stores/user'
 import { useUnreadStore } from '@/stores/unread'
 import { config } from '@/config'
+import { clearGuideRecoveryAccount, guideLogoutWarning } from '@/utils/guide-recovery'
 import type { VerificationState } from '@/types/api'
 const user = useUserStore()
 const unread = useUnreadStore()
@@ -94,11 +95,32 @@ async function refresh() {
   }
 }
 async function logout() {
+  const owner = user.user?.id
+  if (owner && guideLogoutWarning(owner)) {
+    const choice = await uni.showModal({
+      title: '退出登录？',
+      content:
+        '此账号的攻略本地副本会清除。待核实的操作可能已到达服务端，请在此账号的我的攻略核对。',
+      confirmText: '退出登录',
+    })
+    if (!choice.confirm || user.user?.id !== owner) return
+  }
   try {
     await user.logout()
     uni.$emit?.('app:notice', { message: '已退出登录', kind: 'success' })
   } catch {
     /* 本地会话已清除，撤销失败由请求层提示。 */
+  } finally {
+    if (owner) {
+      try {
+        clearGuideRecoveryAccount(owner)
+      } catch {
+        uni.$emit?.('app:notice', {
+          message: '攻略本地副本未清理完成，旧副本已停用。',
+          kind: 'warning',
+        })
+      }
+    }
   }
 }
 onShow(() => {

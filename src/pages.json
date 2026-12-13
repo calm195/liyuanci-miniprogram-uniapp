@@ -25,6 +25,14 @@
       "style": { "navigationBarTitleText": "外部征集" }
     },
     {
+      "path": "pages/guides/mine",
+      "style": { "navigationBarTitleText": "我的攻略", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/guides/editor",
+      "style": { "navigationBarTitleText": "编辑攻略", "enablePullDownRefresh": true }
+    },
+    {
       "path": "pages/hashtags/index",
       "style": { "navigationBarTitleText": "话题", "enablePullDownRefresh": true }
     },
