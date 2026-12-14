@@ -18,12 +18,13 @@
 
 Tailwind CSS 4 由现有 `weapp-tailwindcss` Vite 插件适配小程序，入口 `src/styles/tailwind.css` 保持纯 CSS；公共外观通过 `@apply` 与主题语义色复用，页面使用 `AppPage` 容器继承主题变量。首页与个人设置提供亮色／暗色切换，默认亮色，选择仅保存到本机，存储读取或清理失败回退默认主题；新页面显示时同步原生导航栏与背景。新增页面需使用该容器，颜色使用语义色工具类，避免硬编码亮色。 主导航使用原生 tab 页面缓存，底栏由 `AppTabBar` 渲染；页面隐藏时保留过渡画面，交互仍按前台归属关闭；按钮和选择器事件通过 `runPageAction` 执行，按页面实例核对可见状态与栈顶归属，避免旧页面响应跳转后的事件。
 
-| 配置项              | 说明                                                                                     |
-| ------------------- | ---------------------------------------------------------------------------------------- |
-| Node.js             | 22.13.0 及以上                                                                           |
-| `VITE_API_BASE_URL` | API 地址包含 `/api/v1`；生产仅 HTTPS，开发另允许本机或私网 HTTP                          |
-| `VITE_USE_MOCK`     | 默认 `false`；设为 `true` 且在开发模式时展示合成 Mock，生产构建强制关闭                  |
-| 微信 AppID          | `src/manifest.json` 的 `mp-weixin.appid` 已配置为 `wxbc34f14cf9bbdc8d`，不填写 AppSecret |
+| 配置项                             | 说明                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| Node.js                            | 22.13.0 及以上                                                                           |
+| `VITE_API_BASE_URL`                | API 地址包含 `/api/v1`，微信发行时用作正式版地址，开发另允许本机或私网 HTTP              |
+| `VITE_WEIXIN_PREVIEW_API_BASE_URL` | `.env.production` 中的微信开发版与体验版 API 地址                                        |
+| `VITE_USE_MOCK`                    | 默认 `false`。设为 `true` 且在开发模式时展示合成 Mock，生产构建强制关闭                  |
+| 微信 AppID                         | `src/manifest.json` 的 `mp-weixin.appid` 已配置为 `wxbc34f14cf9bbdc8d`，不填写 AppSecret |
 
 ```text
 .
@@ -80,11 +81,9 @@ VITE_API_BASE_URL=http://127.0.0.1:8080/api/v1
 VITE_USE_MOCK=false
 ```
 
-开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。公网 HTTP 会在发请求前被拒绝。正式构建读取 `.env.production`，API 固定为 `https://kurous.cn/api/v1`。体验构建读取 `.env.preview`，API 固定为 `https://kurous.cn/preview/api/v1`。两版会话按完整 API 地址分别保存。修改环境配置后需重启开发构建。
+开发环境允许 HTTP 的主机范围为 `localhost`、`127.0.0.0/8`、`[::1]`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。公网 HTTP 会在发请求前被拒绝。修改本地环境配置后需重启开发构建。
 
 微信开发者工具本地 HTTP 联调需在“详情 → 本地设置”勾选“不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书”。真机的回环地址指手机自身，应改填电脑的局域网 IP，并确保同网、后端监听局域网接口且防火墙放行端口；真机还需按微信调试能力配置，正式环境使用 HTTPS 合法域名。
-
-发布验证覆盖实际生成的 API 地址、正式模式、Mock 关闭、微信 AppID 和合法域名校验。构建和产物检查都会拒绝与发布目标不符的 API 地址，包括通过环境变量误传的体验地址。
 
 排查微信头像和昵称时，可为真机调试构建设置 `VITE_WECHAT_PROFILE_DEBUG=true`。用有该 AppID 调试权限的手机微信扫描开发者工具「真机调试」码，并在调试器查看「微信资料」日志与头像上传、个人资料更新请求。日志仅包含能力、授权和事件结果，正式打包保持默认关闭。
 
@@ -95,7 +94,17 @@ npm run check
 npm run build:mp-weixin
 ```
 
-正式产物位于 `dist/build/mp-weixin`。体验包用 `npm run build:mp-weixin:preview` 构建，产物位于 `dist/build/mp-weixin-preview`。`npm run dev` 等同于微信小程序开发命令；`npm run build` 会先检查再构建。构建通过不代表开发者工具、实机或真实 API 联调通过。
+微信发行产物位于 `dist/build/mp-weixin`。上线候选只上传一次，在微信公众平台设为体验版。真机验收后提交同一开发版本审核，审核通过后发布。验收期间修改代码时，重新构建并上传修改后的候选。
+
+发行包启动时按微信运行版本选择地址。`develop` 和 `trial` 使用 `https://kurous.cn/preview/api/v1`，`release` 使用 `https://kurous.cn/api/v1`。无法识别微信版本时停止连接服务。会话按完整 API 地址分别保存。送审时须提供可用的体验 API 和审核测试数据，正式发布前核对正式 API 与候选包的兼容性。
+
+构建按 `.env.production` 中的两个 HTTPS 地址检查发行配置，产物检查验证三种运行版本的路由、合成模式关闭、微信 AppID 和合法域名校验。若 `.env.local` 为开发联调覆盖了地址，可仅对发行命令显式设置两个公开地址：
+
+```bash
+VITE_API_BASE_URL=https://kurous.cn/api/v1 VITE_WEIXIN_PREVIEW_API_BASE_URL=https://kurous.cn/preview/api/v1 npm run build:mp-weixin
+```
+
+`npm run dev` 等同于微信小程序开发命令。`npm run build` 会先检查再构建。开发者工具、真实 API 与真机各自验收。
 
 ## 4. 开发规范与须知
 

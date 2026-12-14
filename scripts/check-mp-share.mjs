@@ -1,26 +1,32 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { log } from 'node:console'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { argv, env } from 'node:process'
+import { argv, env, execArgv, execPath } from 'node:process'
 import { setImmediate } from 'node:timers/promises'
 import { URL } from 'node:url'
 import { baseParse } from '@vue/compiler-core'
-import { assertReleaseApi } from './weixin-release.mts'
+import { weixinReleaseApi } from './weixin-release.mts'
 
-const preview = argv.includes('--preview')
-const output = preview ? 'mp-weixin-preview' : 'mp-weixin'
+const version = argv[2] ?? 'release'
+const apiByVersion = new Map([
+  ['release', weixinReleaseApi.release],
+  ['trial', weixinReleaseApi.preview],
+  ['develop', weixinReleaseApi.preview],
+  ['unknown', ''],
+  ['missing', ''],
+  ['throws', ''],
+])
+assert.ok(apiByVersion.has(version), `未知的微信产物校验场景 ${version}`)
+const apiBaseUrl = apiByVersion.get(version)
 const build = createRequire(
   env.UNI_OUTPUT_DIR
     ? resolve(env.UNI_OUTPUT_DIR, 'app.js')
-    : new URL(`../dist/build/${output}/app.js`, import.meta.url),
+    : new URL('../dist/build/mp-weixin/app.js', import.meta.url),
 )
 const manifest = build('./app.json')
-const compiled = build('./config/index.js').config
-assertReleaseApi(compiled.apiBaseUrl, preview)
-assert.equal(compiled.isDev, false, '微信制品必须使用生产模式')
-assert.equal(compiled.useMock, false, '微信制品必须关闭合成模式')
 const project = build('./project.config.json')
 assert.equal(project.setting.urlCheck, true, '微信制品必须校验合法域名')
 const sourceManifest = JSON.parse(
@@ -64,13 +70,29 @@ let pageTitle
 let shareMenus
 let whisperFeed
 let guideDetail
+let guideReadUrl
 let guideReadHeaders
+const sessionReads = []
+const uploads = []
+const downloads = []
+const storedTokens = new Map([
+  [`liyuanci:session:${weixinReleaseApi.release}`, 'local-release-session'],
+  [`liyuanci:session:${weixinReleaseApi.preview}`, 'local-preview-session'],
+])
+const guideImageId = '01234567-89ab-cdef-0123-456789abcdef'
 const runtimeErrors = []
 globalThis.wx = {
   getLaunchOptionsSync: () => ({}),
   getSystemInfoSync: () => ({}),
   getAppBaseInfo: () => ({}),
-  getStorageSync: () => '',
+  getAccountInfoSync() {
+    if (version === 'throws') throw new Error('微信宿主暂不可用')
+    return { miniProgram: { envVersion: version } }
+  },
+  getStorageSync(key) {
+    if (key.startsWith('liyuanci:session:')) sessionReads.push(key)
+    return storedTokens.get(key) ?? ''
+  },
   setStorageSync() {},
   removeStorageSync() {},
   setStorage() {},
@@ -83,14 +105,15 @@ globalThis.wx = {
   },
   request(options) {
     requests++
-    if (whisperFeed && options.url === `${compiled.apiBaseUrl}/whispers/posts`) {
+    if (whisperFeed && options.url === `${apiBaseUrl}/whispers/posts`) {
       options.success({
         statusCode: 200,
         data: { code: 0, request_id: 'local', data: whisperFeed },
       })
       return
     }
-    if (guideDetail && options.url === `${compiled.apiBaseUrl}/guides/${guideDetail.id}`) {
+    if (guideDetail && options.url.endsWith(`/guides/${guideDetail.id}`)) {
+      guideReadUrl = options.url
       guideReadHeaders = options.header
       options.success({
         statusCode: 200,
@@ -100,11 +123,60 @@ globalThis.wx = {
     }
     options.fail?.({ errMsg: '构建验收使用离线环境' })
   },
+  uploadFile(options) {
+    uploads.push({ url: options.url, authorization: options.header?.Authorization })
+    options.success({
+      statusCode: 200,
+      data: JSON.stringify({ code: 0, request_id: 'local', data: { id: guideImageId } }),
+    })
+  },
+  downloadFile(options) {
+    downloads.push({ url: options.url, authorization: options.header?.Authorization })
+    options.success({ statusCode: 200, tempFilePath: 'wxfile://route-check.jpg' })
+  },
 }
+if (version === 'missing') delete globalThis.wx.getAccountInfoSync
 globalThis.App = (options) => (app = options)
 globalThis.Page = globalThis.Component = (options) => (registration = options)
 globalThis.getApp = () => app
 globalThis.getCurrentPages = () => (currentPage ? [currentPage] : [])
+
+async function verifyReleaseRouting() {
+  const { config } = build('./config/index.js')
+  const { session } = build('./utils/session.js')
+  const { getGuide, uploadGuideImage } = build('./api/guides.js')
+  const { downloadGuideImage } = build('./utils/guide-images.js')
+  const { sharePosterEnvironment } = build('./utils/share-poster.js')
+  const key = `liyuanci:session:${apiBaseUrl}`
+  const authorization = `Bearer ${storedTokens.get(key)}`
+  assert.equal(config.apiBaseUrl, apiBaseUrl, `${version} 的 API 地址不正确`)
+  assert.equal(config.isDev, false, '微信制品必须使用生产模式')
+  assert.equal(config.useMock, false, '微信制品必须关闭合成模式')
+  assert.deepEqual(sessionReads, [key], `${version} 只能恢复对应环境的会话`)
+  assert.equal(sharePosterEnvironment(), version, '小程序码必须使用微信原始版本值')
+
+  guideDetail = { id: guideImageId }
+  await getGuide(guideDetail.id)
+  assert.equal(guideReadUrl, `${apiBaseUrl}/guides/${guideDetail.id}`)
+  assert.equal(guideReadHeaders.Authorization, authorization)
+  assert.deepEqual(await uploadGuideImage('wxfile://local-guide.jpg', 'local-route-check'), {
+    id: guideImageId,
+  })
+  const thumbnail = {
+    id: guideImageId,
+    thumbnail_url: `/api/v1/guide-images/${guideImageId}/thumbnail`,
+  }
+  assert.equal(
+    await downloadGuideImage(thumbnail, 'thumbnail', { kind: 'owner' }, [guideImageId]),
+    'wxfile://route-check.jpg',
+  )
+  assert.deepEqual(uploads, [{ url: `${apiBaseUrl}/guide-images`, authorization }])
+  assert.deepEqual(downloads, [
+    { url: `${apiBaseUrl}/guide-images/${guideImageId}/thumbnail`, authorization },
+  ])
+  guideDetail = guideReadUrl = guideReadHeaders = undefined
+  session.clear()
+}
 
 function mountPage(route) {
   currentPage = {
@@ -301,59 +373,80 @@ async function verifyWhisperTopics() {
   }
 }
 
-build('./app.js')
-app.$vm.$.appContext.config.errorHandler = (error) => runtimeErrors.push(error)
-app.onLaunch({})
-await verifyWhisperTopics()
-for (const route of routes) {
-  registration = undefined
-  build(`./${route}.js`)
-  assert.ok(registration, `${route} 未注册为微信页面`)
-  verifyWxml(route)
-  const { lifetimes, methods } = registration
-  assert.equal(typeof methods.onShareAppMessage, 'function', `${route} 未注册好友分享回调`)
-  assert.equal(typeof methods.onShareTimeline, 'function', `${route} 未注册朋友圈分享回调`)
-  mountPage(route)
-  try {
-    const previousRequests = requests
-    const query = { brandShare: '1', id: 'private-canary' }
-    shareMenus = undefined
-    app.onShow({ path: route, query })
-    methods.onLoad.call(currentPage, query)
-    methods.onShow.call(currentPage)
-    await setImmediate()
-    assert.equal(currentPage.data.shareView, 'brand', `${route} 朋友圈打开应只渲染品牌预览`)
-    assert.equal(requests, previousRequests, `${route} 品牌预览发起了业务请求`)
-    assert.deepEqual(
-      shareMenus,
-      route === 'pages/whispers/detail'
-        ? ['shareAppMessage']
-        : ['shareAppMessage', 'shareTimeline'],
-      `${route} 的原生分享菜单不符合该页面的设置`,
-    )
-    verifyBrandCard(methods, route)
-  } finally {
-    lifetimes.detached.call(currentPage)
-    currentPage = undefined
-  }
-  mountPage(route)
-  try {
-    methods.onLoad.call(currentPage, { kind: 'whisper' })
-    await setImmediate()
-    if (route === 'pages/hot-content/index') {
-      assert.equal(pageTitle, '悄悄话周榜', '普通页面必须在首次进入时收到业务参数')
+async function verifySharePages() {
+  await verifyWhisperTopics()
+  for (const route of routes) {
+    registration = undefined
+    build(`./${route}.js`)
+    assert.ok(registration, `${route} 未注册为微信页面`)
+    verifyWxml(route)
+    const { lifetimes, methods } = registration
+    assert.equal(typeof methods.onShareAppMessage, 'function', `${route} 未注册好友分享回调`)
+    assert.equal(typeof methods.onShareTimeline, 'function', `${route} 未注册朋友圈分享回调`)
+    mountPage(route)
+    try {
+      const previousRequests = requests
+      const query = { brandShare: '1', id: 'private-canary' }
+      shareMenus = undefined
+      app.onShow({ path: route, query })
+      methods.onLoad.call(currentPage, query)
+      methods.onShow.call(currentPage)
+      await setImmediate()
+      assert.equal(currentPage.data.shareView, 'brand', `${route} 朋友圈打开应只渲染品牌预览`)
+      assert.equal(requests, previousRequests, `${route} 品牌预览发起了业务请求`)
+      assert.deepEqual(
+        shareMenus,
+        route === 'pages/whispers/detail'
+          ? ['shareAppMessage']
+          : ['shareAppMessage', 'shareTimeline'],
+        `${route} 的原生分享菜单不符合该页面的设置`,
+      )
+      verifyBrandCard(methods, route)
+    } finally {
+      lifetimes.detached.call(currentPage)
+      currentPage = undefined
     }
-    assert.equal(currentPage.data.shareView, 'page', `${route} 普通入口应渲染原业务视图`)
-    verifyBrandCard(methods, route)
-  } finally {
-    lifetimes.detached.call(currentPage)
-    currentPage = undefined
+    mountPage(route)
+    try {
+      methods.onLoad.call(currentPage, { kind: 'whisper' })
+      await setImmediate()
+      if (route === 'pages/hot-content/index') {
+        assert.equal(pageTitle, '悄悄话周榜', '普通页面必须在首次进入时收到业务参数')
+      }
+      assert.equal(currentPage.data.shareView, 'page', `${route} 普通入口应渲染原业务视图`)
+      verifyBrandCard(methods, route)
+    } finally {
+      lifetimes.detached.call(currentPage)
+      currentPage = undefined
+    }
+    if (route === 'pages/stories/index') await verifyStoryShare(route)
+    if (route === 'pages/guides/detail') await verifyGuideShare(route)
+    if (runtimeErrors.length)
+      throw new AggregateError(runtimeErrors, `${route} 微信页面生命周期执行失败`)
   }
-  if (route === 'pages/stories/index') await verifyStoryShare(route)
-  if (route === 'pages/guides/detail') await verifyGuideShare(route)
-  if (runtimeErrors.length)
-    throw new AggregateError(runtimeErrors, `${route} 微信页面生命周期执行失败`)
+  log(`已验证 ${routes.length} 个微信页面的原生分享回调、品牌卡片和朋友圈预览隔离。`)
+  log('已验证悄悄话列表在不支持 Unicode 属性转义的环境中读入有效话题并拒绝无效话题。')
+  log('已验证攻略原生分享使用已公开版本，分享仅浏览入口不发送登录凭据。')
 }
-log(`已验证 ${routes.length} 个微信页面的原生分享回调、品牌卡片和朋友圈预览隔离。`)
-log('已验证悄悄话列表在不支持 Unicode 属性转义的环境中读入有效话题并拒绝无效话题。')
-log('已验证攻略原生分享使用已公开版本，分享仅浏览入口不发送登录凭据。')
+
+if (apiBaseUrl) {
+  build('./app.js')
+  app.$vm.$.appContext.config.errorHandler = (error) => runtimeErrors.push(error)
+  app.onLaunch({})
+  await verifyReleaseRouting()
+} else {
+  assert.throws(() => build('./app.js'), /微信未能识别当前版本/)
+  assert.equal(app, undefined, '版本检测失败时不得注册应用')
+  assert.deepEqual(sessionReads, [], '版本检测失败时不得恢复会话')
+  assert.equal(requests + uploads.length + downloads.length, 0, '版本检测失败时不得联网')
+}
+
+if (version === 'release') {
+  // 每次在新进程中冷启动同一制品，隔离模块缓存和启动时恢复的会话。
+  for (const scenario of apiByVersion.keys()) {
+    if (scenario !== version)
+      execFileSync(execPath, [...execArgv, argv[1], scenario], { stdio: 'inherit' })
+  }
+  log('已验证同一微信制品三种版本的 API、会话、请求和媒体路径，以及版本检测失败时阻断启动。')
+  await verifySharePages()
+}

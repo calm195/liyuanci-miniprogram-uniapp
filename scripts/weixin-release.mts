@@ -1,5 +1,11 @@
-export function assertReleaseApi(value: unknown, preview = false): asserts value is string {
-  const expected = preview ? 'https://kurous.cn/preview/api/v1' : 'https://kurous.cn/api/v1'
-  if (value !== expected)
-    throw new Error(`微信${preview ? '体验' : '正式'}构建的 API 必须为 ${expected}`)
+export const weixinReleaseApi = {
+  release: 'https://kurous.cn/api/v1',
+  preview: 'https://kurous.cn/preview/api/v1',
+} as const
+
+export function assertWeixinReleaseApis(release: unknown, preview: unknown) {
+  if (release !== weixinReleaseApi.release)
+    throw new Error(`微信发行构建的正式 API 必须为 ${weixinReleaseApi.release}`)
+  if (preview !== weixinReleaseApi.preview)
+    throw new Error(`微信发行构建的体验 API 必须为 ${weixinReleaseApi.preview}`)
 }

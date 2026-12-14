@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, normalizePath } from 'vite'
 import { WeappTailwindcss } from 'weapp-tailwindcss/vite'
 import { weixinSharePages } from './scripts/weixin-share-pages'
-import { assertReleaseApi } from './scripts/weixin-release.mts'
+import { assertWeixinReleaseApis } from './scripts/weixin-release.mts'
 
 // DCloud 插件使用 CommonJS；显式读取 default，兼容 ESM 配置。
 const require = createRequire(import.meta.url)
@@ -39,8 +39,10 @@ export default defineConfig({
       name: 'weixin-release-api',
       apply: 'build',
       configResolved({ env, mode }) {
-        if (process.env.UNI_PLATFORM === 'mp-weixin' && env.PROD)
-          assertReleaseApi(env.VITE_API_BASE_URL, mode === 'preview')
+        if (process.env.UNI_PLATFORM !== 'mp-weixin') return
+        if (mode === 'preview') throw new Error('请使用 npm run build:mp-weixin 构建微信发行包')
+        if (env.PROD)
+          assertWeixinReleaseApis(env.VITE_API_BASE_URL, env.VITE_WEIXIN_PREVIEW_API_BASE_URL)
       },
     },
     weixinSharePages(),
