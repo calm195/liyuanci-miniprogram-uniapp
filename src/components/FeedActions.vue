@@ -1,100 +1,77 @@
 <script setup lang="ts">
-import { useThemeStore } from '@/stores/theme'
+import FloatingActionButton from '@/components/FloatingActionButton.vue'
 
 defineOptions({ options: { virtualHost: true, styleIsolation: 'apply-shared' } })
 
-defineProps<{
-  showRefresh?: boolean
-  refreshing?: boolean
-  disabled?: boolean
-}>()
+withDefaults(
+  defineProps<{
+    showRefresh?: boolean
+    showCompose?: boolean
+    refreshing?: boolean
+    disabled?: boolean
+    wide?: boolean
+    standalone?: boolean
+  }>(),
+  { showCompose: true },
+)
 const emit = defineEmits<{ refresh: [] }>()
-const theme = useThemeStore()
 </script>
 
 <template>
-  <view class="feed-actions-space" :class="{ 'with-refresh': showRefresh }" aria-hidden="true" />
-  <view class="feed-actions" :class="{ 'feed-actions-dark': theme.mode === 'dark' }">
-    <button
-      v-if="showRefresh"
-      class="feed-refresh"
-      :class="{ 'feed-refresh-disabled': disabled || refreshing }"
-      :aria-label="refreshing ? '换批中' : '换一批'"
-      :disabled="disabled || refreshing"
-      hover-class="feed-refresh-pressed"
-      @click="emit('refresh')"
-    >
-      <view class="feed-refresh-icon" :class="{ spinning: refreshing }" aria-hidden="true" />
-      <text class="feed-refresh-label">{{ refreshing ? '换批中' : '换一批' }}</text>
-    </button>
-    <slot />
+  <view v-if="showRefresh || showCompose">
+    <view
+      class="feed-actions-space"
+      :class="{ 'with-two-actions': showRefresh && showCompose, 'without-tabs': standalone }"
+      aria-hidden="true"
+    />
+    <view class="feed-actions" :class="{ 'feed-actions-wide': wide }">
+      <FloatingActionButton
+        v-if="showRefresh"
+        variant="secondary"
+        :label="refreshing ? '换批中' : '换一批'"
+        :disabled="disabled || refreshing"
+        @click="emit('refresh')"
+      >
+        <template #icon>
+          <view class="feed-refresh-icon" :class="{ spinning: refreshing }" aria-hidden="true" />
+        </template>
+      </FloatingActionButton>
+      <slot v-if="showCompose" />
+    </view>
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+$action-gap: 9px;
+$action-bottom: 136rpx;
+
 .feed-actions-space {
-  height: 88rpx;
+  --feed-actions-clearance: 12rpx;
+  height: calc(#{$floating-action-height} + var(--feed-actions-clearance));
 }
-.feed-actions-space.with-refresh {
-  height: calc(96rpx + 53px);
+.feed-actions-space.without-tabs {
+  // 独立心愿页底部只有 48rpx 的页面内边距，补足到悬浮位置并留出间隔。
+  --feed-actions-clearance: #{$action-bottom - 48rpx + 12rpx};
+}
+.feed-actions-space.with-two-actions {
+  height: calc(
+    #{$floating-action-height} + #{$floating-action-height} + #{$action-gap} +
+      var(--feed-actions-clearance)
+  );
 }
 .feed-actions {
   position: fixed;
   right: 28rpx;
-  bottom: calc(136rpx + env(safe-area-inset-bottom));
+  bottom: calc(#{$action-bottom} + env(safe-area-inset-bottom));
   z-index: 9;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 9px;
+  gap: $action-gap;
   pointer-events: none;
 }
-button.feed-refresh {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  box-sizing: border-box;
-  width: 97px;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 13px;
-  border: 1px solid #c7dddd;
-  border-radius: 99px;
-  background: #fbffff;
-  color: #136970;
-  box-shadow: 0 3px 13px #234a4c22;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-  pointer-events: auto;
-}
-button.feed-refresh::after {
-  border: 0;
-  pointer-events: none;
-}
-button.feed-refresh.feed-refresh-pressed {
-  background: #e5f3f1;
-}
-button.feed-refresh.feed-refresh-disabled {
-  background: #edf7f6;
-  color: #376e74;
-}
-.feed-actions-dark button.feed-refresh {
-  border-color: var(--theme-line);
-  background: var(--theme-surface);
-  color: var(--theme-teal);
-}
-.feed-actions-dark button.feed-refresh.feed-refresh-pressed,
-.feed-actions-dark button.feed-refresh.feed-refresh-disabled {
-  background: var(--theme-mint);
-}
-.feed-refresh-label {
-  margin: 0;
-  line-height: 20px;
-  white-space: nowrap;
+.feed-actions-wide {
+  --floating-action-width: #{$floating-action-wide-width};
 }
 .feed-refresh-icon {
   position: relative;

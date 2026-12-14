@@ -268,10 +268,15 @@ const writes = (calls: Transport[]) => calls.filter((call) => call.method)
 
 test('心愿池游客沿用悬浮发布按钮，登录后仅在可许愿时打开编辑', async () => {
   const template = readFileSync(new URL('../src/components/WishPond.vue', import.meta.url), 'utf8')
-  assert.match(
-    template,
-    /<button[^>]+class="floating-compose"[^>]+composeWish[^>]*>[\s\S]*?'登录后许愿'/,
+  const buttons = template.match(/<FloatingActionButton\b[^>]*>/g) ?? []
+  const composeButton = buttons.find((button) => button.includes('runPageAction(composeWish,'))
+  assert.ok(composeButton)
+  assert.match(composeButton, /:label="[^"]*'登录后许愿'/)
+  const verificationButton = buttons.find((button) =>
+    button.includes('v-else-if="wishNeedsVerification"'),
   )
+  assert.ok(verificationButton)
+  assert.match(verificationButton, /url="\/pages\/verification\/index"/)
   for (const allowed of [true, false]) {
     const s = await setup()
     s.config.wishWritesReady = true

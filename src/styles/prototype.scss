@@ -479,16 +479,6 @@
   font-size: 29rpx;
   box-shadow: 0 8rpx 24rpx #ff4c3e38;
 }
-.page .feed-actions .floating-compose {
-  // 微信原生按钮的边框伪元素按最近的定位层展开，需限制在发布按钮内。
-  position: relative;
-  right: auto;
-  bottom: auto;
-  pointer-events: auto;
-}
-.page .feed-actions button.floating-compose::after {
-  pointer-events: none;
-}
 .module-shortcuts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

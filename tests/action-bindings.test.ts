@@ -66,7 +66,7 @@ test('所有页面和组件按钮的进度绑定只指向自己的动作与循�
           assert.ok(target, `${name}：循环必须有目标身份`)
           targets = [...targets, target]
         }
-        if (node.tag === 'button') {
+        if (node.tag === 'button' || node.tag === 'FloatingActionButton') {
           const handlerSource = expression(directive(node, 'on', 'click'))
           if (handlerSource.startsWith('runPageAction(')) {
             checked++
@@ -109,10 +109,10 @@ test('所有页面和组件按钮的进度绑定只指向自己的动作与循�
   assert.ok(checked > 0, '必须覆盖实际页面按钮')
 })
 
-test('两个广场用布尔值控制换批入口，异步动作身份与箭头进度一致', () => {
-  for (const [file, key] of [
-    ['components/WishPond.vue', 'wish-next-batch'],
-    ['pages/whispers/index.vue', 'whisper-next-batch'],
+test('两个广场复用悬浮发布按钮，换批入口及箭头进度跟随各自的动作', () => {
+  for (const [file, key, composeAction, composeKey] of [
+    ['components/WishPond.vue', 'wish-next-batch', 'composeWish', 'pages-wishes-index-button-19'],
+    ['pages/whispers/index.vue', 'whisper-next-batch', 'composeWhisper', 'whisper-compose'],
   ]) {
     const ast = parse(readFileSync(join(sourceRoot, file), 'utf8')).descriptor.template?.ast
     assert.ok(ast)
@@ -140,6 +140,17 @@ test('两个广场用布尔值控制换批入口，异步动作身份与箭头�
     assert.deepEqual(call(expression(directive(actions, 'bind', 'refreshing'))), {
       name: 'isPageActionPending',
       args: [`'${key}'`],
+    })
+    const compose = actions.children.find(
+      (node) =>
+        node.type === NodeTypes.ELEMENT &&
+        node.tag === 'FloatingActionButton' &&
+        directive(node, 'on', 'click'),
+    )
+    assert.ok(compose?.type === NodeTypes.ELEMENT)
+    assert.deepEqual(call(expression(directive(compose, 'on', 'click'))), {
+      name: 'runPageAction',
+      args: [composeAction, `'${composeKey}'`],
     })
   }
 })

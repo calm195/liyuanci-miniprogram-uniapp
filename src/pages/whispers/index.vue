@@ -6,6 +6,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import ContentSearchBar from '@/components/ContentSearchBar.vue'
 import WhisperFeedCard from '@/components/WhisperFeedCard.vue'
 import FeedActions from '@/components/FeedActions.vue'
+import FloatingActionButton from '@/components/FloatingActionButton.vue'
 import { useWhisperFeed } from '@/composables/use-whisper-feed'
 import { useLogin } from '@/composables/use-login'
 import { useUserStore } from '@/stores/user'
@@ -133,15 +134,14 @@ onShareAppMessage((event) => {
       :show-refresh="ready"
       :refreshing="isPageActionPending('whisper-next-batch')"
       :disabled="busy || writing || retryReady"
+      :wide="!config.useMock && !user.isLoggedIn"
       @refresh="runPageAction(nextBatch, 'whisper-next-batch', false)"
     >
-      <button
-        class="floating-compose"
+      <FloatingActionButton
+        :label="config.useMock || user.isLoggedIn ? '＋ 写悄悄话' : '登录后写悄悄话'"
         :loading="isPageActionPending('whisper-compose')"
         @click="runPageAction(composeWhisper, 'whisper-compose')"
-      >
-        {{ config.useMock || user.isLoggedIn ? '＋ 写悄悄话' : '登录后写悄悄话' }}
-      </button>
+      />
     </FeedActions>
   </AppPage>
 </template>

@@ -14,6 +14,7 @@ import WishIdentityEditor from '@/components/WishIdentityEditor.vue'
 import StoryWall from '@/components/StoryWall.vue'
 import ContentSearchBar from '@/components/ContentSearchBar.vue'
 import FeedActions from '@/components/FeedActions.vue'
+import FloatingActionButton from '@/components/FloatingActionButton.vue'
 import type { ContentSort } from '@/types/content'
 import { computed, nextTick, ref, watch } from 'vue'
 import { config } from '@/config'
@@ -124,6 +125,9 @@ const canCreate = computed(() =>
     user.validated,
     publishingPolicy.requiresVerification('wish'),
   ),
+)
+const showComposeAction = computed(
+  () => config.useMock || (config.wishWritesReady && canCreate.value) || !user.isLoggedIn,
 )
 const wishNeedsVerification = computed(
   () =>
@@ -1433,25 +1437,24 @@ useLoginRefresh(() => load())
     <FeedActions
       v-if="!editing && !wall"
       :show-refresh="showBatchAction"
+      :show-compose="showComposeAction || wishNeedsVerification"
       :refreshing="isPageActionPending('wish-next-batch')"
       :disabled="busy || commandLocked"
+      :standalone="!props.mainTab"
       @refresh="runPageAction(nextBatch, 'wish-next-batch', false)"
     >
-      <button
-        v-if="config.useMock || (config.wishWritesReady && canCreate) || !user.isLoggedIn"
-        class="floating-compose"
+      <FloatingActionButton
+        v-if="showComposeAction"
+        :label="config.useMock || user.isLoggedIn ? '＋ 许个心愿' : '登录后许愿'"
         :disabled="commandLocked"
         :loading="isPageActionPending('pages-wishes-index-button-19')"
         @click="runPageAction(composeWish, 'pages-wishes-index-button-19')"
-      >
-        {{ config.useMock || user.isLoggedIn ? '＋ 许个心愿' : '登录后许愿' }}
-      </button>
-      <navigator
+      />
+      <FloatingActionButton
         v-else-if="wishNeedsVerification"
-        class="floating-compose"
+        label="认证后许愿"
         url="/pages/verification/index"
-        >认证后许愿</navigator
-      >
+      />
     </FeedActions>
   </AppPage>
 </template>
