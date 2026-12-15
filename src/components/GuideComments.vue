@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { useCommentIdentity } from '@/stores/comment-identity'
 import AppNotice from '@/components/AppNotice.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import CommentActionBar from '@/components/CommentActionBar.vue'
 import CommentComposer from '@/components/CommentComposer.vue'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import CommentReplies from '@/components/CommentReplies.vue'
+import CommentFeedback from './CommentFeedback.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import {
   createGuideComment,
@@ -22,7 +25,12 @@ import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
 import { pendingOperationMessage } from '@/utils/operation-feedback'
 
-const props = defineProps<{ guideId: string; active: boolean; canComment?: boolean }>()
+const props = defineProps<{
+  guideId: string
+  commentCount?: number
+  active: boolean
+  canComment?: boolean
+}>()
 const emit = defineEmits<{ changed: []; loginCompose: [] }>()
 type ReplyPage = { items: GuideComment[]; cursor?: string; earlier?: string; later?: string }
 const rows = ref<GuideComment[]>([])
@@ -43,6 +51,7 @@ function forgetPending() {
 }
 const policy = useContentPublishingPolicyStore()
 const user = useUserStore()
+const identities = useCommentIdentity()
 const location = useCommentLocation<GuideComment>('guide', () => props.guideId)
 const { highlighted } = location
 const loggedIn = computed(() => user.isLoggedIn)
@@ -86,17 +95,36 @@ async function load(more = false) {
     if (!more) {
       replyPages.value = {}
       expanded.value = {}
-      await location.locate(active, (window) => {
-        rows.value = mergePublicComments(rows.value, [window.root], (item) => item.created_at)
-        if (window.replies?.length) {
-          expanded.value[window.root_id] = true
-          replyPages.value[window.root_id] = {
-            items: window.replies,
-            earlier: window.replies_before_cursor || undefined,
-            later: window.replies_after_cursor || undefined,
+      await location.locate(
+        active,
+        (window, focus) => {
+          rows.value = mergePublicComments(rows.value, [window.root], (item) => item.created_at)
+          if (window.authoritative || window.replies?.length) {
+            if (focus) expanded.value[window.root_id] = true
+            replyPages.value[window.root_id] = {
+              items: mergePublicComments(
+                window.authoritative && !window.replies_after_cursor
+                  ? []
+                  : (replyPages.value[window.root_id]?.items ?? []),
+                window.replies ?? [],
+                (i) => i.created_at,
+              ),
+              earlier: window.replies_before_cursor || undefined,
+              later: window.replies_after_cursor || undefined,
+            }
           }
-        }
-      })
+        },
+        (id, visible) => {
+          if (!visible) {
+            rows.value = rows.value.filter((i) => i.id !== id)
+            delete replyPages.value[id]
+            for (const page of Object.values(replyPages.value))
+              page.items = page.items.filter((i) => i.id !== id)
+          }
+          emit('changed')
+        },
+        () => composer.value,
+      )
     }
   } catch (failure) {
     if (!active()) return
@@ -145,12 +173,17 @@ function toggleReplies(root: string) {
 
 function compose(reply?: GuideComment) {
   if (!canWrite.value || pending.value || writing.value) return
+  if (identities.upgrade('guide')) {
+    error.value = '请更新小程序后再发言'
+    return
+  }
   target.value = reply
   composer.value = true
 }
 
 function openComposer() {
   if (!loggedIn.value) emit('loginCompose')
+  else if (commentBody.value || target.value) composer.value = true
   else compose()
 }
 
@@ -174,21 +207,44 @@ async function execute() {
       if (!active()) return
       uni.$emit('app:notice', { message: '评论已撤回。', kind: 'success' })
     } else {
-      const result = await createGuideComment(props.guideId, command.data, command.key)
+      const result = await createGuideComment(
+        props.guideId,
+        command.data,
+        command.key,
+        !!command.feedback && !!command.reconcile,
+        command.reconcile === false,
+      )
       if (!active()) return
+      if (command.feedback && command.reconcile && result?.command_outcome === 'not_accepted') {
+        forgetPending()
+        target.value = undefined
+        commentBody.value = command.data.body
+        composer.value = true
+        error.value = '未受理，已保留正文，请核对回复对象。'
+        return
+      }
       if (!result?.id) throw new RequestError('评论回执不完整。', -2)
       location.remember(result.id)
       uni.hideKeyboard()
-      uni.$emit('app:notice', { message: '评论已受理，审核通过后公开。', kind: 'success' })
+      uni.$emit('app:notice', { message: '评论已发送', kind: 'success' })
     }
     forgetPending()
     close()
-    await load()
-    emit('changed')
+    if ('removal' in command) {
+      location.stop()
+      location.dismiss(command.removal)
+      await load()
+      emit('changed')
+    }
   } catch (failure) {
     if (!active()) return
     const status = failure instanceof RequestError ? failure.statusCode : 0
-    if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
+    if (
+      !(command.reconcile && command.feedback) &&
+      status >= 400 &&
+      status < 500 &&
+      ![408, 429].includes(status)
+    ) {
       forgetPending()
       error.value =
         failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED'
@@ -214,8 +270,21 @@ async function submit() {
       uni.$emit('app:notice', { message: error.value, kind: 'error' })
       return
     }
+    if (writing.value) return
+    const current = inScope()
+    writing.value = true
+    try {
+      await identities.ready('guide')
+    } catch (e) {
+      if (current()) error.value = e instanceof Error ? e.message : '请重新核对评论能力'
+      return
+    } finally {
+      if (current()) writing.value = false
+    }
+    if (!current() || !canWrite.value) return
     pending.value = {
       key: interactionKey(),
+      reconcile: !!identities.caps?.guide.write && !!identities.caps?.guide.reconcile,
       data: { body: text, ...(target.value ? { reply_to_comment_id: target.value.id } : {}) },
     }
   }
@@ -239,6 +308,7 @@ watch(
   [() => props.active, () => props.guideId, () => session.getEpoch()],
   ([isActive, id, epoch], [, oldId, oldEpoch]) => {
     generation++
+    location.stop()
     busy.value = false
     writing.value = false
     rows.value = []
@@ -251,44 +321,71 @@ watch(
     }
     if (isActive) {
       pending.value = recovery.guides[id]
+      if (pending.value && 'data' in pending.value) commentBody.value = pending.value.data.body
+      void identities.refresh()
       void load()
     }
   },
   { immediate: true },
 )
+onUnmounted(location.stop)
 defineExpose({ load, compose })
 </script>
 
 <template>
-  <view class="guide-comments ui-section">
-    <view class="comment-top">
-      <text class="ui-section-title">评论</text>
+  <view class="guide-comments comment-panel" @touchmove="location.interrupt"
+    ><CommentFeedback
+      :items="location.feedback.value"
+      @jump="location.jump"
+      @dismiss="location.dismiss"
+    />
+    <view class="ce-heading">
+      <view class="ce-title" role="heading"
+        ><text>评论</text
+        ><text v-if="commentCount != null" class="ce-count">{{ commentCount }}</text></view
+      >
       <button
         v-if="(!loggedIn || canWrite) && !composer && !pending"
-        class="ui-button"
+        class="ce-link ce-write"
         @click="openComposer"
       >
-        {{ loggedIn ? '写评论' : '登录后评论' }}
+        {{ loggedIn ? (commentBody || target ? '继续编辑' : '写评论') : '登录后评论' }}
       </button>
-      <navigator v-else-if="needsVerification" class="ui-link" url="/pages/verification/index"
+      <navigator v-else-if="needsVerification" class="ce-link" url="/pages/verification/index"
         >认证后写评论</navigator
       >
     </view>
     <CommentComposer
       v-if="composer"
       v-model="commentBody"
-      :title="target ? '回复 ' + target.author.label : '写评论'"
+      :title="target ? '回复 ' + target.author.label : '写一条评论'"
       expanded
       focus
       :disabled="writing || !!pending"
       :submit-disabled="writing"
-      :submit-label="pending ? '核实本次发送' : '发送'"
+      :submit-label="pending ? '核实本次发送' : target ? '发送回复' : '发送评论'"
+      :can-cancel="!!(target || commentBody) && !pending"
       @submit="runPageAction(submit, 'guide-comment-submit')"
-      @close="close"
-    />
+      @cancel="close"
+      @close="composer = false"
+    >
+      <template #identity>
+        <view v-if="user.user" class="guide-identity">
+          <text class="guide-caption">本条评论身份</text>
+          <ProfileAvatar :key="user.user.avatar_url" :src="user.user.avatar_url" :size="54" />
+          <text class="guide-name">{{ user.user.nickname || '同学' }}</text>
+          <image
+            src="/static/icons/lock.svg"
+            mode="aspectFit"
+            class="lock"
+            aria-label="沿用个人资料昵称"
+          />
+        </view>
+      </template>
+    </CommentComposer>
     <button
       v-if="pending && !composer"
-      class="ui-button"
+      class="ce-link"
       :disabled="writing"
       :loading="isPageActionPending('guide-comment-retry')"
       @click="runPageAction(execute, 'guide-comment-retry')"
@@ -300,25 +397,27 @@ defineExpose({ load, compose })
       v-for="root in rows"
       :key="root.id"
       :comment-id="root.id"
+      :avatar="root.avatar_url"
+      :tombstone="root.tombstone"
       :label="root.author?.label || '同学'"
       :body="root.body"
       :highlighted="highlighted === root.id"
       :author-unverified="root.author_unverified"
       :time="root.created_at"
+      :can-reply="canWrite && !root.tombstone && !!root.body"
+      @reply="compose(root)"
       @revealed="location.revealed"
     >
       <template #actions>
         <CommentActionBar
-          :can-reply="canWrite && !!root.body"
           :can-expand="!!root.reply_count || !!replyPages[root.id]"
           :expanded="!!expanded[root.id]"
           :reply-count="root.reply_count"
-          @reply="compose(root)"
           @toggle="toggleReplies(root.id)"
         />
         <button
           v-if="root.can_withdraw"
-          class="ui-button"
+          class="ce-link"
           :loading="isPageActionPending('guide-withdraw-root-' + root.id)"
           @click="runPageAction(() => withdraw(root), 'guide-withdraw-root-' + root.id)"
         >
@@ -338,23 +437,27 @@ defineExpose({ load, compose })
         @more="loadReplies(root.id)"
       >
         <CommentThread
-          v-for="reply in replyPages[root.id]?.items || []"
+          v-for="(reply, index) in replyPages[root.id]?.items || []"
           :key="reply.id"
           :comment-id="reply.id"
+          :avatar="reply.avatar_url"
+          :tombstone="reply.tombstone"
           :label="reply.author?.label || '同学'"
           :body="reply.body"
           :highlighted="highlighted === reply.id"
           :author-unverified="reply.author_unverified"
           :reply-to="reply.reply_to_label"
           :time="reply.created_at"
+          :divided="index > 0"
+          :can-reply="canWrite && !root.tombstone && !!reply.body"
           nested
+          @reply="compose(reply)"
           @revealed="location.revealed"
         >
           <template #actions>
-            <CommentActionBar :can-reply="canWrite && !!reply.body" @reply="compose(reply)" />
             <button
               v-if="reply.can_withdraw"
-              class="ui-button"
+              class="ce-link"
               :loading="isPageActionPending('guide-withdraw-reply-' + root.id + '-' + reply.id)"
               @click="
                 runPageAction(
@@ -369,11 +472,11 @@ defineExpose({ load, compose })
         </CommentThread>
       </CommentReplies>
     </CommentThread>
-    <text v-if="!busy && !rows.length && !error" class="ui-meta">还没有公开评论。</text>
+    <text v-if="!busy && !rows.length && !error" class="ce-empty">还没有公开评论</text>
     <AppNotice :message="error" kind="error" />
     <button
       v-if="cursor || error"
-      class="ui-button"
+      class="ce-link"
       :disabled="busy"
       :loading="isPageActionPending('guide-comments-more')"
       @click="runPageAction(() => load(!!cursor), 'guide-comments-more')"
@@ -382,20 +485,36 @@ defineExpose({ load, compose })
     </button>
   </view>
 </template>
-<style scoped>
-.guide-comments {
-  margin-top: 20rpx;
-}
-.comment-top {
+<style scoped lang="scss">
+@use '@/styles/comment-panel.scss';
+@use '@/styles/comment-link.scss';
+.guide-identity {
   display: flex;
-  gap: 12rpx;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  gap: 12rpx;
+  min-width: 0;
+  min-height: 76rpx;
 }
-.guide-comments button.ui-button {
-  width: auto;
+.guide-identity .guide-caption {
+  flex: none;
+  margin: 0 auto 0 0;
+  font-size: 26rpx;
+  color: var(--theme-muted);
+}
+.guide-identity .guide-name {
   margin: 0;
-  min-height: 32px;
+  min-width: 0;
+  max-width: 12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--theme-ink);
+}
+.guide-identity .lock {
+  width: 28rpx;
+  height: 28rpx;
+  flex: none;
 }
 </style>

@@ -526,6 +526,7 @@ test('头像上传的本人版本作为 multipart 文本字段发送', async () 
   assert.deepEqual(upload.formData, { expected_version: '19' })
   assert.deepEqual(upload.header, {
     'X-Wish-Identity-Version': '2',
+    'X-Comment-Experience-Version': '1',
     'X-Content-Notice-Version': '2',
     'X-Content-Topics-Version': '2',
     'X-Author-Verification-Version': '1',
@@ -684,4 +685,35 @@ test('公开内容违规只显示统一提示', async () => {
     message: '你发布的内容含有违规信息',
     error_code: 'CONTENT_VIOLATION',
   })
+})
+
+test('评论核实按大小写无关的 Retry-After 读取正整数秒，非法值交由自动退避处理', async () => {
+  const previous = uni.request
+  try {
+    session.setToken('synthetic-rate-test')
+    config.useMock = false
+    for (const [raw, expected] of [
+      ['60', 60],
+      ['3.5', undefined],
+      ['-1', undefined],
+      ['0', undefined],
+      ['1e2', undefined],
+    ]) {
+      Object.assign(uni, {
+        request(options: { success: (value: unknown) => void }) {
+          options.success({
+            statusCode: 429,
+            header: { 'RETRY-After': raw },
+            data: { code: 429, error_code: 'RATE_LIMITED', request_id: 'test' },
+          })
+        },
+      })
+      await assert.rejects(request({ url: '/me/comment-locations/wish/test/test', silent: true }), {
+        statusCode: 429,
+        retryAfter: expected,
+      })
+    }
+  } finally {
+    Object.assign(uni, { request: previous })
+  }
 })

@@ -50,6 +50,7 @@ export type CapsuleSummary = {
   preview: string | null
 }
 export type CommentCreate = {
+  expected_profile_version?: number
   root_comment_id?: string | null
   reply_to_comment_id?: string | null
   reply_to_label?: string
@@ -60,6 +61,7 @@ export type CommentCreate = {
   identity: IdentityInput
 }
 export type CommentUpdate = {
+  expected_profile_version?: number
   root_comment_id?: string | null
   reply_to_comment_id?: string | null
   reply_to_label?: string
@@ -138,6 +140,10 @@ export type Notification = {
 }
 export type NotificationPage = { items: Notification[]; next_cursor: string | null }
 export type OwnerComment = {
+  public_visible?: boolean
+  accepted_content_version?: number
+  compared_profile_version?: number
+  profile_nickname_changed?: boolean
   root_comment_id?: string | null
   reply_to_comment_id?: string | null
   reply_to_label?: string
@@ -170,6 +176,7 @@ export type OwnerComment = {
 export type OwnerCommentPage = { items: OwnerComment[]; next_cursor: string | null }
 export type WhisperImage = { id: string; url: string; position: number; scan_state: string }
 export type OwnerPost = {
+  public_visible?: boolean
   hidden?: boolean
   author_unverified?: boolean
   images?: WhisperImage[]
@@ -213,6 +220,8 @@ export type PostCreate = {
 }
 export type PostUpdate = PostCreate & { expected_version: number }
 export type PublicComment = {
+  avatar_url?: string
+  tombstone?: boolean
   author_unverified?: boolean
   root_comment_id?: string | null
   reply_to_comment_id?: string | null
@@ -232,7 +241,11 @@ export type PublicComment = {
   post_id: string
   parent_content_version: number
 }
-export type PublicCommentPage = { items: PublicComment[]; next_cursor: string | null }
+export type PublicCommentPage = {
+  parent_content_version?: number
+  items: PublicComment[]
+  next_cursor: string | null
+}
 export type PublicIdentity = {
   mode: 'anonymous' | 'semi' | 'named'
   label: string

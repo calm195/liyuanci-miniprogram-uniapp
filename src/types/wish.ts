@@ -69,6 +69,7 @@ export interface WishSupport {
   supported: boolean
 }
 export interface WishResult {
+  public_visible?: boolean
   hidden?: boolean
   limited_revision?: boolean
   author_unverified?: boolean

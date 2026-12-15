@@ -13,6 +13,7 @@ export class RequestError extends Error {
     public readonly block_index?: number,
     public readonly image_position?: number,
     public readonly businessError = false,
+    public readonly retryAfter?: number,
   ) {
     super(message)
     this.name = 'RequestError'
@@ -43,9 +44,18 @@ function hasBusinessError(response: RequestResponse) {
     /^[A-Z][A-Z_0-9]*$/.test(body.error_code)
   )
 }
+function retryDelay(header: RequestResponse['header']) {
+  const value = String(
+    Object.entries(header ?? {}).find(([name]) => name.toLowerCase() === 'retry-after')?.[1] ?? '',
+  ).trim()
+  if (!/^[0-9]+$/.test(value)) return undefined
+  const seconds = Number(value)
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined
+}
 type RequestOptions = Omit<UniApp.RequestOptions, 'success' | 'fail' | 'complete' | 'url'> & {
   url: string
   auth?: boolean
+  legacyComment?: boolean
   // 只有服务端允许匿名读取的 GET 才可开启，保留有效会话下的个性化投影。
   publicRead?: boolean
   silent?: boolean
@@ -172,6 +182,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         timeout: options.timeout ?? 15000,
         header: {
           'X-Wish-Identity-Version': '2',
+          ...(options.legacyComment ? {} : { 'X-Comment-Experience-Version': '1' }),
           'X-Content-Notice-Version': '2',
           'X-Content-Topics-Version': '2',
           'X-Author-Verification-Version': '1',
@@ -278,6 +289,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         typeof body?.block_index === 'number' ? body.block_index : undefined,
         typeof body?.image_position === 'number' ? body.image_position : undefined,
         hasBusinessError(response),
+        retryDelay(response.header),
       )
     if (!body || typeof body.request_id !== 'string' || !('data' in body))
       throw new RequestError(

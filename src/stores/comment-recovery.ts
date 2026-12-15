@@ -4,7 +4,7 @@ import type { GuideCommentInput } from '@/api/guides'
 import type { WhisperPendingCommand } from '@/utils/whispers'
 import { session } from '@/utils/session'
 
-export type GuideCommentCommand = { key: string; feedback?: string } & (
+export type GuideCommentCommand = { key: string; feedback?: string; reconcile?: boolean } & (
   { data: GuideCommentInput } | { removal: string }
 )
 

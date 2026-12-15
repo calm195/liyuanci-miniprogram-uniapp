@@ -34,7 +34,9 @@ async function setup() {
     requiresVerification: false,
   })
   let nextKey = 0
-  Object.assign(globalThis, { uni: { $emit: () => {} } })
+  Object.assign(globalThis, {
+    uni: { $emit: () => {}, navigateTo: () => {}, showModal: async () => ({ confirm: true }) },
+  })
   async function mount() {
     const hooks: Record<string, () => void> = {}
     const empty = async () => {
@@ -43,7 +45,7 @@ async function setup() {
     }
     const runtime = await loadRuntime(
       pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
-        '\nexport { body, submit, pending, pendingControl, own, withdraw, runControl, load, canWrite, needsVerification }',
+        '\nexport { body, openNickname,beginReply,choose,identity,composerOpen,reply,submit, pending, pendingControl, own, withdraw, runControl, load, canWrite, needsVerification }',
       {
         defineProps: () => props,
         defineEmits: () => () => {},
@@ -65,7 +67,7 @@ async function setup() {
         createWishComment: async (...args: unknown[]) => {
           calls.push(args)
           if (status) throw { statusCode: status, error_code: errorCode }
-          return { id: 'receipt' }
+          return { id: 'receipt', wish_id: 'synthetic-wish' }
         },
         updateWishComment: async () => {},
         setWishComments: async () => {},
@@ -149,8 +151,14 @@ test('评论撤回429保存原版本跨隐藏重试；换号立即清理正文�
   const s = await setup()
   const { runtime, hooks } = await s.mount()
   s.setStatus(429)
-  const item = { id: 'comment', version: 5, body: '合成隐私正文' }
-  await runtime.withdraw(item)
+  const item = {
+    id: 'comment',
+    version: 5,
+    body: '合成隐私正文',
+    allowed_actions: ['wishCommentWithdraw'],
+  }
+  runtime.own.value = [item]
+  await runtime.withdraw(runtime.own.value[0])
   item.version = 99
   hooks.hide!()
   hooks.show!()
@@ -198,4 +206,28 @@ test('评论关闭仍可核实未知原命令，读取403清除命令与私有�
   assert.equal(runtime.body.value, '')
   assert.equal(runtime.pending.value, null)
   assert.equal(s.recovery.get('synthetic-wish'), null)
+})
+
+test('昵称设置返回心愿，重建页面后恢复原正文、回复目标和原选择，切号丢弃', async () => {
+  const s = await setup()
+  const first = await s.mount()
+  first.runtime.beginReply({ id: 'child', root_comment_id: 'root', identity: { label: '同学' } })
+  first.runtime.body.value = '  原稿😀\n'
+  first.runtime.choose({ mode: 'semi', tags: { campus: 'wushan' }, dictionary_version: 5 })
+  first.runtime.openNickname()
+  first.hooks.hide!()
+  first.hooks.unmount!()
+  const next = await s.mount()
+  assert.equal(next.runtime.composerOpen.value, true)
+  assert.equal(next.runtime.body.value, '  原稿😀\n')
+  assert.equal(next.runtime.reply.value.id, 'child')
+  assert.equal(next.runtime.reply.value.root_comment_id, 'root')
+  assert.equal(next.runtime.identity.value.mode, 'semi')
+  s.props.commentsEpoch++
+  await settle()
+  assert.equal(next.runtime.body.value, '  原稿😀\n')
+  assert.equal(next.runtime.reply.value.id, 'child')
+  next.runtime.openNickname()
+  s.identity.epoch++
+  assert.deepEqual(s.recovery.drafts, {})
 })

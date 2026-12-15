@@ -23,6 +23,12 @@ function more() {
   </view>
 </template>
 <style scoped>
+.comment-reply-list {
+  margin: 16rpx 0 0 88rpx;
+  padding: 0 22rpx;
+  border-radius: 28rpx;
+  background: var(--theme-comment-soft);
+}
 .comment-reply-footer {
   display: flex;
   justify-content: flex-end;
@@ -35,18 +41,19 @@ function more() {
   width: auto;
   margin: 0;
   padding: 4rpx 0;
-  min-height: 52rpx;
+  min-height: 76rpx;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--theme-teal);
-  font-size: 22rpx;
+  font-size: 26rpx;
   line-height: 1.5;
 }
 .comment-reply-more::after {
   border: 0;
 }
 .comment-reply-loading {
+  margin: 0;
   color: var(--theme-muted);
 }
 </style>

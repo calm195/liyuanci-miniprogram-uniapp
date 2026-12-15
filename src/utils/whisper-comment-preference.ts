@@ -10,8 +10,8 @@ function preferenceKey(owner: string) {
 }
 export function readCommentIdentityPreference(
   owner: string | undefined,
-  module: ModuleConfig | null,
-  nickname: NicknameState | null,
+  module: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
+  nickname: Pick<NicknameState, 'active'> | null,
 ): { identity: IdentityInput; notice: string } {
   const anonymous = { identity: { mode: 'anonymous' } as IdentityInput, notice: '' }
   if (!owner) return anonymous
@@ -32,7 +32,7 @@ export function readCommentIdentityPreference(
         identity.nickname_version !== nickname?.active?.nickname_version) ||
       (identity.mode === 'semi' && identity.dictionary_version !== module?.grade_dictionary.version)
     )
-      throw new Error('身份设置已变化')
+      return { identity, notice: '已保存的评论身份已变化，请重新确认。' }
     return {
       identity: identityFor(identity.mode, whisperTagsDraft(identity), module, nickname),
       notice: '',
@@ -40,7 +40,7 @@ export function readCommentIdentityPreference(
   } catch {
     return {
       ...anonymous,
-      notice: '已保存的评论身份暂不可用，本次使用完全匿名。请到悄悄话设置重新确认。',
+      notice: '已保存的评论身份暂不可用，请重新确认。',
     }
   }
 }
@@ -49,8 +49,8 @@ export function saveCommentIdentityPreference(
   owner: string | undefined,
   mode: IdentityInput['mode'],
   tags: WhisperTagsDraft,
-  module: ModuleConfig | null,
-  nickname: NicknameState | null,
+  module: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
+  nickname: Pick<NicknameState, 'active'> | null,
 ) {
   if (!owner) throw new Error('请登录后保存评论身份。')
   const identity = identityFor(mode, tags, module, nickname)

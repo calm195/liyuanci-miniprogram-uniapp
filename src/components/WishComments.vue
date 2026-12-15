@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
+import CommentFeedback from './CommentFeedback.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import CommentActionBar from '@/components/CommentActionBar.vue'
 import CommentReplies from '@/components/CommentReplies.vue'
+import CommentIdentity from './CommentIdentity.vue'
+import CommentTime from './CommentTime.vue'
+import type { IdentityInput } from '@/types/whispers'
+import { useCommentIdentity } from '@/stores/comment-identity'
+import { ownWishComment } from '@/api/comments'
 import CommentComposer from '@/components/CommentComposer.vue'
 import {
   listWishComments,
@@ -24,10 +30,15 @@ import { contentSafetyMessage } from '@/utils/content-safety'
 import { session } from '@/utils/session'
 import { useUserStore } from '@/stores/user'
 import { useLogin } from '@/composables/use-login'
-import { mergeLocated, useCommentLocation } from '@/composables/use-comment-location'
+import {
+  mergeLocated,
+  useCommentLocation,
+  useOwnCommentRefresh,
+} from '@/composables/use-comment-location'
 import { mergePublicComments } from '@/utils/comment-order'
 const props = defineProps<{
   wishId: string
+  commentCount?: number
   version: number
   contentVersion?: number
   commentsEpoch?: number
@@ -80,11 +91,90 @@ function failRead(key: string, message: string) {
 const body = ref('')
 const kind = ref<'comment' | 'author_supplement'>('comment')
 const composerOpen = ref(false)
+const identity = ref<IdentityInput>({ mode: 'anonymous' })
+const identities = useCommentIdentity()
+const choosing = ref(false)
+const invalid = ref('')
+const preparing = ref(false)
+const returningNickname = ref(false)
+function openNickname(target?: string) {
+  if (locked.value || editing.value || !props.wishId || !session.getToken()) return
+  const id = props.wishId
+  const snapshot = {
+    body: body.value,
+    reply: reply.value,
+    identity: identity.value,
+    invalid: invalid.value,
+    revision: props.contentVersion,
+  }
+  recovery.drafts[id] = snapshot
+  uni.hideKeyboard?.()
+  uni.navigateTo({
+    url: target === 'profile' ? '/pages/settings/index' : '/pages/whispers/settings?rename=1',
+    fail: () => {
+      delete recovery.drafts[id]
+      error.value = '无法打开昵称设置，请重试。'
+    },
+  })
+}
+function restoreNickname() {
+  const saved = recovery.drafts?.[props.wishId]
+  if (!saved || pending.value || props.browseOnly || !session.getToken()) return
+  returningNickname.value = true
+  body.value = saved.body
+  reply.value = saved.revision === props.contentVersion ? saved.reply : null
+  identity.value = saved.identity
+  invalid.value = saved.invalid
+  composerOpen.value = true
+  if (saved.reply && !reply.value) error.value = '原帖已更新，正文已保留，请重新选择回复对象。'
+}
+function choose(id: IdentityInput) {
+  identity.value = id
+  invalid.value = ''
+}
+function prime() {
+  if (
+    returningNickname.value ||
+    body.value ||
+    editing.value ||
+    pending.value ||
+    !session.getToken()
+  )
+    return
+  identity.value = identities.preference
+  invalid.value = identities.warning
+}
+watch(() => identities.candidates, prime)
+watch(composerOpen, (opened) => {
+  if (opened) {
+    prime()
+    void identities.refresh()
+  } else {
+    choosing.value = false
+  }
+})
 const ownExpanded = ref(false)
 const reply = ref<WishComment | null>(null)
 const editing = ref<WishComment | null>(null)
 const pending = ref<CommentCommand | null>(null)
 const pendingControl = ref<CommentControlCommand | null>(null)
+// 微信在页面返回时可能先挂载旧视图，再同步属性。保留到主动编辑、取消或离页，避免首次挂载提前消费。
+watch([body, identity, reply], () => {
+  const saved = recovery.drafts?.[props.wishId]
+  if (
+    !saved ||
+    !returningNickname.value ||
+    !composerOpen.value ||
+    !visible ||
+    !mounted ||
+    saved.revision !== props.contentVersion
+  )
+    return
+  saved.body = body.value
+  saved.identity = identity.value
+  saved.invalid = invalid.value
+  saved.reply = reply.value
+})
 function rememberCommand() {
   recovery.save(props.wishId, { pending: pending.value, control: pendingControl.value })
 }
@@ -92,9 +182,11 @@ function restoreCommand() {
   const saved = props.browseOnly ? null : recovery.get(props.wishId)
   pending.value = saved?.pending ?? null
   pendingControl.value = saved?.control ?? null
+  restoreNickname()
   if (pending.value) {
     body.value = pending.value.input.body
     kind.value = pending.value.input.kind
+    if (pending.value.input.identity) choose(pending.value.input.identity)
     composerOpen.value = true
   }
   if (pending.value || pendingControl.value) error.value = '操作结果尚未确认，请使用原请求重试。'
@@ -150,7 +242,11 @@ function openVerification() {
   })
 }
 async function toggleComposer() {
-  if (needsVerification.value) {
+  if (identities.upgrade('wish') && !pending.value) {
+    error.value = '请更新小程序后再发言'
+    return
+  }
+  if (needsVerification.value && !pending.value) {
     openVerification()
     return
   }
@@ -171,19 +267,30 @@ async function toggleComposer() {
     if (visible && mounted && props.wishId === id && canWrite.value) composerOpen.value = true
   })
 }
-const locked = computed(() => writing.value || !!pending.value || !!pendingControl.value)
-function statusLabel(status: string) {
-  const labels: Record<string, string> = {
-    published: '已公开',
-    pending_scan: '安全扫描中',
-    pending_review: '审核中',
-    scanning: '扫描中',
-    review_pending: '审核中',
-    rejected: '你发布的内容含有违规信息',
-    withdrawn: '已撤回',
-    context_changed: '原帖已变化',
-  }
-  return labels[status] || '处理中'
+const locked = computed(
+  () => preparing.value || writing.value || !!pending.value || !!pendingControl.value,
+)
+const ownRefresh = useOwnCommentRefresh<WishComment>(
+  () => (ownExpanded.value && visible && !locked.value ? own.value : []),
+  (ownId) => ownWishComment(ownId),
+  (row, fresh) => {
+    if (fresh && fresh.wish_id !== props.wishId) return
+    own.value = own.value.flatMap((i) => (i.id === row.id ? (fresh ? [fresh] : []) : [i]))
+    if (editing.value?.id === row.id) {
+      if (!fresh || fresh.content_version !== editing.value.content_version)
+        editing.value.allowed_actions = []
+      else editing.value = fresh
+    }
+    if (!fresh || fresh.public_visible === false) invalidateRow(row.id)
+    if (!fresh || fresh.status !== row.status) emit('refresh')
+  },
+  (row) => location.tracks(row.id, row.content_version),
+)
+watch([ownExpanded, locked, () => own.value.map((i) => i.id).join(',')], ownRefresh.start)
+function statusLabel(status: string, publicVisible?: boolean) {
+  if (status === 'withdrawn') return '已撤回'
+  if (status === 'rejected') return '未通过'
+  return publicVisible === true ? '已公开' : publicVisible === false ? '未公开' : '状态待确认'
 }
 function label(item: WishComment) {
   return item.identity?.label || item.author?.nickname || item.author?.display_id || '同学'
@@ -195,6 +302,77 @@ function ticket() {
   const current = generation
   const epoch = session.getEpoch()
   return () => mounted && visible && generation === current && epoch === session.getEpoch()
+}
+function checkParent(page: { parent_content_version?: number }) {
+  if (
+    (page.parent_content_version !== undefined || identities.caps?.wish.read === 1) &&
+    page.parent_content_version !== props.contentVersion
+  )
+    throw Object.assign(new Error('原帖已换版'), { statusCode: 409 })
+}
+async function refreshOwn(id: string, active: () => boolean) {
+  const item = own.value.find((i) => i.id === id)
+  if (item) item.allowed_actions = []
+  if (editing.value?.id === id) editing.value.allowed_actions = []
+  try {
+    const fresh = await ownWishComment(id)
+    if (!active() || fresh.id !== id || fresh.wish_id !== props.wishId) return
+    own.value = own.value.map((i) => (i.id === id && i.version <= fresh.version ? fresh : i))
+    if (
+      editing.value?.id === id &&
+      editing.value.version <= fresh.version &&
+      editing.value.content_version === fresh.content_version
+    )
+      editing.value = fresh
+  } catch (failure) {
+    if (!active()) return
+    if ([401, 403, 404].includes((failure as { statusCode: number }).statusCode)) {
+      own.value = own.value.filter((i) => i.id !== id)
+      if (editing.value?.id === id) cancel()
+    } else failRead('own', '请重新读取评论记录')
+  }
+}
+function resumeLocations() {
+  const active = ticket()
+  return location.locate(
+    active,
+    (window, focus) => {
+      const list = window.section === 'supplements' ? supplements : roots
+      list.value = mergePublicComments(list.value, [window.root], (i) => i.published_at)
+      if (window.authoritative || window.replies?.length) {
+        if (focus) expandedReplies.value[window.root_id] = true
+        replies.value[window.root_id] = {
+          items: mergePublicComments(
+            window.authoritative && !window.replies_after_cursor
+              ? []
+              : (replies.value[window.root_id]?.items ?? []),
+            window.replies ?? [],
+            (i) => i.published_at,
+          ),
+          cursor: window.replies_before_cursor || window.replies_after_cursor || null,
+          before: !!window.replies_before_cursor,
+          after: window.replies_before_cursor ? window.replies_after_cursor : undefined,
+        }
+      }
+    },
+    (id, ok) => {
+      if (!ok) invalidateRow(id)
+      if (own.value.some((i) => i.id === id) || editing.value?.id === id)
+        void refreshOwn(id, active)
+      emit('refresh')
+    },
+    () => composerOpen.value,
+  )
+}
+function invalidateRow(id: string) {
+  roots.value = roots.value.filter((i) => i.id !== id)
+  supplements.value = supplements.value.filter((i) => i.id !== id)
+  delete replies.value[id]
+  if (reply.value?.id === id || reply.value?.root_comment_id === id) reply.value = null
+  for (const page of Object.values(replies.value))
+    page.items = page.items
+      .filter((i) => i.id !== id)
+      .map((i) => (i.reply_to_comment_id === id ? { ...i, reply_to_label: undefined } : i))
 }
 async function load() {
   if (!visible || !mounted) return
@@ -213,6 +391,8 @@ async function load() {
         : Promise.resolve({ items: [], next_cursor: null }),
     ])
     if (!active()) return
+    checkParent(results[0])
+    checkParent(results[1])
     roots.value = results[0].items
     rootCursor.value = results[0].next_cursor
     supplements.value = results[1].items
@@ -221,20 +401,7 @@ async function load() {
     ownCursor.value = results[2].next_cursor
     replies.value = {}
     expandedReplies.value = {}
-    if (!props.browseOnly)
-      await location.locate(active, (window) => {
-        const list = window.section === 'supplements' ? supplements : roots
-        list.value = mergePublicComments(list.value, [window.root], (item) => item.published_at)
-        if (window.replies?.length) {
-          expandedReplies.value[window.root_id] = true
-          replies.value[window.root_id] = {
-            items: window.replies,
-            cursor: window.replies_before_cursor || window.replies_after_cursor || null,
-            before: !!window.replies_before_cursor,
-            after: window.replies_before_cursor ? window.replies_after_cursor : undefined,
-          }
-        }
-      })
+    if (!props.browseOnly) await resumeLocations()
   } catch (failure) {
     if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取，请重试。')
   } finally {
@@ -260,6 +427,7 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
         ? await listOwnWishComments(props.wishId, cursor)
         : await readComments({ kind: section, cursor })
     if (!active()) return
+    if (section !== 'own') checkParent(result)
     if (result.next_cursor === cursor) throw new Error('分页已变化')
     const list = section === 'comment' ? roots : section === 'own' ? own : supplements
     list.value =
@@ -290,6 +458,7 @@ async function expand(root: WishComment) {
       ...(previous?.cursor ? { cursor: previous.cursor } : {}),
     })
     if (!active()) return
+    checkParent(result)
     if (previous?.cursor && result.next_cursor === previous.cursor) throw new Error('分页已变化')
     replies.value[root.id] = {
       items: previous?.before
@@ -337,17 +506,21 @@ function beginEdit(item: WishComment) {
   editing.value = item
   reply.value = null
   body.value = item.body ?? ''
+  if (item.identity_input) choose(item.identity_input)
   kind.value = item.kind
 }
 function cancel() {
   if (locked.value) return
   composerOpen.value = false
+  returningNickname.value = false
+  if (recovery.drafts) delete recovery.drafts[props.wishId]
   reply.value = null
   editing.value = null
   body.value = ''
   kind.value = 'comment'
 }
 async function submit() {
+  if (preparing.value || choosing.value) return
   if (!visible || writing.value || pendingControl.value || (!canSubmit.value && !pending.value))
     return
   const resolving = !!pending.value
@@ -356,6 +529,34 @@ async function submit() {
     if (!body.value.trim() || Array.from(body.value).length > 500) {
       error.value = '请填写1–500字的评论。'
       return
+    }
+    const preview = identities.caps?.wish.write ? identities.candidates?.profile_version : undefined
+    const current = ticket()
+    const ordinary = kind.value === 'comment' && (!editing.value || !!editing.value.identity_input)
+    let modern = false
+    preparing.value = true
+    try {
+      modern = await identities.ready('wish', preview, ordinary)
+      if (!current() || !canSubmit.value) return
+      if (modern && ordinary) {
+        const issue = invalid.value || identities.issue(identity.value)
+        if (issue) throw new Error(issue)
+        if (editing.value && identity.value.mode === 'semi') {
+          await identities.confirmEdit(editing.value, preview)
+          if (!current() || !canSubmit.value) return
+        }
+      }
+    } catch (e) {
+      if (
+        current() &&
+        editing.value?.identity_input?.mode === 'semi' &&
+        editing.value.compared_profile_version !== identities.candidates?.profile_version
+      )
+        void refreshOwn(editing.value.id, current)
+      if (current()) error.value = e instanceof Error ? e.message : '暂时无法确认身份'
+      return
+    } finally {
+      preparing.value = false
     }
     const thread = reply.value
       ? {
@@ -372,10 +573,14 @@ async function submit() {
         : {}
     pending.value = {
       key: interactionKey(),
+      reconcile: modern && !!identities.caps?.wish.reconcile,
       id: editing.value?.id,
       version: editing.value?.version,
       input: {
         body: body.value,
+        ...(modern && ordinary
+          ? { identity: identity.value, expected_profile_version: preview }
+          : {}),
         kind: kind.value,
         expected_post_version: props.version,
         expected_comments_epoch: props.commentsEpoch ?? 1,
@@ -393,20 +598,56 @@ async function submit() {
           command.id,
           { ...command.input, expected_version: command.version! },
           command.key,
+          resolving && command.reconcile,
+          command.reconcile === false,
         )
-      : await createWishComment(props.wishId, command.input, command.key)
+      : await createWishComment(
+          props.wishId,
+          command.input,
+          command.key,
+          resolving && command.reconcile,
+          command.reconcile === false,
+        )
     if (!active()) return
+    if (command.reconcile && resolving && result?.command_outcome === 'not_accepted') {
+      pending.value = null
+      rememberCommand()
+      if (command.id) editing.value = own.value.find((i) => i.id === command.id) || null
+      if (!command.id && command.input.reply_to_comment_id) reply.value = null
+      error.value = '原请求未受理，正文已保留，请核对目标后再发送。'
+      return
+    }
+    if (!result?.id || result.wish_id !== props.wishId || (command.id && result.id !== command.id))
+      throw new Error('回执不匹配')
+    if (!active()) return
+    if (command.id) {
+      location.stop()
+      location.dismiss(command.id)
+      invalidateRow(command.id)
+    }
     own.value = [result, ...own.value.filter((item) => item.id !== result.id)]
     pending.value = null
     rememberCommand()
     writing.value = false
     cancel()
     uni.hideKeyboard?.()
-    location.remember(result.id)
-    uni.$emit('app:notice', { message: '已提交评论，审核通过后公开', kind: 'success' })
-    await load()
+    if (
+      !command.reconcile ||
+      (result.accepted_content_version === result.content_version &&
+        result.accepted_content_version)
+    )
+      location.remember(result.id, result.accepted_content_version)
+    uni.$emit('app:notice', {
+      message: command.input.kind === 'author_supplement' ? '补充已发送' : '评论已发送',
+      kind: 'success',
+    })
+    await resumeLocations()
   } catch (failure) {
     if (!active()) return
+    if (resolving && command.reconcile) {
+      error.value = '仍未确认，请稍后核实本次发送。'
+      return
+    }
     if ((failure as { error_code?: string }).error_code === 'VERIFICATION_REQUIRED') {
       if (!resolving) {
         pending.value = null
@@ -427,6 +668,12 @@ async function submit() {
     if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
       pending.value = null
       rememberCommand()
+      if (status === 409) {
+        if (command.id) void refreshOwn(command.id, active)
+        void identities.refresh()
+        error.value = '资料、原帖或评论版本已变化，请核对后再提交。'
+        return
+      }
       revokeOnDenied(failure)
       error.value = '评论或原帖状态已变化，请刷新核对后重新提交。'
       emit('refresh')
@@ -446,6 +693,11 @@ async function runControl() {
     if (command.kind === 'withdraw') await withdrawWishComment(command.comment, command.key)
     else await setWishComments(command.wishId, command.version, command.open, command.key)
     if (!active()) return
+    if (command.kind === 'withdraw') {
+      location.stop()
+      location.dismiss(command.comment.id)
+      invalidateRow(command.comment.id)
+    }
     pendingControl.value = null
     rememberCommand()
     uni.$emit('app:notice', {
@@ -470,7 +722,33 @@ async function runControl() {
   }
 }
 async function withdraw(item: WishComment) {
-  if (locked.value) return
+  if (locked.value || !item.allowed_actions.some((a) => /withdraw/i.test(a))) return
+  const version = item.version
+  const current = ticket()
+  const confirm = await uni.showModal({
+    title: '撤回这条发言？',
+    content:
+      '记录 ' +
+      item.id.slice(-6) +
+      (item.reply_to_label
+        ? ' · 回复 ' +
+          (Array.from(item.reply_to_label).length > 10
+            ? Array.from(item.reply_to_label).slice(0, 10).join('') + '…'
+            : item.reply_to_label)
+        : '') +
+      '\n' +
+      (item.body || ''),
+    confirmText: '撤回',
+  })
+  if (
+    !current() ||
+    !confirm.confirm ||
+    locked.value ||
+    !own.value.includes(item) ||
+    version !== item.version ||
+    !item.allowed_actions.some((a) => /withdraw/i.test(a))
+  )
+    return
   pendingControl.value = { kind: 'withdraw', comment: { ...item }, key: interactionKey() }
   await runControl()
 }
@@ -486,6 +764,7 @@ async function toggleOpen() {
   await runControl()
 }
 function clear() {
+  location.stop()
   startRead()
   generation++
   readGeneration++
@@ -503,6 +782,7 @@ function clear() {
   writing.value = false
   error.value = ''
   kind.value = 'comment'
+  returningNickname.value = false
   composerOpen.value = false
   ownExpanded.value = false
   body.value = ''
@@ -523,6 +803,7 @@ watch(
     clear()
     if (visible) {
       restoreCommand()
+      if (!props.browseOnly) void identities.refresh()
       const active = ticket()
       // 同一次父组件渲染可能同时更新正文版本和评论设置，等属性更新完成再读一组。
       contextRead = nextTick(async () => {
@@ -534,7 +815,24 @@ watch(
 )
 onHide(() => {
   visible = false
-  if (!openingVerification) clear()
+  location.stop()
+  if (!openingVerification) {
+    if (
+      pending.value ||
+      pendingControl.value ||
+      preparing.value ||
+      (!composerOpen.value && !body.value)
+    )
+      clear()
+    else {
+      generation++
+      busy.value = false
+      writing.value = false
+      own.value = []
+      replies.value = {}
+      expandedReplies.value = {}
+    }
+  }
 })
 onShow(() => {
   if (visible) return
@@ -555,63 +853,101 @@ function prepareRefresh() {
 defineExpose({ prepareRefresh })
 </script>
 <template>
-  <view class="card wish-comments"
-    ><text v-if="pending || pendingControl" class="comment-hint"
+  <view class="comment-panel wish-comments" @touchmove="location.interrupt"
+    ><CommentFeedback
+      :items="location.feedback.value"
+      @jump="location.jump"
+      @dismiss="location.dismiss" /><text v-if="pending || pendingControl" class="comment-hint"
       >操作结果尚未确认。请使用原请求重试，核实后再进行新操作。</text
-    ><button v-if="pendingControl" :disabled="writing" @click="runControl">原请求重试</button
-    ><view class="comment-title"
-      ><text class="section-title">聊聊这个心愿</text
-      ><button
-        v-if="
-          pending ||
-          (commentOpen && (canWrite || needsVerification || !user.isLoggedIn || browseOnly))
-        "
-        :loading="isPageActionPending('wish-toggle-composer')"
-        @click="runPageAction(toggleComposer, 'wish-toggle-composer')"
-      >
-        {{ needsVerification ? '认证后写评论' : composerOpen ? '收起输入' : '写评论' }}</button
-      ><button v-if="owner && !browseOnly" :disabled="locked" @click="toggleOpen">
-        {{ commentsOpen === false ? '开放评论' : '关闭评论' }}
-      </button></view
-    ><text v-if="commentsOpen === false">评论已关闭，已公开评论仍可阅读。</text
+    ><button v-if="pendingControl" class="ce-link" :disabled="writing" @click="runControl">
+      原请求重试</button
     ><view v-if="supplements.length || (owner && canWrite)" class="supplements"
-      ><text class="section-title">作者补充</text
+      ><view class="ce-heading">
+        <view class="ce-title" role="heading"
+          ><text>作者补充</text><text class="ce-count">{{ supplements.length }}</text></view
+        >
+        <button
+          v-if="owner && canWrite"
+          class="ce-link"
+          :disabled="locked"
+          @click="prepareSupplement"
+        >
+          补充心愿
+        </button> </view
       ><CommentThread
-        v-for="item in supplements"
+        v-for="(item, index) in supplements"
         :key="item.id"
+        :divided="index > 0"
         :comment-id="item.id"
+        :avatar="item.avatar_url"
+        :tombstone="item.tombstone"
         :highlighted="highlighted === item.id"
         :label="label(item)"
+        :tags="item.identity?.tags"
         :author-unverified="item.author_unverified"
         :body="item.body"
         author
         :time="item.published_at"
         @revealed="location.revealed"
-      /><button v-if="supplementCursor" :disabled="busy" @click="more('author_supplement')">
-        {{ failedRead === 'author_supplement' ? '重试加载更多补充' : '更多补充' }}</button
-      ><button v-if="owner && canWrite" :disabled="locked" @click="prepareSupplement">
-        ＋ 补充信息
+      /><button
+        v-if="supplementCursor"
+        class="ce-link"
+        :disabled="busy"
+        @click="more('author_supplement')"
+      >
+        {{ failedRead === 'author_supplement' ? '重试加载更多补充' : '更多补充' }}
       </button></view
+    >
+    <view class="ce-heading"
+      ><view class="ce-title" role="heading"
+        ><text>评论</text
+        ><text v-if="commentCount != null" class="ce-count">{{ commentCount }}</text></view
+      ><button
+        v-if="
+          !composerOpen &&
+          (pending ||
+            (commentOpen && (canWrite || needsVerification || !user.isLoggedIn || browseOnly)))
+        "
+        class="ce-link ce-write"
+        :loading="isPageActionPending('wish-toggle-composer')"
+        @click="runPageAction(toggleComposer, 'wish-toggle-composer')"
+      >
+        {{
+          needsVerification
+            ? '认证后写评论'
+            : pending
+              ? '核实本次发送'
+              : body || reply || editing || kind === 'author_supplement'
+                ? '继续编辑'
+                : '写评论'
+        }}</button
+      ><button v-if="owner && !browseOnly" class="ce-link" :disabled="locked" @click="toggleOpen">
+        {{ commentsOpen === false ? '开放评论' : '关闭评论' }}
+      </button></view
+    ><text v-if="commentsOpen === false" class="ce-meta">评论已关闭，已公开评论仍可阅读。</text
     ><CommentThread
       v-for="item in roots"
       :key="item.id"
       :comment-id="item.id"
+      :avatar="item.avatar_url"
+      :tombstone="item.tombstone"
       :highlighted="highlighted === item.id"
       :label="label(item)"
+      :tags="item.identity?.tags"
       :author-unverified="item.author_unverified"
       :body="item.body"
       :author="isAuthor(item)"
+      :can-reply="!!(canWrite && !item.tombstone && item.body && item.status !== 'withdrawn')"
+      :reply-disabled="locked"
       :time="item.published_at"
+      @reply="beginReply(item)"
       @revealed="location.revealed"
       ><template #actions>
         <CommentActionBar
-          :can-reply="!!(canWrite && item.body && item.status !== 'withdrawn')"
-          :reply-disabled="locked"
           :can-expand="!!(item.reply_count || replies[item.id])"
           :expanded="!!expandedReplies[item.id]"
           :reply-count="item.reply_count || replies[item.id]?.items.length"
           :expand-disabled="busy && !expandedReplies[item.id] && !replies[item.id]"
-          @reply="beginReply(item)"
           @toggle="toggleReplies(item)"
         />
       </template>
@@ -623,28 +959,30 @@ defineExpose({ prepareRefresh })
         @more="expand(item)"
       >
         <CommentThread
-          v-for="child in replies[item.id]?.items ?? []"
+          v-for="(child, index) in replies[item.id]?.items ?? []"
           :key="child.id"
+          :divided="index > 0"
           nested
           :comment-id="child.id"
+          :avatar="child.avatar_url"
+          :tombstone="child.tombstone"
           :highlighted="highlighted === child.id"
           :label="label(child)"
+          :tags="child.identity?.tags"
           :author-unverified="child.author_unverified"
           :body="child.body"
           :author="isAuthor(child)"
           :time="child.published_at"
           :reply-to="child.reply_to_label"
+          :can-reply="!!(canWrite && !item.tombstone && child.body && child.status !== 'withdrawn')"
+          :reply-disabled="locked"
           @revealed="location.revealed"
-          ><template #actions>
-            <CommentActionBar
-              :can-reply="!!(canWrite && child.body && child.status !== 'withdrawn')"
-              :reply-disabled="locked"
-              @reply="beginReply(child)"
-            /> </template
-        ></CommentThread>
+          @reply="beginReply(child)"
+        />
       </CommentReplies> </CommentThread
-    ><text v-if="!roots.length && !busy && !error && !readError">还没有公开评论，来聊聊吧。</text
-    ><button v-if="rootCursor" :disabled="busy" @click="more('comment')">
+    ><text v-if="!roots.length && !busy && !error && !readError" class="ce-empty"
+      >还没有公开评论</text
+    ><button v-if="rootCursor" class="ce-link" :disabled="busy" @click="more('comment')">
       {{ failedRead === 'comment' ? '重试加载更多评论' : '更多评论' }}</button
     ><CommentComposer
       v-if="canSubmit || composerOpen || pending"
@@ -661,53 +999,119 @@ defineExpose({ prepareRefresh })
       "
       :disabled="locked"
       :editable="canSubmit || !!pending"
-      :submit-disabled="writing || !!pendingControl"
+      :submit-disabled="writing || preparing || choosing || !!pendingControl"
       :loading="isPageActionPending('wish-comment-submit')"
-      :submit-label="pending ? '核实原请求' : editing ? '保存修改' : '发送'"
-      :maxlength="500"
+      :submit-label="
+        pending
+          ? '核实本次发送'
+          : editing
+            ? '保存修改'
+            : reply
+              ? '发送回复'
+              : kind === 'author_supplement'
+                ? '发送补充'
+                : '发送评论'
+      "
+      :maxlength="-1"
       :focus="composerOpen"
-      :can-cancel="!!(editing || reply || kind === 'author_supplement')"
+      :can-cancel="!!(body || editing || reply || kind === 'author_supplement') && !pending"
       :cancel-disabled="locked"
       @close="composerOpen = false"
       @submit="runPageAction(submit, 'wish-comment-submit')"
-      @cancel="cancel" />
-    <button
-      v-if="own.length"
-      class="own-toggle"
-      :aria-expanded="ownExpanded"
-      @click="ownExpanded = !ownExpanded"
+      @cancel="cancel"
     >
-      我的评论记录（{{ own.length }}）{{ ownExpanded ? '收起' : '查看' }}</button
-    ><view v-if="own.length" v-show="ownExpanded" class="own-comments"
-      ><text class="section-title">我的评论记录</text
-      ><view v-for="item in own" :key="item.id" class="own-comment"
-        ><text
-          >{{ item.kind === 'author_supplement' ? '作者补充' : '评论' }} ·
-          {{ statusLabel(item.status) }}</text
-        ><text>{{ item.body || '内容暂不可查看' }}</text
-        ><view class="own-actions"
-          ><button
-            v-if="canWrite && item.allowed_actions.includes('wishCommentUpdate')"
-            :disabled="locked"
-            @click="beginEdit(item)"
+      <template #identity>
+        <CommentIdentity
+          v-if="
+            kind === 'comment' &&
+            (!editing || editing.identity_input) &&
+            identities.caps?.wish.write
+          "
+          :identity="identity"
+          :invalid="invalid"
+          caption="本条评论身份"
+          :fixed="!!editing"
+          :disabled="locked"
+          :reopen="returningNickname"
+          @choosing="choosing = $event"
+          @configure="openNickname"
+          @change="choose"
+        />
+        <text v-else-if="kind === 'author_supplement'" class="comment-hint">沿用心愿署名</text>
+      </template>
+      <template v-if="editing" #context>
+        <text class="record-label"
+          >记录 {{ editing.id.slice(-6) }}
+          {{ editing.reply_to_label ? '· 回复 ' + editing.reply_to_label : '' }}</text
+        >
+        <text v-if="editing.profile_nickname_changed" class="comment-hint"
+          >资料昵称已变化，请确认本次送审署名</text
+        >
+      </template>
+    </CommentComposer>
+    <view v-if="own.length" class="history">
+      <button class="ce-link" :aria-expanded="ownExpanded" @click="ownExpanded = !ownExpanded">
+        我的评论记录（{{ own.length }}）<view class="chevron" :class="{ up: ownExpanded }" />
+      </button>
+      <view v-show="ownExpanded">
+        <view v-for="item in own" :key="item.id" :data-comment-id="item.id" class="ce-record">
+          <view class="ce-record-heading">
+            <text class="ce-clip">{{
+              item.kind === 'author_supplement'
+                ? '作者补充'
+                : item.root_comment_id
+                  ? '我的回复'
+                  : '我的评论'
+            }}</text>
+            <text class="ce-record-state">{{ statusLabel(item.status, item.public_visible) }}</text>
+          </view>
+          <view class="ce-record-context">
+            <text class="ce-record-reference">记录 {{ item.id.slice(-6) }}</text>
+            <text v-if="item.reply_to_label" class="ce-clip ce-record-target"
+              >回复 {{ item.reply_to_label }}</text
+            >
+          </view>
+          <text class="ce-record-copy">{{ item.body || '内容暂不可查看' }}</text>
+          <view class="ce-record-meta">
+            <text v-if="item.identity?.label" class="ce-clip">{{ item.identity.label }}</text>
+            <CommentTime
+              v-if="item.public_visible && item.published_at"
+              :time="item.published_at"
+            />
+          </view>
+          <view v-if="item.status === 'rejected'" class="ce-record-note"
+            >你发布的内容含有违规信息</view
           >
-            修改</button
-          ><button
-            v-if="item.allowed_actions.some((action) => /withdraw/i.test(action))"
-            :disabled="locked"
-            @click="withdraw(item)"
-          >
-            撤回
-          </button></view
-        ></view
-      ><button v-if="ownCursor" :disabled="busy" @click="more('own')">
-        {{ failedRead === 'own' ? '重试加载更多记录' : '更多本人记录' }}
-      </button></view
-    ><text v-if="browseOnly && (failedRead === 'first' || error)"
+          <view class="ce-record-actions">
+            <button
+              v-if="canWrite && item.allowed_actions.includes('wishCommentUpdate')"
+              class="ce-link"
+              :disabled="locked"
+              @click="beginEdit(item)"
+            >
+              修改
+            </button>
+            <button
+              v-if="item.allowed_actions.some((action) => /withdraw/i.test(action))"
+              class="ce-link"
+              :disabled="locked"
+              @click="withdraw(item)"
+            >
+              撤回
+            </button>
+          </view></view
+        >
+        <button v-if="ownCursor" class="ce-link" :disabled="busy" @click="more('own')">
+          {{ failedRead === 'own' ? '重试加载更多记录' : '更多本人记录' }}
+        </button>
+      </view>
+    </view>
+    <text v-if="browseOnly && (failedRead === 'first' || error)"
       >点击微信的「前往小程序」后可查看评论。</text
     >
     <button
       v-else-if="(failedRead === 'first' || error) && !pending"
+      class="ce-link"
       :disabled="busy"
       @click="load"
     >
@@ -717,56 +1121,48 @@ defineExpose({ prepareRefresh })
       kind="error"
   /></view>
 </template>
-<style scoped>
+<style scoped lang="scss">
+@use '@/styles/comment-panel.scss';
+@use '@/styles/comment-link.scss';
+@use '@/styles/comment-record.scss';
+.record-label,
 .comment-hint {
+  display: block;
+  font-size: 24rpx;
   color: var(--theme-muted);
-  font-size: 24rpx;
 }
-.wish-comments {
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-}
-.comment-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.comment-title button,
-.own-actions button {
-  margin: 0;
-  padding: 4rpx 16rpx;
-  min-height: 52rpx;
-  font-size: 24rpx;
-  border: 0;
-  background: transparent;
-  color: var(--theme-teal);
-}
-.own-comment {
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-  padding: 20rpx;
-  background: var(--theme-canvas);
-  border-radius: 18rpx;
-}
-.own-comments {
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
-}
-.own-comment {
-  font-size: 25rpx;
-}
-.own-actions {
-  display: flex;
-  gap: 16rpx;
+.record-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .supplements {
-  border-bottom: 2rpx solid var(--theme-line);
-  padding-bottom: 24rpx;
+  background: var(--theme-comment-soft);
+  padding: 24rpx;
+  border-radius: 28rpx;
+  margin: 16rpx 0;
 }
-.own-comments[hidden] {
-  display: none !important;
+.supplements .ce-title {
+  font-size: 28rpx;
+}
+.history {
+  border-top: 1px solid var(--theme-comment-line);
+  padding: 18rpx 0 24rpx;
+}
+.history .ce-record {
+  background: var(--theme-comment-soft);
+  padding: 24rpx;
+}
+.chevron {
+  width: 14rpx;
+  height: 14rpx;
+  border: solid currentColor;
+  border-width: 0 3rpx 3rpx 0;
+  transform: rotate(45deg);
+  margin-top: -6rpx;
+}
+.chevron.up {
+  transform: rotate(225deg);
+  margin-top: 6rpx;
 }
 </style>

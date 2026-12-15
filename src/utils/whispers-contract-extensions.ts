@@ -30,7 +30,9 @@ for (const name of ['OwnerPost', 'PublicPost']) {
     ...baseSchemas[name],
     properties: {
       ...baseSchemas[name]?.properties,
-      ...(name === 'OwnerPost' ? { hidden: { type: 'boolean' } } : {}),
+      ...(name === 'OwnerPost'
+        ? { public_visible: { type: 'boolean' }, hidden: { type: 'boolean' } }
+        : {}),
       images: {
         type: 'array',
         maxItems: 3,
@@ -54,6 +56,7 @@ for (const name of ['CommentCreate', 'CommentUpdate'])
     ...baseSchemas[name],
     properties: {
       ...baseSchemas[name]?.properties,
+      expected_profile_version: { type: 'integer', minimum: 1 },
       root_comment_id: reference,
       reply_to_comment_id: reference,
     },
@@ -63,6 +66,18 @@ for (const name of ['PublicComment', 'OwnerComment'])
     ...baseSchemas[name],
     properties: {
       ...baseSchemas[name]?.properties,
+      ...(name === 'OwnerComment'
+        ? {
+            public_visible: { type: 'boolean' },
+            accepted_content_version: { type: 'integer', minimum: 1 },
+            compared_profile_version: { type: 'integer', minimum: 1 },
+            profile_nickname_changed: { type: 'boolean' },
+          }
+        : {
+            avatar_url: { type: 'string' },
+            tombstone: { type: 'boolean' },
+            published_at: { type: 'string', format: 'comment-instant' },
+          }),
       root_comment_id: nullableReference,
       reply_to_comment_id: nullableReference,
       reply_to_label: { type: 'string' },
@@ -70,6 +85,13 @@ for (const name of ['PublicComment', 'OwnerComment'])
       withdrawn: { type: 'boolean' },
     },
   }
+whisperSchemas.PublicCommentPage = {
+  ...baseSchemas.PublicCommentPage,
+  properties: {
+    ...baseSchemas.PublicCommentPage?.properties,
+    parent_content_version: { type: 'integer', minimum: 1 },
+  },
+}
 whisperSchemas.PublicPost = {
   ...whisperSchemas.PublicPost,
   properties: {

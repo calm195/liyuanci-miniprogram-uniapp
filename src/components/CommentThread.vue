@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import ProfileAvatar from './ProfileAvatar.vue'
+import CommentTime from './CommentTime.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
-import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
+import CommentActionBar from './CommentActionBar.vue'
 import type { IdentityTags as Tags } from '@/types/wish'
 const props = defineProps<{
+  canReply?: boolean
+  replyDisabled?: boolean
+  reportUrl?: string
+  canBlock?: boolean
+  blockDisabled?: boolean
+  blockLoading?: boolean
+  divided?: boolean
+  avatar?: string
+  tombstone?: boolean
   label: string
   commentId?: string
   highlighted?: boolean
@@ -17,7 +28,7 @@ const props = defineProps<{
   tags?: Tags | null
 }>()
 const component = getCurrentInstance()?.proxy
-const emit = defineEmits<{ revealed: [id: string] }>()
+const emit = defineEmits<{ revealed: [id: string]; reply: []; block: [] }>()
 const arrived = ref(false)
 let scrollRun = 0
 function reveal() {
@@ -59,110 +70,152 @@ onUnmounted(() => scrollRun++)
   <view
     :id="commentId ? 'comment-' + commentId : undefined"
     class="comment-thread"
-    :class="{ nested, highlighted }"
-    ><view class="comment-heading"
-      ><view class="comment-avatar" aria-hidden="true">{{ Array.from(label || '同学')[0] }}</view
-      ><text class="comment-name">{{ label || '同学' }}</text
-      ><text v-if="author" class="author-label">帖主</text>
-      <text v-if="arrived" class="author-label">刚发表</text>
-      <UnverifiedBadge v-if="authorUnverified" />
-      <text v-if="time" class="comment-time">{{ time.slice(0, 10) }}</text></view
-    ><view class="comment-content"
-      ><IdentityTags v-if="tags" :tags="tags" /><text v-if="replyTo" class="reply-label"
-        >回复 {{ replyTo }}</text
-      ><text class="comment-body">{{ body || '该评论已不可查看' }}</text
-      ><text v-if="contentNotice" class="ui-state">{{ contentNotice }}</text
-      ><view v-if="$slots.actions" class="comment-actions"><slot name="actions" /></view
-      ><view class="comment-replies"><slot /></view></view
-  ></view>
+    :class="{ nested, highlighted, divided }"
+  >
+    <text v-if="tombstone" class="deleted">该评论已删除</text>
+    <template v-else>
+      <view class="comment-heading">
+        <ProfileAvatar :key="avatar" :src="avatar" :size="nested ? 58 : 74" />
+        <view class="byline">
+          <view class="byline-row">
+            <text class="comment-name">{{ label || '同学' }}</text>
+            <text v-if="author" class="author-label">帖主</text>
+            <text v-if="authorUnverified" class="author-label">未认证</text>
+            <text v-if="arrived" class="author-label fresh">刚发表</text>
+          </view>
+          <CommentTime :time="time" />
+        </view>
+        <CommentActionBar
+          v-if="canReply || canBlock || reportUrl"
+          :can-reply="canReply"
+          :reply-disabled="replyDisabled"
+          :nested="nested"
+          :can-block="canBlock"
+          :report-url="reportUrl"
+          :block-disabled="blockDisabled"
+          :block-loading="blockLoading"
+          @reply="emit('reply')"
+          @block="emit('block')"
+        />
+      </view>
+      <view class="comment-content">
+        <text v-if="replyTo" class="reply-label">回复 {{ replyTo }}</text
+        ><text class="comment-body">{{ body || '该评论已不可查看' }}</text>
+        <IdentityTags v-if="tags" :tags="tags" comment />
+        <text v-if="contentNotice" class="comment-notice">{{ contentNotice }}</text>
+      </view>
+    </template>
+    <view v-if="$slots.actions" class="comment-actions"><slot name="actions" /></view>
+    <slot />
+  </view>
 </template>
 <style scoped>
 .comment-thread {
-  padding: 34rpx 0;
-  border-bottom: 2rpx solid var(--theme-line);
+  padding: 24rpx 0 20rpx;
+  color: var(--theme-ink);
+  min-width: 0;
 }
-.comment-thread.nested {
-  padding: 20rpx;
-  border-radius: 16rpx;
-  background: var(--theme-canvas);
-  border: 0;
-  margin-top: 14rpx;
+.divided {
+  border-top: 1px solid var(--theme-comment-line);
 }
-.comment-thread.highlighted {
-  border-radius: 16rpx;
+.highlighted {
+  padding-inline: 16rpx;
+  border-radius: 26rpx;
   background: var(--theme-mint);
+}
+.comment-heading,
+.byline-row {
+  display: flex;
+  gap: 20rpx;
+  align-items: center;
+  min-width: 0;
 }
 .comment-heading {
+  align-items: flex-start;
+}
+.comment-thread text {
+  margin-bottom: 0;
+}
+.byline {
   display: flex;
-  align-items: center;
-  gap: 12rpx;
-  font-size: 24rpx;
-  color: var(--theme-muted);
-}
-.comment-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 60rpx;
-  width: 60rpx;
-  height: 60rpx;
-  border-radius: 50%;
-  background: var(--theme-mint);
-  color: var(--theme-teal);
-  font-size: 22rpx;
-}
-.comment-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--theme-ink);
-  font-weight: 600;
-}
-.comment-content {
-  margin-left: 84rpx;
+  flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
-.nested .comment-avatar {
-  flex-basis: 44rpx;
-  width: 44rpx;
-  height: 44rpx;
-  font-size: 20rpx;
+.byline-row {
+  gap: 10rpx;
+  margin-bottom: 4rpx;
+  font-weight: 640;
+  font-size: 28rpx;
+  line-height: 1.43;
 }
-.nested .comment-content {
-  margin-left: 0;
-}
-.nested .comment-heading {
-  font-size: 22rpx;
-}
-.comment-time {
-  margin-left: auto;
-  font-size: 20rpx;
-  flex-shrink: 0;
-}
-.author-label {
-  color: var(--theme-teal);
-  background: var(--theme-mint);
-  padding: 2rpx 8rpx;
-  border-radius: 6rpx;
-}
-.comment-body {
-  display: block;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-  margin-top: 20rpx;
+.nested .byline-row {
   font-size: 26rpx;
 }
+.comment-name,
 .reply-label {
-  display: block;
-  font-size: 24rpx;
+  min-width: 0;
+  max-width: 12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.author-label {
+  flex: none;
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  color: var(--theme-comment-hot);
+  background: var(--theme-comment-peach);
+  font-weight: 500;
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+.author-label.fresh {
   color: var(--theme-teal);
-  margin-top: 8rpx;
+  background: var(--theme-mint);
+}
+.comment-content {
+  margin: 12rpx 0 0 92rpx;
+  line-height: 1.64;
+  font-size: 28rpx;
+  letter-spacing: 0.005em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.comment-body {
+  display: inline;
+  white-space: pre-wrap;
+}
+.reply-label {
+  display: inline-block;
+  max-width: 72%;
+  vertical-align: bottom;
+  color: var(--theme-teal);
+  margin-right: 10rpx;
+}
+.deleted,
+.comment-notice {
+  display: block;
+  color: var(--theme-muted);
+  font-size: 24rpx;
+  line-height: 1.5;
 }
 .comment-actions {
-  margin-top: 4rpx;
+  margin-left: 92rpx;
 }
-.comment-actions:empty,
-.comment-replies:empty {
-  display: none;
+.nested .comment-content,
+.nested .comment-actions {
+  margin-left: 78rpx;
+}
+@media (max-width: 355px) {
+  .comment-heading {
+    gap: 12rpx;
+  }
+  .byline-row {
+    gap: 6rpx;
+  }
+  .author-label {
+    padding-inline: 6rpx;
+  }
 }
 </style>

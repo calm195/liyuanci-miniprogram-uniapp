@@ -218,8 +218,9 @@ test('编辑楼内回复保留原回复目标，撤回未知结果保留原版�
   Object.assign(globalThis, { uni: { $emit: () => {} } })
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
-      '\nexport { beginEdit, submit, withdraw, runControl, pendingControl, body }',
+      '\nexport { beginEdit, submit, withdraw, runControl, pendingControl, body, own }',
     {
+      uni: { $emit: () => {}, showModal: async () => ({ confirm: true }) },
       defineProps: () => props,
       defineEmits: () => () => {},
       onUnmounted: () => {},
@@ -230,7 +231,7 @@ test('编辑楼内回复保留原回复目标，撤回未知结果保留原版�
       listOwnWishComments: empty,
       updateWishComment: async (...args: unknown[]) => {
         updates.push(args)
-        return { id: 'reply-a' }
+        return { id: 'reply-a', wish_id: 'wish-a' }
       },
       withdrawWishComment: async (...args: unknown[]) => {
         withdrawals.push(args)
@@ -255,6 +256,7 @@ test('编辑楼内回复保留原回复目标，撤回未知结果保留原版�
   await runtime.submit()
   assert.equal((updates[0]![1] as { reply_to_comment_id: string }).reply_to_comment_id, 'reply-b')
   assert.equal((updates[0]![1] as { root_comment_id: string }).root_comment_id, 'root-a')
+  runtime.own.value = [reply]
   await runtime.withdraw(reply)
   assert.equal(runtime.pendingControl.value.key, 'stable-key')
   reply.version = 99

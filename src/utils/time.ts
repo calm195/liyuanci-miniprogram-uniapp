@@ -78,3 +78,17 @@ export function displayFriendly(value: TimeInput, now: number = Date.now()): str
   if (parts.year === beijingParts(now).year) return `${parts.month}月${parts.day}日 ${clock(parts)}`
   return `${parts.year}年${parts.month}月${parts.day}日 ${clock(parts)}`
 }
+
+// 从公开时刻计时；跨午夜也保留一小时内的相对时间。
+export function commentTime(value: TimeInput, now = Date.now()) {
+  const instant = toInstant(value)
+  if (instant === null) return PLACEHOLDER
+  if (instant > now) return displayTime(value)
+  const seconds = Math.floor((now - instant) / 1000)
+  const text = displayFriendly(value, now)
+  return seconds < 60
+    ? text + ' · 刚刚'
+    : seconds < 3600
+      ? text + ' · ' + Math.floor(seconds / 60) + ' 分钟前'
+      : text
+}

@@ -73,7 +73,15 @@ const author = computed(() =>
           <UnverifiedBadge
             v-if="content && (wish.author_unverified || wish.public?.author_unverified)"
           />
-          <text v-if="!compact" class="author-hint">{{ wishStateLabels[wish.current_state] }}</text>
+          <text v-if="own && !compact" class="author-hint">{{
+            wish.hidden
+              ? '运营已隐藏'
+              : wish.current_state === 'published' && wish.public_visible !== true
+                ? wish.public_visible === false
+                  ? '暂不可见'
+                  : '状态待确认'
+                : wishStateLabels[wish.current_state]
+          }}</text>
         </view>
         <text
           v-if="content?.category"

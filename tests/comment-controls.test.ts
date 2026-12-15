@@ -70,3 +70,60 @@ test('公共楼内分页仅在展开且可继续读取时发出事件，隐藏�
   assert.deepEqual(events, ['more', 'more'])
   assert.equal(props.retry, true, '是否恢复成功仍由业务请求结果决定')
 })
+
+test('治理菜单按当前权限操作，切换目标或权限变化后不得沿用旧菜单', async () => {
+  const calls: string[] = []
+  let select: (index: number) => void = () => assert.fail('未打开评论操作菜单')
+  const props = reactive({ canBlock: true, blockDisabled: false, reportUrl: '/synthetic' })
+  const controls = await loadRuntime(
+    pageScript(new URL('../src/components/CommentActionBar.vue', import.meta.url)) +
+      '\nexport { showOptions }',
+    {
+      defineProps: () => props,
+      defineEmits: () => (event: string) => calls.push(event),
+      uni: {
+        showActionSheet({
+          itemList,
+          success,
+        }: {
+          itemList: string[]
+          success: (option: { tapIndex: number }) => void
+        }) {
+          assert.deepEqual(itemList, ['举报', '屏蔽发布者'])
+          select = (index) => success({ tapIndex: index })
+        },
+        navigateTo({ url }: { url: string }) {
+          calls.push(url)
+        },
+      },
+    },
+  )
+  controls.showOptions()
+  props.reportUrl = '/new'
+  select(0)
+  controls.showOptions()
+  props.blockDisabled = true
+  select(1)
+  assert.deepEqual(calls, [])
+  props.blockDisabled = false
+  controls.showOptions()
+  select(0)
+  controls.showOptions()
+  select(1)
+  assert.deepEqual(calls, ['/new', 'block'])
+})
+
+test('反馈条只展示已经有结论的记录，进度变化保留原队列', async () => {
+  const props = reactive({ items: [{ id: 'c', message: '审核中', available: false, done: false }] })
+  const component = await loadRuntime(
+    pageScript(new URL('../src/components/CommentFeedback.vue', import.meta.url)) +
+      '\nexport { completed }',
+    {
+      defineProps: () => props,
+      defineEmits: () => () => {},
+    },
+  )
+  assert.deepEqual(component.completed.value, [])
+  Object.assign(props.items[0]!, { message: '已发表', available: true, done: true })
+  assert.deepEqual(component.completed.value, props.items)
+})

@@ -1,0 +1,87 @@
+.ce-record-heading text,
+.ce-record-context text,
+.ce-record-meta text,
+.ce-record-note {
+  margin-bottom: 0;
+}
+.ce-record {
+  margin-top: 24rpx;
+  background: var(--theme-surface);
+  padding: 32rpx 34rpx;
+  border-radius: 32rpx;
+  color: var(--theme-ink);
+}
+.ce-record-heading,
+.ce-record-context,
+.ce-record-meta,
+.ce-record-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-width: 0;
+}
+.ce-record-heading {
+  justify-content: space-between;
+  font-size: 32rpx;
+  font-weight: 680;
+}
+.ce-record-state {
+  flex: none;
+  font-size: 22rpx;
+  line-height: 1.4;
+  font-weight: 500;
+  background: var(--theme-mint);
+  color: var(--theme-teal);
+  border-radius: 10rpx;
+  padding: 4rpx 12rpx;
+}
+.ce-record-context,
+.ce-record-meta,
+.ce-record-note {
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: var(--theme-muted);
+}
+.ce-record-context {
+  margin-top: 8rpx;
+}
+.ce-record-reference {
+  flex: none;
+  color: var(--theme-teal);
+}
+.ce-record-target {
+  border-left: 1px solid var(--theme-comment-edge);
+  padding-left: 16rpx;
+}
+.ce-clip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ce-record-copy {
+  display: block;
+  margin: 16rpx 0;
+  font-size: 30rpx;
+  line-height: 1.64;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  letter-spacing: 0.005em;
+}
+.ce-record-note {
+  display: block;
+}
+.ce-record-actions {
+  gap: 28rpx;
+  margin-top: 14rpx;
+  justify-content: flex-end;
+}
+.ce-record-actions .ce-source {
+  margin-right: auto;
+}
+@media (max-width: 355px) {
+  .ce-record-meta {
+    gap: 10rpx;
+  }
+}

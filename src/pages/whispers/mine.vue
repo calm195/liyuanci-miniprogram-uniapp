@@ -65,12 +65,26 @@ useLoginRefresh(() => load())
           <WhisperContent v-if="post.title || post.body" :content="post" preview />
           <text v-else class="whisper-mine-state">这条悄悄话暂时无法查看</text>
           <view class="whisper-mine-meta">
-            <text>{{ post.hidden ? '运营已隐藏' : whisperStates[post.status] }}</text
+            <text>{{
+              post.hidden
+                ? '运营已隐藏'
+                : post.status === 'published' && post.public_visible !== true
+                  ? post.public_visible === false
+                    ? '暂不可见'
+                    : '状态待确认'
+                  : whisperStates[post.status]
+            }}</text
             ><text>查看悄悄话 ›</text>
           </view>
         </navigator>
         <template v-else>
-          <text class="whisper-mine-state">{{ whisperStates[post.status] }}</text>
+          <text class="whisper-mine-state">{{
+            post.status === 'published' && post.public_visible !== true
+              ? post.public_visible === false
+                ? '暂不可见'
+                : '状态待确认'
+              : whisperStates[post.status]
+          }}</text>
           <text class="whisper-mine-meta">这条悄悄话暂时无法查看。</text>
         </template>
         <text v-if="post.review_result?.decision === 'rejected'" class="ui-copy"

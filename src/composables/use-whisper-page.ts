@@ -16,6 +16,7 @@ export function whisperFailure(failure: unknown): string {
   const safetyMessage = contentSafetyMessage(failure)
   if (safetyMessage) return safetyMessage
   if (failure.statusCode === 401) return '登录已过期，请重新登录。'
+  if (failure.error_code === 'NOT_ACCEPTED') return '原请求未受理，正文已保留，请核对回复对象。'
   if (failure.error_code === 'VERIFICATION_REQUIRED') return '请先完成学生认证再提交内容。'
   if (failure.statusCode === 403) return '当前无法执行此操作，请核对账号与内容状态。'
   if (failure.statusCode === 404) return '内容暂时不可见。'
@@ -40,8 +41,12 @@ export function useWhisperPage(
     choosingImage,
     openingVerification,
     onVerificationRequired,
+    preserveCommentDraft = false,
+    onNotAccepted,
     onPendingChange,
   }: {
+    preserveCommentDraft?: boolean
+    onNotAccepted?: () => void
     embedded?: boolean
     preservePublicList?: boolean
     choosingImage?: () => boolean
@@ -157,9 +162,12 @@ export function useWhisperPage(
           acceptRetry = null
           reloadRetry = undefined
         }
+        if (failure instanceof RequestError && failure.error_code === 'NOT_ACCEPTED')
+          onNotAccepted?.()
         refreshVerification =
           failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED'
         refresh =
+          !retryReady.value &&
           !refreshVerification &&
           failure instanceof RequestError &&
           failure.error_code !== 'CLIENT_UPGRADE_REQUIRED' &&
@@ -169,7 +177,7 @@ export function useWhisperPage(
             failure instanceof RequestError && failure.error_code === 'CAPSULE_LIMIT'
               ? whisperFailure(failure)
               : ''
-          clear()
+          if (!preserveCommentDraft) clear()
         }
       }
     } finally {

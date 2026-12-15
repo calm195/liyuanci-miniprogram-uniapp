@@ -31,7 +31,6 @@ const category = computed(() => guideCategoryLabel(props.item.category))
         <text v-if="recommended" class="category-pill recommended-category">{{ category }}</text>
         <UnverifiedBadge v-if="item.author_unverified" />
       </view>
-      <text v-if="item.revision_pending" class="guide-review">新版本审核中</text>
     </view>
     <image
       v-if="image && !thumbnailFailed"

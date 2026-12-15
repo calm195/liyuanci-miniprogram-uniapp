@@ -126,7 +126,10 @@ test('攻略登录后评论沿用编辑按钮，登录后打开重挂的当前�
     new URL('../src/components/GuideComments.vue', import.meta.url),
     'utf8',
   )
-  assert.match(template, /<button[^>]+class="ui-button"[^>]+openComposer[^>]*>[\s\S]*?登录后评论/)
+  assert.match(
+    template,
+    /<button[^>]+class="ce-link ce-write"[^>]+@click="openComposer"[^>]*>[\s\S]*?登录后评论/,
+  )
   const composers: string[] = []
   app.view.comments.value = { compose: () => composers.push('旧入口') }
   app.view.commentAfterLogin()
@@ -165,6 +168,7 @@ test('攻略评论响应丢失、下拉和重新挂载后都保留同一笔待�
         useContentPublishingPolicyStore: () => ({ requiresVerification: () => false }),
         useCommentLocation: () => ({
           highlighted: ref(''),
+          stop() {},
           async locate() {},
           remember() {},
         }),

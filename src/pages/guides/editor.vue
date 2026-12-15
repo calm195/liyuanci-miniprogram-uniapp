@@ -1598,8 +1598,16 @@ onPullDownRefresh(async () => {
       <view class="guide-editor-heading">
         <text class="guide-editor-title" role="heading">{{ editorHeading }}</text>
         <view v-if="item && !accessBlocked && !hiddenSnapshots" class="editor-version">
-          <GuideAuthorStatus :status="item.status" />
-          <text class="ui-meta">{{ item.public_revision ? '已有公开版本' : '首稿' }}</text>
+          <GuideAuthorStatus :visible="item.public_visible" :status="item.status" />
+          <text v-if="item.status !== 'published'" class="ui-meta">{{
+            item.public_revision
+              ? item.public_visible === true
+                ? '原版本仍可阅读'
+                : item.public_visible === false
+                  ? '原版本暂不可见'
+                  : '原版本状态待确认'
+              : '首稿'
+          }}</text>
         </view>
       </view>
       <view class="guide-editor-icon" aria-hidden="true"><AppIcon name="book" :size="38" /></view>

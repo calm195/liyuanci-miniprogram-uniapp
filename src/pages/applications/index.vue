@@ -516,8 +516,14 @@ useLoginRefresh(() => load())
         :url="`/pages/wish-detail/index?id=${encodeURIComponent(currentWish.id)}`"
         >查看心愿详情</navigator
       >
-      <text class="ui-copy"
-        >心愿状态：{{ wishStateLabels[currentWish.current_state] || '未知状态' }}</text
+      <text v-if="ownerMode" class="ui-copy"
+        >心愿状态：{{
+          currentWish.current_state === 'published' && currentWish.public_visible !== true
+            ? currentWish.public_visible === false
+              ? '暂不可见'
+              : '状态待确认'
+            : wishStateLabels[currentWish.current_state] || '未知状态'
+        }}</text
       >
       <text v-if="currentWish.privacy_review_required" class="ui-copy">内容暂不可查看</text>
       <template v-if="mayApply">

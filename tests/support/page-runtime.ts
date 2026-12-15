@@ -88,7 +88,21 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     ...(source.includes('import { restoreFeedHashtagOrigin }')
       ? { restoreFeedHashtagOrigin: async () => false }
       : {}),
+    ...(source.includes('useCommentIdentity()')
+      ? {
+          useCommentIdentity: () => ({
+            preference: { mode: 'anonymous' },
+            warning: '',
+            refresh: async () => {},
+            ready: async () => false,
+            upgrade: () => false,
+          }),
+        }
+      : {}),
+    ...(source.includes('function scopedKey(') ? { setTimeout: () => undefined } : {}),
     defineExpose: () => {},
+    getCurrentInstance: () => undefined,
+    onUnmounted: () => {},
     onHide: () => {},
     onUnload: () => {},
     onPullDownRefresh: () => {},

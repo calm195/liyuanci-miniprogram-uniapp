@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -34,8 +34,22 @@ const emit = defineEmits<{
   submit: []
   cancel: []
 }>()
+const keyboardHeight = ref(0)
+function keyboardChanged(event: { detail?: { height?: number } }) {
+  keyboardHeight.value = props.expanded ? Math.max(0, Number(event.detail?.height) || 0) : 0
+}
+watch(
+  () => props.expanded,
+  (open) => {
+    if (!open) keyboardHeight.value = 0
+  },
+)
 const characterCount = computed(() => Array.from(props.modelValue).length)
-const submitLocked = computed(() => props.submitDisabled ?? props.disabled)
+const submitLocked = computed(
+  () =>
+    (props.submitDisabled ?? props.disabled) ||
+    (!props.disabled && (!props.modelValue.trim() || characterCount.value > props.countLimit)),
+)
 const cancelLocked = computed(() => props.cancelDisabled ?? props.disabled)
 
 function input(event: unknown) {
@@ -45,6 +59,7 @@ function input(event: unknown) {
   if (typeof value === 'string') emit('update:modelValue', value)
 }
 function close() {
+  keyboardHeight.value = 0
   emit('close')
 }
 function submit() {
@@ -57,8 +72,13 @@ function cancel() {
 </script>
 
 <template>
+  <view v-if="expanded" class="comment-composer-mask" @touchmove.stop.prevent @click="close" />
   <view
     v-show="expanded"
+    role="dialog"
+    aria-modal="true"
+    :style="{ '--composer-keyboard': keyboardHeight + 'px' }"
+    :aria-label="title"
     class="comment-composer-panel"
     :class="{ 'comment-composer-panel-hidden': !expanded }"
   >
@@ -66,20 +86,30 @@ function cancel() {
       <text class="comment-composer-title">{{ title }}</text>
       <button class="comment-composer-close" aria-label="收起回复编辑框" @click="close">×</button>
     </view>
-    <view v-if="$slots.context" class="comment-composer-context"><slot name="context" /></view>
-    <textarea
-      v-if="editable"
-      class="comment-composer-input"
-      :value="modelValue"
-      :maxlength="maxlength"
-      :disabled="disabled"
-      :focus="focus"
-      placeholder="善意表达，认真回应…"
-      placeholder-class="field-placeholder"
-      aria-label="回复内容"
-      @input="input"
-    />
-    <slot name="identity" />
+    <scroll-view scroll-y class="comment-composer-scroll" :show-scrollbar="false" :enhanced="true">
+      <view class="comment-composer-body">
+        <view v-if="$slots.context" class="comment-composer-context"><slot name="context" /></view>
+        <textarea
+          v-if="editable"
+          class="comment-composer-input"
+          :value="modelValue"
+          :maxlength="maxlength"
+          :disabled="disabled"
+          fixed
+          :adjust-position="false"
+          :focus="expanded && focus"
+          placeholder="善意表达，认真回应…"
+          placeholder-class="field-placeholder"
+          aria-label="回复内容"
+          @keyboardheightchange="keyboardChanged"
+          @input="input"
+        />
+        <slot name="identity" />
+        <view v-if="$slots.feedback" class="comment-composer-feedback"
+          ><slot name="feedback"
+        /></view>
+      </view>
+    </scroll-view>
     <view v-if="editable || canCancel" class="comment-composer-footer">
       <view v-if="editable" class="comment-composer-meta">
         <text v-if="identityLabel" class="comment-composer-identity">{{ identityLabel }}</text>
@@ -93,7 +123,7 @@ function cancel() {
           :disabled="cancelLocked"
           @click="cancel"
         >
-          取消
+          取消编辑
         </button>
         <button
           v-if="editable"
@@ -102,27 +132,66 @@ function cancel() {
           :loading="loading"
           @click="submit"
         >
-          {{ submitLabel }}
+          <image
+            v-if="!disabled"
+            src="/static/icons/send.svg"
+            class="send-icon"
+            aria-hidden="true"
+            mode="aspectFit"
+          />
+          <text>{{ submitLabel }}</text>
         </button>
       </view>
     </view>
-    <view v-if="$slots.feedback" class="comment-composer-feedback"><slot name="feedback" /></view>
   </view>
 </template>
 
 <style scoped>
+.comment-composer-mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1190;
+  background: rgb(9 23 39 / 38%);
+}
 .comment-composer-panel {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  position: fixed;
+  z-index: 1191;
+  bottom: var(--composer-keyboard, 0px);
+  left: 0;
+  right: 0;
   min-width: 0;
-  margin: 36rpx 0;
-  padding: 32rpx;
-  border: 2rpx solid var(--theme-brand);
-  border-radius: 28rpx;
+  box-sizing: border-box;
+  padding: 10rpx 34rpx calc(16rpx + env(safe-area-inset-bottom));
+  border-radius: 44rpx 44rpx 0 0;
   background: var(--theme-surface);
-  box-shadow: 0 8rpx 40rpx #091d3d05;
+  box-shadow: 0 -16rpx 64rpx #0d29401b;
 }
+.comment-composer-scroll {
+  max-height: calc(100vh - var(--composer-keyboard, 0px) - 166px - env(safe-area-inset-bottom));
+  min-height: 60px;
+  overflow-y: auto;
+}
+.comment-composer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 4rpx 0 8rpx;
+  min-width: 0;
+}
+.comment-composer-heading,
+.comment-composer-footer {
+  flex: none;
+  min-height: 80rpx;
+}
+.comment-composer-footer {
+  padding-top: 16rpx;
+}
+
 /* 微信端 hidden 属性会被容器的 flex 覆盖，收起时同时显式隐藏。 */
 .comment-composer-panel-hidden {
   display: none;
@@ -132,14 +201,16 @@ function cancel() {
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  margin-bottom: 8rpx;
+  margin-bottom: 0;
 }
 .comment-composer-title {
   min-width: 0;
   color: var(--theme-ink);
-  font-size: 28rpx;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  font-size: 32rpx;
+  font-weight: 650;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .comment-composer-close {
   flex: 0 0 56rpx;
@@ -156,16 +227,16 @@ function cancel() {
 .comment-composer-input {
   box-sizing: border-box;
   width: 100%;
-  height: 220rpx;
-  min-height: 220rpx;
+  height: 172rpx;
+  min-height: 156rpx;
   margin: 0;
   padding: 20rpx;
-  border: 2rpx solid var(--theme-line);
-  border-radius: 18rpx;
-  background: var(--theme-canvas);
+  border: 2rpx solid transparent;
+  border-radius: 26rpx;
+  background: var(--theme-comment-soft, #f4f6f8);
   color: var(--theme-ink);
-  font-size: 28rpx;
-  line-height: 1.7;
+  font-size: 30rpx;
+  line-height: 1.65;
 }
 .comment-composer-context,
 .comment-composer-feedback {
@@ -213,7 +284,7 @@ function cancel() {
 .comment-composer-submit,
 .comment-composer-cancel {
   width: auto;
-  min-height: 72rpx;
+  min-height: 84rpx;
   margin: 0;
   padding: 12rpx 28rpx;
   border: 0;
@@ -222,17 +293,67 @@ function cancel() {
   line-height: 1.7;
 }
 .comment-composer-submit {
-  min-width: 128rpx;
+  min-width: 148rpx;
+  border-radius: 50rpx;
   background: var(--theme-brand);
   color: var(--theme-on-brand);
+  font-size: 28rpx;
+  font-weight: 620;
 }
 .comment-composer-cancel {
-  background: var(--theme-canvas);
+  background: transparent;
+  padding: 12rpx 6rpx;
   color: var(--theme-muted);
 }
 .comment-composer-close::after,
 .comment-composer-submit::after,
 .comment-composer-cancel::after {
   border: 0;
+}
+.comment-composer-input:focus {
+  border-color: var(--theme-teal);
+}
+.comment-composer-submit[disabled] {
+  opacity: 0.62;
+  background: var(--theme-brand);
+  color: var(--theme-on-brand);
+}
+.comment-composer-heading {
+  min-height: 68rpx;
+}
+.comment-composer-title,
+.comment-composer-count,
+.comment-composer-submit text {
+  line-height: 1.35;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.comment-composer-body {
+  padding: 0;
+  gap: 16rpx;
+}
+.comment-composer-submit {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10rpx;
+  white-space: nowrap;
+  line-height: 1.35;
+  padding: 12rpx 28rpx;
+}
+.send-icon {
+  width: 32rpx;
+  height: 32rpx;
+  filter: brightness(0) invert(1);
+  flex: none;
+}
+.comment-composer-panel text {
+  margin: 0;
+}
+.comment-composer-panel .comment-composer-meta,
+.comment-composer-panel .comment-composer-actions {
+  align-items: center;
 }
 </style>

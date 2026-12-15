@@ -4,8 +4,9 @@ import { onShow, onHide } from '@dcloudio/uni-app'
 import CommentThread from '@/components/CommentThread.vue'
 import CommentActionBar from '@/components/CommentActionBar.vue'
 import CommentReplies from '@/components/CommentReplies.vue'
-import WhisperCommentEditor from '@/components/WhisperCommentEditor.vue'
+
 import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
+import { mergePublicComments } from '@/utils/comment-order'
 import { mergeLocated, type CommentWindow } from '@/composables/use-comment-location'
 import { callWhisper } from '@/api/whispers'
 import type { PublicComment, PublicPost } from '@/types/whispers'
@@ -14,16 +15,12 @@ const props = defineProps<{
   post: PublicPost
   root: PublicComment
   location?: CommentWindow<PublicComment>
-  reportUrl?: string
-  canBlock?: boolean
+  highlighted?: string
   canWrite: boolean
-  blockDisabled?: boolean
-  blockLoading?: boolean
   editor?: ReturnType<typeof useWhisperCommentEditor>
 }>()
 const emit = defineEmits<{
-  reply: [rootId: string, replyId: string]
-  block: []
+  reply: [rootId: string, replyId: string, label?: string]
   revealed: [id: string]
 }>()
 const items = ref<PublicComment[]>([])
@@ -53,11 +50,15 @@ watch(
 watch(
   () => props.location,
   (selection) => {
-    if (!selection?.replies?.length) return
-    items.value = mergeLocated(items.value, selection.replies)
+    if (!selection || (!selection.authoritative && !selection.replies?.length)) return
+    items.value = mergePublicComments(
+      selection.authoritative && !selection.replies_after_cursor ? [] : items.value,
+      selection.replies ?? [],
+      (i) => i.published_at,
+    )
     olderCursor = selection.replies_before_cursor || null
     cursor.value = olderCursor || selection.replies_after_cursor || null
-    repliesExpanded.value = true
+    if (selection.focus !== false && !selection.authoritative) repliesExpanded.value = true
     loaded.value = true
   },
   { immediate: true },
@@ -78,7 +79,8 @@ function canReply(item: PublicComment) {
     props.canWrite &&
     props.post.comments_open &&
     item.body &&
-    !(item.body === '该评论已删除' && item.identity.label === '已删除')
+    !props.root.tombstone &&
+    !item.tombstone
   )
 }
 function editingReply(id: string) {
@@ -108,7 +110,7 @@ watch(
       (target === props.root.id || items.value.some((item) => item.id === target))
     ) {
       const key = `${props.root.id}:${target}`
-      if (editor.anchor.value !== key) editor.setAnchor(key)
+      if (!editorHere(target)) editor.setAnchor(key)
     } else if (editor.anchor.value.startsWith(props.root.id + ':')) editor.setAnchor('')
   },
   { immediate: true },
@@ -164,6 +166,8 @@ async function load() {
     })
     if (!visible || current !== generation || epoch !== session.getEpoch()) return
     if (
+      (result.parent_content_version !== undefined &&
+        result.parent_content_version !== props.post.content_version) ||
       result.items.some(
         (item) =>
           item.post_id !== props.post.id ||
@@ -198,21 +202,14 @@ async function load() {
 </script>
 <template>
   <view class="whisper-replies">
-    <CommentActionBar
-      :can-reply="!!canReply(root)"
-      :can-expand="!!(root.reply_count || loaded || error)"
-      :expanded="repliesExpanded"
-      :reply-count="root.reply_count || items.length"
-      :report-url="reportUrl"
-      :can-block="canBlock"
-      :block-disabled="blockDisabled"
-      :block-loading="blockLoading"
-      @reply="emit('reply', root.id, root.id)"
-      @toggle="toggleReplies"
-      @block="emit('block')"
-    />
-    <WhisperCommentEditor v-if="editor && editorHere(root.id)" :editor="editor" />
-    <CommentReplies
+    <view class="expand-replies"
+      ><CommentActionBar
+        :can-expand="!!(root.reply_count || loaded || error)"
+        :expanded="repliesExpanded"
+        :reply-count="root.reply_count || items.length"
+        @toggle="toggleReplies"
+      /> </view
+    ><CommentReplies
       :expanded="repliesExpanded"
       :loading="busy"
       :has-more="!!cursor"
@@ -220,46 +217,37 @@ async function load() {
       @more="load"
     >
       <CommentThread
-        v-for="item in items"
+        v-for="(item, index) in items"
         :key="item.id"
+        :divided="index > 0"
         nested
         :comment-id="item.id"
-        :highlighted="location?.target_id === item.id"
-        :label="item.identity.label"
+        :avatar="item.avatar_url"
+        :tombstone="item.tombstone"
+        :highlighted="highlighted === item.id"
+        :label="item.identity?.label"
         :body="item.body"
         :content-notice="item.notice_text"
-        :author="item.identity.is_author"
+        :author="item.identity?.is_author"
         :author-unverified="item.author_unverified"
         :reply-to="item.reply_to_label"
         :time="item.published_at"
-        :tags="item.identity.tags"
+        :tags="item.identity?.tags"
+        :can-reply="!!canReply(item)"
+        :report-url="
+          item.allowed_actions.includes('whisperReportCreate')
+            ? `/pages/whispers/report?kind=whisper_comment&id=${encodeURIComponent(item.id)}&postId=${encodeURIComponent(post.id)}`
+            : undefined
+        "
         @revealed="emit('revealed', $event)"
-        ><template #actions>
-          <CommentActionBar
-            :can-reply="!!canReply(item)"
-            :report-url="
-              item.allowed_actions.includes('whisperReportCreate')
-                ? `/pages/whispers/report?kind=whisper_comment&id=${encodeURIComponent(item.id)}&postId=${encodeURIComponent(post.id)}`
-                : undefined
-            "
-            @reply="emit('reply', root.id, item.id)"
-          />
-        </template>
-        <WhisperCommentEditor v-if="editor && editorHere(item.id)" :editor="editor" />
-      </CommentThread>
+        @reply="emit('reply', root.id, item.id, item.identity?.label)"
+      />
     </CommentReplies>
     <AppNotice :message="error" kind="error" floating-only />
   </view>
 </template>
 <style scoped>
-.whisper-replies :deep(.inline-comment-editor) {
-  margin-left: -84rpx;
-}
-.whisper-replies :deep(.comment-thread.nested .inline-comment-editor) {
-  margin-left: -104rpx;
-  margin-right: -20rpx;
-}
-.whisper-replies {
-  margin-top: 4rpx;
+.expand-replies {
+  margin-left: 92rpx;
 }
 </style>

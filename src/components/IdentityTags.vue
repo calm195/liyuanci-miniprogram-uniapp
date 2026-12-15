@@ -9,6 +9,7 @@ defineOptions({ options: { virtualHost: true } })
 const props = defineProps<{
   tags?: IdentityTags | null
   gradeLabel?: string
+  comment?: boolean
   compact?: boolean
   byline?: boolean
   bylineFallback?: string
@@ -25,16 +26,18 @@ const labels = computed(() => {
     : ''
   const campus = campuses.find((item) => item.value === tags.campus)?.label
   const gender = genders.find((item) => item.value === tags.gender)?.label
-  return (props.compact || props.byline ? [campus, grade, gender] : [campus, gender, grade]).filter(
-    Boolean,
-  )
+  return (
+    props.comment || props.compact || props.byline
+      ? [campus, grade, gender]
+      : [campus, gender, grade]
+  ).filter(Boolean)
 })
 </script>
 <template>
   <text v-if="byline && (labels.length || bylineFallback)" class="identity-byline">{{
     labels.join(' · ') || bylineFallback
   }}</text>
-  <view v-else-if="labels.length" class="identity-tags" :class="{ compact }"
+  <view v-else-if="labels.length" class="identity-tags" :class="{ compact, comment }"
     ><text v-for="label in labels" :key="label">{{ label }}</text></view
   >
 </template>
@@ -73,5 +76,23 @@ const labels = computed(() => {
   white-space: nowrap;
   background: var(--theme-mint);
   color: var(--theme-teal);
+}
+.identity-tags.comment {
+  gap: 8rpx;
+  margin-top: 6rpx;
+  min-width: 0;
+}
+.identity-tags.comment text {
+  margin: 0;
+  max-width: 100%;
+  padding: 4rpx 12rpx;
+  font-size: 22rpx;
+  font-weight: 500;
+  line-height: 1.4;
+  background: var(--theme-mint);
+  color: var(--theme-teal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

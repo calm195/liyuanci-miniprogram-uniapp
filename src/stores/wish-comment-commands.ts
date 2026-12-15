@@ -2,9 +2,16 @@ import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useUserStore } from '@/stores/user'
 import { session } from '@/utils/session'
+import type { IdentityInput } from '@/types/whispers'
 import type { WishComment, WishCommentInput } from '@/types/interactions'
 
-export type CommentCommand = { input: WishCommentInput; key: string; id?: string; version?: number }
+export type CommentCommand = {
+  input: WishCommentInput
+  reconcile?: boolean
+  key: string
+  id?: string
+  version?: number
+}
 export type CommentControlCommand =
   | { kind: 'withdraw'; comment: WishComment; key: string }
   | { kind: 'setting'; wishId: string; version: number; open: boolean; key: string }
@@ -17,7 +24,21 @@ export type CommentRecovery = {
 export const useWishCommentCommands = defineStore('wish-comment-commands', () => {
   const user = useUserStore()
   const commands = ref<Record<string, CommentRecovery>>({})
+  // 仅为跳转昵称设置保留本页草稿。离开会话即失效，不写入本机存储。
+  const drafts = ref<
+    Record<
+      string,
+      {
+        body: string
+        reply: WishComment | null
+        identity: IdentityInput
+        invalid: string
+        revision?: number
+      }
+    >
+  >({})
   const clear = () => {
+    drafts.value = {}
     commands.value = {}
   }
   watch(() => session.getEpoch(), clear, { flush: 'sync' })
@@ -33,6 +54,7 @@ export const useWishCommentCommands = defineStore('wish-comment-commands', () =>
   }
   function remove(id: string) {
     delete commands.value[id]
+    delete drafts.value[id]
   }
   function save(id: string, value: CommentRecovery) {
     if (!session.getToken() || !user.isLoggedIn) return
@@ -42,5 +64,5 @@ export const useWishCommentCommands = defineStore('wish-comment-commands', () =>
     }
     commands.value[id] = JSON.parse(JSON.stringify(value)) as CommentRecovery
   }
-  return { get, save, remove }
+  return { get, save, remove, drafts }
 })

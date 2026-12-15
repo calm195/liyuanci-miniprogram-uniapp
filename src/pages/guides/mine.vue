@@ -42,7 +42,7 @@ const { items, error, busy, cursor, load } = useGuideList(listMyGuides, () => si
       >
         <view class="guide-card-meta">
           <text class="guide-card-category">{{ guideCategoryLabel(item.category) }}</text>
-          <GuideAuthorStatus :status="item.status" />
+          <GuideAuthorStatus :visible="item.public_visible" :status="item.status" />
         </view>
         <text class="ui-section-title guide-mine-title">{{ item.title || '未命名攻略' }}</text>
         <text v-if="item.excerpt" class="guide-mine-excerpt">{{ item.excerpt }}</text>
@@ -51,7 +51,15 @@ const { items, error, busy, cursor, load } = useGuideList(listMyGuides, () => si
           <text class="guide-rejection-copy">{{ item.rejection_reason }}</text>
         </view>
         <view class="guide-card-footer">
-          <text class="ui-meta">{{ item.public_revision ? '已有公开版本' : '首稿' }}</text>
+          <text v-if="item.status !== 'published'" class="ui-meta">{{
+            item.public_revision
+              ? item.public_visible === true
+                ? '原版本仍可阅读'
+                : item.public_visible === false
+                  ? '原版本暂不可见'
+                  : '原版本状态待确认'
+              : '首稿'
+          }}</text>
           <view class="guide-card-action">
             <text>{{
               item.status === 'pending' || item.can_edit === false ? '查看' : '编辑'

@@ -47,9 +47,9 @@ export function listWhisperPosts(
 export function callWhisper<K extends WhisperOperation>(
   operation: K,
   input: WhisperInputs[K],
-  { anonymous = false } = {},
+  { anonymous = false, reconcile = false } = {},
 ): Promise<WhisperOutputs[K]> {
-  return requestWhisper(operation, input, '', anonymous)
+  return requestWhisper(operation, input, '', anonymous, reconcile)
 }
 
 async function requestWhisper<K extends WhisperOperation>(
@@ -57,6 +57,7 @@ async function requestWhisper<K extends WhisperOperation>(
   input: WhisperInputs[K],
   searchParams = '',
   anonymous = false,
+  reconcile = false,
 ): Promise<WhisperOutputs[K]> {
   const spec = whisperOperations[operation]
   if (!spec || !matchesSchema(spec.input, input, whisperSchemas))
@@ -85,9 +86,14 @@ async function requestWhisper<K extends WhisperOperation>(
   const response = await request<unknown>({
     url,
     method: spec.method,
-    data: snapshot.data,
+    ...((operation === 'whisperCommentCreate' || operation === 'whisperCommentUpdate') &&
+    !snapshot.data?.expected_profile_version
+      ? { legacyComment: true }
+      : {}),
+    data: reconcile ? { original_request: snapshot.data } : snapshot.data,
     header: {
       'X-Whisper-Media-Version': '1',
+      ...(reconcile ? { 'X-Comment-Reconcile': '1' } : {}),
       'X-Whisper-Anonymous-Name-Version': '1',
       ...(snapshot.key ? { 'Idempotency-Key': snapshot.key } : {}),
     },
@@ -98,6 +104,8 @@ async function requestWhisper<K extends WhisperOperation>(
   // 公开读取由请求层管理过期后的游客重试；私有结果仍按原会话校验。
   if (!publicRead && epoch !== session.getEpoch())
     throw new RequestError('会话已变化，请重新操作', -1)
+  if (reconcile && (response as { command_outcome?: string })?.command_outcome === 'not_accepted')
+    throw new RequestError('原请求未受理，正文已保留，可重新选择回复对象。', -4, 'NOT_ACCEPTED')
   const result = operation === 'whisperCapsuleGet' ? normalizeCapsuleDetail(response) : response
   if (spec.output ? !matchesSchema(spec.output, result, whisperSchemas) : result !== undefined)
     throw new RequestError('接口返回格式不符合约定，请刷新后重试', -3)

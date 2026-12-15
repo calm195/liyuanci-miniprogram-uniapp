@@ -20,7 +20,10 @@ export function whisperTagsDraft(identity?: IdentityInput | null): WhisperTagsDr
   return { campus: '', grade: '', gender: '', ...(identity?.mode === 'semi' ? identity.tags : {}) }
 }
 
-export function whisperTagLabels(tags: WhisperTagsDraft, config: ModuleConfig | null) {
+export function whisperTagLabels(
+  tags: WhisperTagsDraft,
+  config: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
+) {
   return {
     campus: campuses.find((item) => item.value === tags.campus)?.label,
     grade: config?.grade_dictionary.items.find((item) => item.code === tags.grade)?.label,
@@ -31,7 +34,7 @@ export function whisperTagLabels(tags: WhisperTagsDraft, config: ModuleConfig | 
 export function whisperIdentityPreview(
   mode: IdentityInput['mode'],
   tags: WhisperTagsDraft,
-  config: ModuleConfig | null,
+  config: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
   approvedLabel?: string,
   hidden?: boolean,
   profileNickname?: string,
@@ -70,7 +73,9 @@ export function whisperText(value: string, min = 1, max = 500) {
     throw new Error(`请填写${min}至${max}个字的非空白文字。`)
   return value
 }
-export function semiReady(config: ModuleConfig | null): boolean {
+export function semiReady(
+  config: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
+): boolean {
   return !!(
     config?.semi_available &&
     config.grade_dictionary.version &&
@@ -80,8 +85,8 @@ export function semiReady(config: ModuleConfig | null): boolean {
 export function identityFor(
   mode: IdentityInput['mode'],
   tags: WhisperTagsDraft,
-  config: ModuleConfig | null,
-  nickname: NicknameState | null,
+  config: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
+  nickname: Pick<NicknameState, 'active'> | null,
 ): IdentityInput {
   if (!config?.enabled) throw new Error('悄悄话尚未开放。')
   if (mode === 'anonymous') return { mode }
@@ -94,7 +99,7 @@ export function identityFor(
 
 export function semiIdentityFor(
   tags: WhisperTagsDraft,
-  config: ModuleConfig | null,
+  config: Pick<ModuleConfig, 'enabled' | 'grade_dictionary' | 'semi_available'> | null,
   emptyMessage = '保留至少一项，或选择完全匿名。',
 ): Extract<IdentityInput, { mode: 'semi' }> {
   if (!tags.campus && !tags.grade && !tags.gender) throw new Error(emptyMessage)

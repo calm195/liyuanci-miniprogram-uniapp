@@ -27,7 +27,7 @@ test('REQ-010：未认证正常账号新建暖评不取Workspace，使用当前�
   assert.match(write.header!['Idempotency-Key']!, /^[0-9a-f-]{36}$/)
   assert.equal(r.record.value, null)
   assert.equal(r.lastAccepted.value.status, 'scanning')
-  assert.match(r.page.notice.value, /已受理.*扫描/)
+  assert.equal(r.page.notice.value, '暖评已发送')
   assert.equal(r.lastAccepted.value.id, commentId)
   assert.equal(r.body.value, '')
   assert.equal(r.expanded.value, false)
@@ -171,7 +171,7 @@ test('REQ-010/018：父帖关闭／删除、隐私屏障与缺动作不能提交
   await guest.runtime.submit()
   assert.equal(guest.calls.length, 0)
 })
-test('REQ-010：暖评冲突清未提交文字并重读关闭状态；关系错误保持通用，429不显示受理', async () => {
+test('REQ-010：暖评冲突保留未提交文字并重读关闭状态；关系错误保持通用，429不显示受理', async () => {
   const s = await setup('comment-editor', { postId })
   const original = s.defaultTransport()
   s.transport(async (input) => {
@@ -183,7 +183,7 @@ test('REQ-010：暖评冲突清未提交文字并重读关闭状态；关系错�
   })
   s.runtime.body.value = '合成旧意图'
   await s.runtime.submit()
-  assert.equal(s.runtime.body.value, '')
+  assert.equal(s.runtime.body.value, '合成旧意图')
   assert.equal(s.runtime.canSubmit.value, false)
   assert.equal(s.calls.filter((x) => x.method === 'POST').length, 1)
   const forbidden = await setup('comment-editor', { postId })
@@ -461,4 +461,24 @@ test('游客点楼内回复后登录，延迟原帖读取仍展开原回复对�
   assert.equal(r.commentEditor.replyId.value, commentId)
   assert.equal(r.commentEditor.post.value.id, postId)
   assert.deepEqual(s.routes, [])
+})
+
+test('暖评从昵称设置返回仍显示原回复弹窗，保留身份与完整草稿', async () => {
+  const s = await setup('detail', { id: postId })
+  const editor = s.runtime.commentEditor
+  await editor.open({ postId, rootId: 'root', replyId: 'direct', replyLabel: '合成称呼' })
+  editor.body.value = ' 原草稿\n😀'
+  const identity = editor.identitySnapshot.value
+  editor.openNickname()
+  assert.equal(s.routes.at(-1), '/pages/whispers/settings?rename=1')
+  s.hide()
+  await s.show()
+  await settle()
+  assert.equal(editor.expanded.value, true)
+  assert.equal(editor.body.value, ' 原草稿\n😀')
+  assert.equal(editor.rootId.value, 'root')
+  assert.equal(editor.replyId.value, 'direct')
+  assert.equal(editor.replyLabel.value, '合成称呼')
+  assert.deepEqual(editor.identitySnapshot.value, identity)
+  assert.equal(editor.returningNickname.value, true)
 })

@@ -1,3 +1,4 @@
+import { useCommentIdentity } from '@/stores/comment-identity'
 import { computed, ref } from 'vue'
 import { callWhisper } from '@/api/whispers'
 import { session } from '@/utils/session'
@@ -11,7 +12,7 @@ import {
 } from '@/utils/whisper-comment-preference'
 import { useWhisperPage } from '@/composables/use-whisper-page'
 import { canWhisperAction, whisperKey } from '@/utils/whispers'
-import { identityFor, whisperTagsDraft, whisperText, whisperStates } from '@/utils/whisper-content'
+import { identityFor, whisperTagsDraft, whisperText } from '@/utils/whisper-content'
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import type { IdentityInput, NicknameState, OwnerComment, PublicPost } from '@/types/whispers'
 
@@ -21,6 +22,48 @@ export function useWhisperCommentEditor(
   recoverOnDetail = false,
 ) {
   const module = useWhispersStore()
+  const identities = useCommentIdentity()
+  const choosing = ref(false)
+  const replyLabel = ref('')
+  const returningNickname = ref(false)
+  let inSettings = false
+  function openNickname(target?: string) {
+    if (locked.value || id.value || !session.getToken()) return
+    inSettings = true
+    uni.hideKeyboard?.()
+    uni.navigateTo({
+      url: target === 'profile' ? '/pages/settings/index' : '/pages/whispers/settings?rename=1',
+      fail: () => {
+        inSettings = false
+        error.value = '无法打开昵称设置，请重试。'
+      },
+    })
+  }
+  async function resumeNickname() {
+    if (!inSettings) return
+    inSettings = false
+    returningNickname.value = true
+    expanded.value = true
+    await load(true)
+  }
+  function reopen() {
+    expanded.value = true
+  }
+  function cancel() {
+    if (locked.value) return
+    expanded.value = false
+    id.value = ''
+    rootId.value = ''
+    replyId.value = ''
+    page.reset()
+  }
+  const verifying = ref(false)
+  function selectIdentity(selection: IdentityInput) {
+    identitySnapshot.value = selection
+    applyIdentity(selection)
+    identityNotice.value = ''
+    error.value = ''
+  }
   const publishingPolicy = useContentPublishingPolicyStore()
   const user = useUserStore()
   const recovery = useCommentRecovery()
@@ -39,6 +82,10 @@ export function useWhisperCommentEditor(
   const expanded = ref(false)
   const anchor = ref('')
   function clear() {
+    returningNickname.value = false
+    inSettings = false
+    mayRetarget = false
+    replyLabel.value = ''
     record.value = null
     post.value = null
     body.value = ''
@@ -49,8 +96,18 @@ export function useWhisperCommentEditor(
     identitySnapshot.value = null
     anchor.value = ''
   }
+  let mayRetarget = false
   const page = useWhisperPage(clear, undefined, {
-    openingVerification,
+    onNotAccepted: () => {
+      if (id.value) {
+        void Promise.resolve().then(() => load(true))
+        return
+      }
+      mayRetarget = true
+      replyLabel.value = ''
+    },
+    preserveCommentDraft: true,
+    openingVerification: () => inSettings || !!openingVerification?.(),
     onPendingChange: (pending) => {
       if (!recoverOnDetail || !postId.value) return
       if (pending) recovery.whispers[postId.value] = pending
@@ -61,7 +118,7 @@ export function useWhisperCommentEditor(
     },
   })
   const { busy, writing, error, notice, retryReady } = page
-  const locked = computed(() => busy.value || writing.value || retryReady.value)
+  const locked = computed(() => busy.value || writing.value || retryReady.value || verifying.value)
   const needsVerification = computed(
     () =>
       user.validated &&
@@ -76,6 +133,7 @@ export function useWhisperCommentEditor(
       !!user.user &&
       !!module.config?.enabled &&
       !needsVerification.value &&
+      !identities.upgrade('whisper') &&
       !!post.value?.comments_open &&
       canWhisperAction('PublicPost', post.value, 'whisperCommentCreate') &&
       (id.value
@@ -102,7 +160,7 @@ export function useWhisperCommentEditor(
       applyIdentity(identity)
       identityNotice.value = ''
       error.value = ''
-      notice.value = '评论身份已保存。本条暖评会使用新的选择。'
+      notice.value = ''
       return true
     } catch (failure) {
       error.value = failure instanceof Error ? failure.message : '评论身份未保存，请重试。'
@@ -112,7 +170,7 @@ export function useWhisperCommentEditor(
   async function accept(result: OwnerComment) {
     if ((id.value && result.id !== id.value) || result.post_id !== post.value?.id)
       throw new Error('返回的暖评目标不匹配，请刷新。')
-    const message = `评论已受理，${whisperStates[result.status]}。`
+    const message = '暖评已发送'
     expanded.value = false
     id.value = ''
     rootId.value = ''
@@ -137,7 +195,7 @@ export function useWhisperCommentEditor(
     await page.read(async (active) => {
       if (!session.getToken()) throw new Error('请先登录再填写暖评。')
       if (!user.validated || !user.user) throw new Error('账号资料尚未确认，请稍后重试。')
-      await Promise.all([publishingPolicy.refresh(), module.refresh(false)])
+      await Promise.all([publishingPolicy.refresh(), module.refresh(false), identities.refresh()])
       if (!active()) return
       if (!module.config?.enabled) throw new Error('悄悄话尚未开放或当前不可用。')
       if (id.value) {
@@ -157,6 +215,8 @@ export function useWhisperCommentEditor(
         postId.value = own.post_id
         body.value = own.body ?? ''
         applyIdentity(own.identity_input)
+        identitySnapshot.value = own.identity_input
+        replyLabel.value = own.reply_to_label || ''
         if (
           draft &&
           own.body !== null &&
@@ -165,7 +225,8 @@ export function useWhisperCommentEditor(
           body.value = draft.body
           mode.value = draft.mode
           tags.value = draft.tags
-          if (draft.version !== undefined) record.value = { ...own, version: draft.version }
+          if (draft.version !== undefined && own.version !== draft.version)
+            notice.value = '评论状态已变化，请核对后再提交。'
         }
       }
       const parent = await callWhisper('whisperPostGet', { path: { post_id: postId.value } })
@@ -180,7 +241,10 @@ export function useWhisperCommentEditor(
       }
       if (!active()) return
       if (!id.value) {
-        const saved = readCommentIdentityPreference(user.user?.id, module.config, nickname.value)
+        if (draft && identitySnapshot.value) return
+        const saved = identities.candidates
+          ? { identity: identities.preference, notice: identities.warning }
+          : readCommentIdentityPreference(user.user?.id, module.config, nickname.value)
         identitySnapshot.value = saved.identity
         applyIdentity(saved.identity)
         identityNotice.value = saved.notice
@@ -225,8 +289,27 @@ export function useWhisperCommentEditor(
       const identity = original
         ? identityFor(original.mode, whisperTagsDraft(original), module.config, nickname.value)
         : identityFor(mode.value, tags.value, module.config, nickname.value)
+      if (identityNotice.value || choosing.value)
+        throw new Error(identityNotice.value || '请选择至少一项')
+      const text = whisperText(body.value)
+      const epoch = session.getEpoch()
+      const preview = identities.caps?.whisper.write
+        ? identities.candidates?.profile_version
+        : undefined
+      verifying.value = true
+      const enabled = await identities.ready('whisper', preview)
+      if (epoch !== session.getEpoch() || !post.value || !canSubmit.value) return
+      if (enabled) {
+        const issue = identities.issue(identity)
+        if (issue) throw new Error(issue)
+        if (record.value && identity.mode === 'semi') {
+          await identities.confirmEdit(record.value, preview)
+          if (epoch !== session.getEpoch() || !post.value || !canSubmit.value) return
+        }
+      }
       const data = {
-        body: whisperText(body.value),
+        ...(enabled ? { expected_profile_version: preview } : {}),
+        body: text,
         identity,
         expected_post_version: post.value.version,
         expected_comments_epoch: post.value.comments_epoch,
@@ -243,7 +326,7 @@ export function useWhisperCommentEditor(
             key: whisperKey(),
           },
           accept,
-          load,
+          () => load(true),
         )
       else
         await page.write(
@@ -254,14 +337,22 @@ export function useWhisperCommentEditor(
             key: whisperKey(),
           },
           accept,
-          load,
+          () => load(true),
         )
     } catch (failure) {
       error.value = failure instanceof Error ? failure.message : '请核对暖评与身份选择。'
+    } finally {
+      verifying.value = false
     }
   }
 
-  async function open(target: { postId: string; id?: string; rootId?: string; replyId?: string }) {
+  async function open(target: {
+    postId: string
+    id?: string
+    rootId?: string
+    replyId?: string
+    replyLabel?: string
+  }) {
     expanded.value = true
     if (locked.value) return
     const same =
@@ -270,6 +361,13 @@ export function useWhisperCommentEditor(
       rootId.value === (target.rootId ?? '') &&
       replyId.value === (target.replyId ?? '')
     if (same && post.value) return
+    if (mayRetarget && postId.value === target.postId && !id.value && !target.id) {
+      rootId.value = target.rootId ?? ''
+      replyId.value = target.replyId ?? ''
+      replyLabel.value = target.replyLabel ?? ''
+      await load(true)
+      return
+    }
     if (body.value.trim() && body.value !== (record.value?.body ?? '')) {
       const confirmed = await new Promise<boolean>((resolve) =>
         uni.showModal({
@@ -286,6 +384,7 @@ export function useWhisperCommentEditor(
     page.reset()
     id.value = target.id ?? ''
     postId.value = target.postId
+    replyLabel.value = target.replyLabel || ''
     rootId.value = target.rootId ?? ''
     replyId.value = target.replyId ?? ''
     await load()
@@ -316,11 +415,33 @@ export function useWhisperCommentEditor(
     replyId.value = ''
     post.value = parent
     expanded.value = true
+    if (
+      pending.operation === 'whisperCommentCreate' ||
+      pending.operation === 'whisperCommentUpdate'
+    ) {
+      const data = (
+        pending.input as import('@/types/whispers').WhisperInputs['whisperCommentCreate']
+      ).data
+      body.value = data.body
+      rootId.value = data.root_comment_id || ''
+      replyId.value = data.reply_to_comment_id || ''
+      selectIdentity(data.identity)
+    }
     page.restorePending(pending, (result) => accept(result as OwnerComment), load)
   }
   page.onRefresh(() => (expanded.value ? load(true) : Promise.resolve()))
   return {
     module,
+    openNickname,
+    resumeNickname,
+    returningNickname,
+    reopen,
+    cancel,
+    identitySnapshot,
+    selectIdentity,
+    choosing,
+    replyLabel,
+    identities,
     needsVerification,
     id,
     postId,

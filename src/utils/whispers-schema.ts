@@ -92,6 +92,13 @@ export function matchesSchema(
     if (schema.maxLength !== undefined && points.length > schema.maxLength) return false
     if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value)) return false
     if (schema.format === 'uuid' && !uuid.test(value)) return false
+    if (schema.format === 'comment-instant') {
+      const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,6})?Z$/.exec(value)
+      if (!match) return false
+      const time = Date.parse(match[1] + 'Z')
+      if (!Number.isFinite(time) || new Date(time).toISOString() !== match[1] + '.000Z')
+        return false
+    }
     if (schema.format === 'date-time') {
       const time = Date.parse(value)
       if (!Number.isFinite(time) || new Date(time).toISOString().replace('.000Z', 'Z') !== value)

@@ -25,7 +25,7 @@ export type GuideCard = {
   cover?: GuideImage | null
   author: { label: string }
   author_unverified: boolean
-  revision_pending: boolean
+  revision_pending?: boolean
   total_heat: number
 }
 export type GuideDetail = GuideCard & {
@@ -75,6 +75,8 @@ export type GuideSaveReceipt = GuideWriteReceipt & { saved_version: number }
 export type MyGuideDetail = GuideWriteReceipt & { body_blocks: GuideBlock[] }
 export type GuideDeleteReceipt = { id: string; version: number; status: 'deleted' }
 export type GuideComment = {
+  avatar_url?: string
+  tombstone?: boolean
   id: string
   root_id?: string | null
   body: string | null
@@ -87,7 +89,12 @@ export type GuideComment = {
   status?: string
 }
 export type GuideCommentInput = { body: string; reply_to_comment_id?: string }
-export type GuideCommentReceipt = { id: string; status: string; root_id?: string }
+export type GuideCommentReceipt = {
+  command_outcome?: 'not_accepted'
+  id: string
+  status: string
+  root_id?: string
+}
 export type GuidePage<T> = { items: T[]; next_cursor?: string | null }
 
 export function guideCategoryLabel(category: GuideCategory) {
@@ -182,7 +189,28 @@ export const listGuideReplies = (id: string, root: string, cursor?: string) =>
       '/replies?' +
       encodeQuery({ cursor, limit: 20 }),
   )
-export const createGuideComment = (id: string, data: GuideCommentInput, key: string) =>
-  command<GuideCommentReceipt>(comments(id), 'POST', key, data)
+export const createGuideComment = (
+  id: string,
+  data: GuideCommentInput,
+  key: string,
+  reconcile = false,
+  legacyComment = false,
+) =>
+  reconcile
+    ? request<GuideCommentReceipt>({
+        url: comments(id),
+        method: 'POST',
+        header: { 'Idempotency-Key': key, 'X-Comment-Reconcile': '1' },
+        data: { original_request: data },
+        silent: true,
+      })
+    : request<GuideCommentReceipt>({
+        url: comments(id),
+        method: 'POST',
+        header: { 'Idempotency-Key': key },
+        data,
+        silent: true,
+        legacyComment,
+      })
 export const withdrawGuideComment = (id: string, commentId: string, key: string) =>
   command<void>(comments(id) + '/' + encodeURIComponent(commentId) + '/withdraw', 'POST', key)

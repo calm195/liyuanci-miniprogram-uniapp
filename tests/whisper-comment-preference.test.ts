@@ -3,27 +3,33 @@ import { test } from 'node:test'
 import { setup, postId, commentId } from './support/whisper-pages-runtime.ts'
 import { WhisperTestError as RequestError } from './support/whispers-runtime.ts'
 
-const tags = { campus: 'wushan', gender: 'undisclosed', grade: 'first' }
+const tags = { campus: 'wushan', gender: '', grade: 'first' }
 
 test('评论身份：配置页保存到本机，按API与账号隔离，游客不能保存', async () => {
   const s = await setup('settings')
-  s.runtime.identityMode.value = 'semi'
-  s.runtime.identityTags.value = tags
-  s.runtime.saveIdentity()
+  s.runtime.identities.choose({
+    mode: 'semi',
+    tags: { campus: 'wushan', grade: 'first' },
+    dictionary_version: 4,
+  })
   assert.equal(s.preferenceStorage.size, 1)
-  assert.match(s.runtime.page.notice.value, /已保存到本机/)
+  assert.equal(s.runtime.identities.preference.mode, 'semi')
   const read = (owner = 'synthetic-owner') =>
     s.preference.readCommentIdentityPreference(owner, s.moduleConfig, s.nickname())
-  assert.deepEqual(read().identity, { mode: 'semi', tags, dictionary_version: 4 })
+  assert.deepEqual(read().identity, {
+    mode: 'semi',
+    tags: { campus: 'wushan', grade: 'first' },
+    dictionary_version: 4,
+  })
   assert.deepEqual(read('another-owner').identity, { mode: 'anonymous' })
   s.config.apiBaseUrl = 'https://another.invalid/api/v1'
   assert.deepEqual(read().identity, { mode: 'anonymous' })
   const guest = await setup('settings', {}, true)
-  guest.runtime.saveIdentity()
+  assert.throws(() => guest.runtime.identities.choose({ mode: 'anonymous' }))
   assert.equal(guest.preferenceStorage.size, 0)
 })
 
-test('评论身份：损坏、字典换版与昵称换版降为匿名并提示，不采用待审昵称', async () => {
+test('评论身份：损坏、字典换版与昵称换版保留原选择待确认，不采用待审昵称', async () => {
   const s = await setup('settings')
   const save = s.preference.saveCommentIdentityPreference
   const read = () =>
@@ -31,12 +37,12 @@ test('评论身份：损坏、字典换版与昵称换版降为匿名并提示�
   save('synthetic-owner', 'named', tags, s.moduleConfig, s.nickname())
   assert.deepEqual(read().identity, { mode: 'named', nickname_version: 3 })
   s.nickname().active.nickname_version = 7
-  assert.deepEqual(read().identity, { mode: 'anonymous' })
+  assert.deepEqual(read().identity, { mode: 'named', nickname_version: 3 })
   assert.match(read().notice, /重新确认/)
   save('synthetic-owner', 'semi', tags, s.moduleConfig, s.nickname())
   s.moduleConfig.grade_dictionary.version = 5
-  assert.deepEqual(read().identity, { mode: 'anonymous' })
-  assert.match(read().notice, /完全匿名/)
+  assert.equal(read().identity.mode, 'semi')
+  assert.match(read().notice, /重新确认/)
   for (const key of s.preferenceStorage.keys()) s.preferenceStorage.set(key, '{broken')
   assert.deepEqual(read().identity, { mode: 'anonymous' })
   assert.match(read().notice, /暂不可用/)
@@ -77,7 +83,11 @@ test('评论身份：新回复采用已保存设置，未知结果仍用原身�
   const writes = s.calls.filter((item) => item.method === 'POST')
   assert.equal(writes.length, 2)
   assert.deepEqual(writes[0], writes[1])
-  assert.deepEqual(writes[0]!.data?.identity, { mode: 'semi', tags, dictionary_version: 4 })
+  assert.deepEqual(writes[0]!.data?.identity, {
+    mode: 'semi',
+    tags: { campus: 'wushan', grade: 'first' },
+    dictionary_version: 4,
+  })
 })
 
 test('评论身份：编辑旧评论不采用新默认，旧昵称或字典换版不能静默替换', async () => {
@@ -97,7 +107,7 @@ test('评论身份：编辑旧评论不采用新默认，旧昵称或字典换�
   })
   for (const identity of [
     { mode: 'named', nickname_version: 1 },
-    { mode: 'semi', tags, dictionary_version: 1 },
+    { mode: 'semi', tags: { campus: tags.campus, grade: tags.grade }, dictionary_version: 1 },
   ]) {
     s.setComment({ ...s.comment(), identity_input: identity })
     await s.runtime.open({ postId, id: commentId })
@@ -132,4 +142,18 @@ test('评论身份：编辑中的新评论不能被共享字典刷新静默换�
   )
   assert.match(s.runtime.page.error.value, /身份已变化/)
   assert.equal(s.runtime.body.value, '合成保持原身份的草稿')
+})
+
+test('未认证账号同样只能开关本人已填资料，拒绝无资料和其他校区', async () => {
+  const s = await setup('settings')
+  s.user.user!.verification = 'unverified'
+  const store = s.runtime.identities
+  assert.throws(
+    () => store.choose({ mode: 'semi', tags: { campus: 'international' }, dictionary_version: 4 }),
+    /资料已变化/,
+  )
+  assert.throws(() => store.choose({ mode: 'semi', tags: {}, dictionary_version: 4 }), /资料已变化/)
+  assert.equal(s.preferenceStorage.size, 0)
+  store.choose({ mode: 'semi', tags: { campus: 'wushan' }, dictionary_version: 4 })
+  assert.deepEqual(store.preference.tags, { campus: 'wushan' })
 })

@@ -382,7 +382,7 @@ function saveSharedViewer(scoped: WishResult, owner: string, epoch: number) {
     application_requires_owner_verification: scoped.application_requires_owner_verification,
   }
 }
-async function load() {
+async function load(countRefresh = false) {
   const current = ++generation
   const epoch = session.getEpoch()
   const isCurrent = () => visible && current === generation && epoch === session.getEpoch()
@@ -475,7 +475,7 @@ async function load() {
     wish.value = sharedEntry.value ? publicSnapshot.value : result
     snapshotEpoch.value = epoch
     snapshotOwner.value = owner || ''
-    if (!config.useMock && projection) void recordView(targetId)
+    if (!countRefresh && !config.useMock && projection) void recordView(targetId)
     return true
   } catch (failure) {
     if (!isCurrent()) return
@@ -866,6 +866,7 @@ onShow(() => {
 })
 onHide(leave)
 onUnload(() => {
+  if (commentRecovery.drafts) delete commentRecovery.drafts[resolvedId.value || id.value]
   actionReturn = null
   leave()
 })
@@ -927,14 +928,21 @@ onPullDownRefresh(async () => {
                 }}</text
                 ><IdentityTags :tags="publicContent.author.identity_tags" /></view
             ></view>
-            <view class="wish-status-group">
+            <view
+              v-if="isOwner || currentWish.author_unverified || publicContent?.author_unverified"
+              class="wish-status-group"
+            >
               <UnverifiedBadge
                 v-if="currentWish.author_unverified || publicContent?.author_unverified"
               />
-              <text class="content-text wish-status">{{
+              <text v-if="isOwner" class="content-text wish-status">{{
                 currentWish.hidden
                   ? '运营已隐藏'
-                  : wishStateLabels[currentWish.current_state] || '未知状态'
+                  : currentWish.current_state === 'published' && currentWish.public_visible !== true
+                    ? currentWish.public_visible === false
+                      ? '暂不可见'
+                      : '状态待确认'
+                    : wishStateLabels[currentWish.current_state] || '未知状态'
               }}</text>
             </view>
           </view>
@@ -1202,6 +1210,7 @@ onPullDownRefresh(async () => {
         <WishComments
           ref="commentsSection"
           :key="currentWish.id"
+          :comment-count="publicContent?.comment_count ?? currentWish.comment_count"
           :wish-id="currentWish.id"
           :version="currentWish.version"
           :content-version="currentWish.content_version ?? publicContent?.content_version"
@@ -1212,7 +1221,7 @@ onPullDownRefresh(async () => {
           :owner="isOwner"
           :browse-only="browseOnly"
           :refresh-target="refreshInteractionTarget"
-          @refresh="load"
+          @refresh="load(true)"
         />
       </view>
       <AppNotice :message="notice" kind="info" />
@@ -1427,43 +1436,5 @@ onPullDownRefresh(async () => {
 .detail-actions button {
   margin: 0;
   flex: 1;
-}
-.wish-comment-section {
-  margin-top: 24rpx;
-}
-.wish-comment-section :deep(.wish-comments) {
-  padding: 32rpx;
-  border: 1rpx solid var(--theme-line);
-  border-radius: 32rpx;
-}
-.wish-comment-section :deep(.section-title) {
-  font-size: 32rpx;
-  font-weight: 600;
-}
-.wish-comment-section :deep(.comment-title button),
-.wish-comment-section :deep(.own-actions button) {
-  background: transparent;
-  padding: 8rpx 0;
-  min-height: 48rpx;
-  border: 0;
-  border-radius: 0;
-  font-size: 24rpx;
-  color: var(--theme-brand);
-}
-.wish-comment-section :deep(.own-comment) {
-  background: var(--theme-canvas);
-}
-.wish-comment-section :deep(.own-toggle) {
-  margin: 0;
-  padding: 12rpx 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  font-size: 24rpx;
-  color: var(--theme-brand);
-  text-align: left;
-}
-.wish-comment-section :deep(.own-toggle::after) {
-  border: 0;
 }
 </style>

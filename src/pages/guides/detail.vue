@@ -303,7 +303,6 @@ onPullDownRefresh(async () => {
         <text class="ui-meta">{{ entry.author?.label || '同学' }}</text>
         <UnverifiedBadge v-if="entry.author_unverified" />
       </view>
-      <text v-if="entry.revision_pending" class="ui-meta revision">新版本审核中</text>
       <view class="detail-document">
         <GuideBody
           :key="entry.id + '-' + entry.public_revision"
@@ -360,6 +359,7 @@ onPullDownRefresh(async () => {
         ref="comments"
         :key="entry.id"
         :guide-id="entry.id"
+        :comment-count="entry.comment_count"
         :active="visible"
         :can-comment="entry.can_comment"
         @changed="load()"

@@ -347,6 +347,7 @@ export async function setup(
       ...api,
       ...content,
       ...preference,
+      uni: { navigateTo: ({ url }: { url: string }) => routes.push(url) },
       useUserStore: () => user,
       session,
       useWhispersStore: () => module,
@@ -414,7 +415,7 @@ export async function setup(
     nickname: 'state,label,canSave,load,save,page',
     mine: 'posts,cursor,ready,load,page',
     settings:
-      'tab,state,label,canSave,comments,cursor,ready,load,switchTab,withdraw,openComment,save,page,identityMode,identityTags,identityNotice,saveIdentity',
+      'tab,state,label,canSave,comments,cursor,ready,load,switchTab,withdraw,openComment,save,page,identities',
     detail:
       'post,ownerPost,comments,cursor,commentsError,load,block,hug,hugCelebrating,edit,cancelEdit,editing,editor,page,openComment,commentEditor,unavailable',
     'comment-editor':
@@ -439,9 +440,37 @@ const lastAccepted = ref(); const editor = useWhisperCommentEditor(undefined, (r
     source =
       source.replace('const { id, page, load } = editor', `const { ${exports[name]} } = editor`) +
       '\nexport { openPublishingVerification }'
+  const auth = await loadRuntime(
+    readFileSync(new URL('../../src/stores/comment-identity.ts', import.meta.url), 'utf8'),
+    {
+      ...content,
+      ...preference,
+      defineStore,
+      session,
+      config,
+      useUserStore: () => user,
+      commentCapabilities: async () => ({
+        wish: { read: 1, write: 1, min_write: 0, reconcile: 1 },
+        whisper: { read: 1, write: 1, min_write: 0, reconcile: 1 },
+        guide: { read: 1, write: 1, min_write: 0, reconcile: 1 },
+      }),
+      commentIdentities: async () => ({
+        profile_version: 1,
+        grade_dictionary: moduleConfig.grade_dictionary,
+        profile_tags: { campus: 'wushan', grade: 'first' },
+        named: { state: 'ready', active: nickname.active },
+        semi: { state: 'ready' },
+        anonymous: { state: 'ready', label: '小鲤鱼a1bc23' },
+      }),
+    },
+  )
   const runtime = await loadRuntime(source, {
+    ...(name === 'settings' ? { useCommentIdentity: () => auth.useCommentIdentity(pinia) } : {}),
     ...platform,
-    uni: { navigateTo: ({ url }: { url: string }) => routes.push(url) },
+    uni: {
+      showModal: async () => ({ confirm: true }),
+      navigateTo: ({ url }: { url: string }) => routes.push(url),
+    },
     ...api,
     ...content,
     ...preference,

@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { myGuideStatus, type MyGuide } from '@/api/guides'
 
-defineProps<{ status: MyGuide['status'] }>()
+defineProps<{ status: MyGuide['status']; visible?: boolean }>()
 </script>
 
 <template>
-  <text class="author-status" :class="'is-' + status">{{ myGuideStatus[status] }}</text>
+  <text class="author-status" :class="'is-' + status">{{
+    status === 'published' && visible !== true
+      ? visible === false
+        ? '暂不可见'
+        : '状态待确认'
+      : myGuideStatus[status]
+  }}</text>
 </template>
 
 <style scoped>

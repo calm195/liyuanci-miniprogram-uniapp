@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useLogin, useLoginRefresh } from '@/composables/use-login'
+import CommentFeedback from '@/components/CommentFeedback.vue'
 import { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
 import { useCommentLocation, type CommentWindow } from '@/composables/use-comment-location'
 import { mergePublicComments } from '@/utils/comment-order'
@@ -59,8 +60,17 @@ const located = ref<CommentWindow<PublicComment>>()
 const commentEditor = useWhisperCommentEditor(
   () => openingVerification,
   async (result) => {
-    commentLocation.remember(result.id)
-    await load()
+    if (result.content_version > 1) {
+      commentLocation.stop()
+      commentLocation.dismiss(result.id)
+    }
+    if (
+      result.accepted_content_version === result.content_version &&
+      result.accepted_content_version
+    )
+      commentLocation.remember(result.id, result.accepted_content_version)
+    if (result.content_version > 1 || !post.value) await load()
+    else resumeLocations()
   },
   true,
 )
@@ -270,7 +280,11 @@ async function load(more = false) {
     )
       throw new Error('原帖上下文已变化，请刷新重新读取评论。')
     post.value = result
-    if (!more && !browseOnly.value) commentEditor.restoreForPost(result)
+    if (!more && !browseOnly.value) {
+      commentEditor.restoreForPost(result)
+      await commentEditor.resumeNickname?.()
+      if (!active()) return
+    }
     if (!more && !manage.value) void recordView(result.id)
     commentsError.value = ''
     try {
@@ -280,6 +294,8 @@ async function load(more = false) {
       })
       if (!active()) return
       if (
+        (list.parent_content_version !== undefined &&
+          list.parent_content_version !== result.content_version) ||
         list.items.some(
           (item) =>
             item.post_id !== result.id || item.parent_content_version !== result.content_version,
@@ -293,14 +309,7 @@ async function load(more = false) {
       commentsError.value = ''
       if (!more) {
         located.value = undefined
-        await commentLocation.locate(active, (window) => {
-          comments.value = mergePublicComments(
-            comments.value,
-            [window.root],
-            (item) => item.published_at,
-          )
-          located.value = window
-        })
+        resumeLocations()
       }
     } catch (failure) {
       if (!active()) return
@@ -320,7 +329,32 @@ async function load(more = false) {
     }
   }, more)
 }
-async function openComment(rootId = '', replyId = '', commentId = '') {
+let counts = 0
+function resumeLocations() {
+  const parent = post.value
+  if (!parent) return
+  const current = () => post.value === parent
+  void commentLocation.locate(
+    current,
+    (window, focus) => {
+      comments.value = mergePublicComments(comments.value, [window.root], (i) => i.published_at)
+      if (focus || window.authoritative || window.replies?.length)
+        located.value = { ...window, focus }
+    },
+    (id, visible) => {
+      if (!visible) comments.value = comments.value.filter((i) => i.id !== id)
+      const turn = ++counts
+      void callWhisper('whisperPostGet', { path: { post_id: parent.id } })
+        .then((fresh) => {
+          if (current() && turn === counts && fresh.content_version === parent.content_version)
+            parent.comment_count = fresh.comment_count
+        })
+        .catch(() => {})
+    },
+    () => commentEditor.expanded.value,
+  )
+}
+async function openComment(rootId = '', replyId = '', commentId = '', replyLabel = '') {
   const target = post.value?.id
   if (!target || editing.value) return
   if (!session.getToken()) {
@@ -331,7 +365,7 @@ async function openComment(rootId = '', replyId = '', commentId = '') {
     return
   }
   if (commentId || canWriteComment.value)
-    await commentEditor.open({ postId: target, rootId, replyId, id: commentId })
+    await commentEditor.open({ postId: target, rootId, replyId, id: commentId, replyLabel })
 }
 const hug = useWhisperHug(
   page,
@@ -516,11 +550,17 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           </view>
         </view>
         <text v-if="browseOnly" class="ui-copy">点击微信的「前往小程序」可继续浏览。</text>
-        <view v-else id="whisper-comments">
+        <view v-else id="whisper-comments" @touchmove="commentLocation.interrupt"
+          ><CommentFeedback
+            :items="commentLocation.feedback.value"
+            @jump="commentLocation.jump"
+            @dismiss="commentLocation.dismiss"
+          />
           <WhisperCommentPanel
             :post="post"
             :comments="comments"
             :location="located"
+            :highlighted="commentLocation.highlighted.value"
             :editor="commentEditor"
             :can-write="canWriteComment"
             :login-required="!session.getToken()"
@@ -561,7 +601,13 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           ownerPost.title || '这条悄悄话暂时无法查看'
         }}</text>
         <text class="ui-meta">{{
-          ownerPost.hidden ? '运营已隐藏' : whisperStates[ownerPost.status]
+          ownerPost.hidden
+            ? '运营已隐藏'
+            : ownerPost.status === 'published' && ownerPost.public_visible !== true
+              ? ownerPost.public_visible === false
+                ? '暂不可见'
+                : '状态待确认'
+              : whisperStates[ownerPost.status]
         }}</text>
         <text v-if="ownerPost.body" class="ui-copy whitespace-pre-wrap">{{ ownerPost.body }}</text>
         <WishImages v-if="ownerPost.images?.length" :images="ownerPost.images" private-whisper />

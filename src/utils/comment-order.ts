@@ -4,7 +4,14 @@ export function mergePublicComments<T extends { id: string }>(
   additions: T[],
   publishedAt: (item: T) => string | null | undefined,
 ): T[] {
-  const rows = new Map([...first, ...additions].map((item) => [item.id, item]))
+  const rows = new Map(first.map((item) => [item.id, item]))
+  function version(item: T | undefined) {
+    return (item as { version?: number } | undefined)?.version ?? 0
+  }
+  for (const item of additions) {
+    const prev = rows.get(item.id)
+    if (!prev || version(item) >= version(prev)) rows.set(item.id, item)
+  }
   function point(item: T) {
     const time = publishedAt(item) || ''
     const date = Date.parse(time)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 权限与目标由业务层决定，公共操作栏只展示允许的动作并通知调用方。
 const props = defineProps<{
+  nested?: boolean
   canReply?: boolean
   replyDisabled?: boolean
   canExpand?: boolean
@@ -22,70 +23,101 @@ function toggle() {
 function block() {
   if (props.canBlock && !props.blockDisabled && !props.blockLoading) emit('block')
 }
+// 次要治理操作通过微信原生菜单展开。返回时重查当前权限，不能沿用旧目标。
+function showOptions() {
+  const url = props.reportUrl
+  const actions: string[] = []
+  if (url) actions.push('举报')
+  if (props.canBlock && !props.blockDisabled && !props.blockLoading) actions.push('屏蔽发布者')
+  if (!actions.length) return
+  uni.showActionSheet({
+    itemList: actions,
+    success: ({ tapIndex }) => {
+      if (actions[tapIndex] === '举报' && url && props.reportUrl === url) uni.navigateTo({ url })
+      if (actions[tapIndex] === '屏蔽发布者') block()
+    },
+  })
+}
 </script>
 <template>
-  <view v-if="canReply || canExpand || reportUrl || canBlock" class="comment-action-bar">
-    <view v-if="reportUrl || canBlock" class="comment-moderation">
-      <navigator v-if="reportUrl" :url="reportUrl" class="comment-action">举报</navigator>
-      <button
-        v-if="canBlock"
-        class="comment-action"
-        :disabled="blockDisabled || blockLoading"
-        :loading="blockLoading"
-        @click="block"
-      >
-        屏蔽发布者
-      </button>
-    </view>
-    <view v-if="canReply || canExpand" class="comment-primary">
-      <button v-if="canReply" class="comment-action" :disabled="replyDisabled" @click="reply">
-        回复
-      </button>
-      <button
-        v-if="canExpand"
-        class="comment-action"
-        :disabled="expandDisabled"
-        :aria-expanded="!!expanded"
-        @click="toggle"
-      >
-        {{ expanded ? '收起回复' : replyCount ? `展开 ${replyCount} 条回复` : '展开回复' }}
-      </button>
-    </view>
+  <view
+    v-if="canReply || canExpand || reportUrl || canBlock"
+    class="comment-action-bar"
+    :class="{ nested }"
+  >
+    <button v-if="canReply" class="comment-action reply" :disabled="replyDisabled" @click="reply">
+      回复
+    </button>
+    <button
+      v-if="reportUrl || canBlock"
+      aria-label="更多评论操作"
+      class="comment-action options"
+      :disabled="!reportUrl && (blockDisabled || blockLoading)"
+      :loading="blockLoading"
+      @click="showOptions"
+    >
+      ···
+    </button>
+    <button
+      v-if="canExpand"
+      class="comment-action expander"
+      :disabled="expandDisabled"
+      :aria-expanded="!!expanded"
+      @click="toggle"
+    >
+      {{ expanded ? '收起回复' : replyCount ? `展开 ${replyCount} 条回复` : '展开回复' }}
+      <view class="chevron" :class="{ up: expanded }" />
+    </button>
   </view>
 </template>
 <style scoped>
 .comment-action-bar,
-.comment-moderation,
-.comment-primary {
+.comment-action {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12rpx;
-}
-.comment-action-bar {
-  justify-content: space-between;
-  width: 100%;
-}
-.comment-primary {
-  justify-content: flex-end;
-  margin-left: auto;
+  margin: 0;
+  padding: 0;
 }
 .comment-action-bar .comment-action {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
+  flex: none;
   width: auto;
-  margin: 0;
-  padding: 4rpx 0;
-  min-height: 52rpx;
+  min-width: 84rpx;
+  min-height: 76rpx;
   border: 0;
-  border-radius: 0;
   background: transparent;
+  color: var(--theme-muted);
+  font-size: 26rpx;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.comment-action-bar .reply,
+.comment-action-bar .options {
+  margin-top: -14rpx;
+}
+.nested .reply {
+  min-width: 64rpx;
+}
+.comment-action-bar .options {
+  min-width: 48rpx;
+  letter-spacing: 2rpx;
+  font-weight: 700;
+}
+.comment-action-bar .expander {
   color: var(--theme-teal);
-  font-size: 22rpx;
-  line-height: 1.5;
-  text-decoration: none;
+  gap: 16rpx;
+}
+.chevron {
+  width: 14rpx;
+  height: 14rpx;
+  margin-top: -6rpx;
+  border: solid currentColor;
+  border-width: 0 3rpx 3rpx 0;
+  transform: rotate(45deg);
+}
+.chevron.up {
+  transform: rotate(225deg);
+  margin-top: 6rpx;
 }
 .comment-action::after {
   border: 0;

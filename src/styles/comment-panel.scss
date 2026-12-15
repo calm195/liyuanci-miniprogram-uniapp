@@ -1,0 +1,62 @@
+// 评论区和正文之间使用画布色间隔。抵消 AppPage 内边距，让狭窄屏幕也能容纳楼内回复。
+.comment-panel {
+  min-width: 0;
+  margin: 18rpx -40rpx 0;
+  padding: 16rpx 32rpx 28rpx;
+  background: var(--theme-surface);
+  color: var(--theme-ink);
+}
+.ce-heading {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  min-height: 76rpx;
+  flex-wrap: wrap;
+}
+.ce-heading text,
+.ce-empty,
+.ce-meta {
+  margin-bottom: 0;
+}
+.ce-title {
+  display: flex;
+  align-items: baseline;
+  flex: none;
+  white-space: nowrap;
+  margin-right: auto;
+  font-size: 32rpx;
+  font-weight: 680;
+}
+.ce-count {
+  color: var(--theme-muted);
+  margin-left: 10rpx;
+  font-size: 28rpx;
+  font-weight: 500;
+}
+.ce-empty {
+  display: block;
+  font-size: 28rpx;
+  text-align: center;
+  padding: 48rpx 20rpx;
+  color: var(--theme-muted);
+}
+.ce-meta {
+  display: block;
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: var(--theme-muted);
+}
+.ce-write::before {
+  content: '';
+  display: inline-block;
+  background-color: currentColor;
+  width: 32rpx;
+  height: 32rpx;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.2 16.5A8 8 0 0 1 2 11C2 6.4 6.5 3 12 3s10 3.4 10 8-4.5 8-10 8c-1.4 0-2.6-.2-3.7-.5L3 21zM8 10h.1m3.9 0h.1m3.9 0h.1'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+@media (max-width: 355px) {
+  .comment-panel {
+    padding-inline: 24rpx;
+  }
+}

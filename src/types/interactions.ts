@@ -11,7 +11,15 @@ export interface FavoritePage {
   next_cursor: string | null
 }
 export interface WishComment {
+  avatar_url?: string
+  tombstone?: boolean
+  public_visible?: boolean
+  compared_profile_version?: number
+  profile_nickname_changed?: boolean
+  accepted_content_version?: number
+  identity_input?: import('./whispers').IdentityInput
   author_unverified?: boolean
+  command_outcome?: 'not_accepted'
   id: string
   wish_id: string
   version: number
@@ -28,14 +36,17 @@ export interface WishComment {
   reply_count?: number
   viewer_is_author?: boolean
   author?: { nickname?: string; display_id?: string; avatar_url?: string; is_author?: boolean }
-  identity?: { label: string; is_author: boolean }
+  identity?: { label: string; is_author: boolean; tags?: import('./whispers').Tags | null }
   allowed_actions: string[]
 }
 export interface CommentPage {
+  parent_content_version?: number
   items: WishComment[]
   next_cursor: string | null
 }
 export interface WishCommentInput {
+  identity?: import('./whispers').IdentityInput
+  expected_profile_version?: number
   body: string
   kind: 'comment' | 'author_supplement'
   expected_post_version: number

@@ -18,7 +18,7 @@ async function setup(values: Record<string, unknown> = {}) {
   const events: unknown[][] = []
   const runtime = await loadRuntime(
     pageScript(file) +
-      '\nexport { input, close, submit, cancel, characterCount, submitLocked, cancelLocked }',
+      '\nexport { keyboardChanged,keyboardHeight,input, close, submit, cancel, characterCount, submitLocked, cancelLocked }',
     {
       defineProps: () => props,
       withDefaults: (target: typeof props, defaults: Record<string, unknown>) => {
@@ -38,13 +38,16 @@ async function setup(values: Record<string, unknown> = {}) {
 let component: unknown
 async function render(props: Record<string, unknown>) {
   if (!component) {
-    const { descriptor } = parse(readFileSync(file, 'utf8'))
+    const isCustomElement = (tag: string) => ['view', 'text', 'scroll-view'].includes(tag)
+    const { descriptor } = parse(readFileSync(file, 'utf8'), {
+      templateParseOptions: { isCustomElement },
+    })
     const script = compileScript(descriptor, {
       id: 'comment-composer-test',
       inlineTemplate: true,
       templateOptions: {
         ssr: true,
-        compilerOptions: { isCustomElement: (tag) => tag === 'view' || tag === 'text' },
+        compilerOptions: { isCustomElement },
       },
     })
     const source = script.content.replace(
@@ -186,4 +189,21 @@ test('公共编辑框收起后保留输入节点，并给微信端显式隐藏�
   const expanded = await render({ ...props, expanded: true })
   assert.doesNotMatch(expanded, /comment-composer-panel-hidden/)
   assert.ok(expanded.includes(props.modelValue))
+})
+
+test('弹窗固定在键盘上方，收起后恢复安全区并保留 500/501 码点正文', async () => {
+  const { runtime, props } = await setup()
+  props.modelValue = '𠮷'.repeat(500)
+  assert.equal(runtime.submitLocked.value, false)
+  props.modelValue += '😀'
+  assert.equal(runtime.submitLocked.value, true)
+  runtime.keyboardChanged({ detail: { height: 316 } })
+  assert.equal(runtime.keyboardHeight.value, 316)
+  runtime.close()
+  assert.equal(runtime.keyboardHeight.value, 0)
+  assert.equal(runtime.characterCount.value, 501)
+  const html = await render({ ...props, expanded: true })
+  assert.match(html, /role="dialog"/)
+  assert.match(html, /comment-composer-mask/)
+  assert.match(html, /<scroll-view/)
 })

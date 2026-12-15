@@ -85,6 +85,7 @@ export function createWhisperScope() {
   async function send<K extends WhisperOperation>(
     operation: K,
     input: WhisperInputs[K],
+    reconcile = false,
   ): Promise<WhisperOutputs[K]> {
     if (!active || epoch !== session.getEpoch()) throw new Error('页面或会话已失效')
     if (busy.value || pending.value) throw new Error('请先确认上一操作结果')
@@ -94,7 +95,7 @@ export function createWhisperScope() {
     const snapshot = JSON.parse(JSON.stringify(input)) as WhisperInputs[K]
     busy.value = true
     try {
-      const result = await callWhisper(operation, snapshot)
+      const result = await callWhisper(operation, snapshot, { reconcile })
       if (!active || epoch !== session.getEpoch()) throw new Error('页面或会话已失效')
       clear()
       return result
@@ -121,14 +122,23 @@ export function createWhisperScope() {
     if (busy.value || !previous) throw new Error('没有可重试的待确认操作')
     pending.value = null
     try {
-      return await send(previous.operation, previous.input)
+      return await send(
+        previous.operation,
+        previous.input,
+        'data' in previous.input &&
+          !!previous.input.data &&
+          'expected_profile_version' in previous.input.data,
+      )
     } catch (failure) {
       // 无法通过当前认证规则查询时，第一次写入仍可能已经成功。
       if (
         active &&
         epoch === session.getEpoch() &&
         failure instanceof RequestError &&
-        failure.error_code === 'VERIFICATION_REQUIRED'
+        (failure.error_code === 'VERIFICATION_REQUIRED' ||
+          ((previous.operation === 'whisperCommentUpdate' ||
+            previous.operation === 'whisperCommentCreate') &&
+            failure.error_code !== 'NOT_ACCEPTED'))
       )
         pending.value = previous
       throw failure

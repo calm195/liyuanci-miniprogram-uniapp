@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCommentIdentity } from '@/stores/comment-identity'
 import { refreshDictionaries } from '@/features/dictionaries/load'
 import { onAppShow, onAppHide, onThemeChange } from '@dcloudio/uni-app'
 import { useUserStore } from '@/stores/user'
@@ -31,6 +32,7 @@ function resumeSession() {
   if (deletion.submitting || deletion.uncertain) return
   void useUserStore()
     .refresh(false, true)
+    .then(() => useCommentIdentity().refresh())
     .catch(() => {
       /* 请求层已展示安全错误提示，资格校验失败保持关闭。 */
     })

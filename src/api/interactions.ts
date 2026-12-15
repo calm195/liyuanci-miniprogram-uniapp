@@ -59,12 +59,19 @@ export function listWishComments(
     silent: true,
   })
 }
-export function createWishComment(id: string, input: WishCommentInput, key: string) {
+export function createWishComment(
+  id: string,
+  input: WishCommentInput,
+  key: string,
+  reconcile = false,
+  legacyComment = false,
+) {
   return request<WishComment>({
     url: `/wishes/${encodeURIComponent(id)}/comments`,
     method: 'POST',
-    data: input,
-    header: { 'Idempotency-Key': key },
+    data: reconcile ? { original_request: input } : input,
+    legacyComment,
+    header: { 'Idempotency-Key': key, ...(reconcile ? { 'X-Comment-Reconcile': '1' } : {}) },
     silent: true,
   })
 }
@@ -72,12 +79,15 @@ export function updateWishComment(
   id: string,
   input: WishCommentInput & { expected_version: number },
   key: string,
+  reconcile = false,
+  legacyComment = false,
 ) {
   return request<WishComment>({
     url: `/me/wish-comments/${encodeURIComponent(id)}`,
     method: 'PUT',
-    data: input,
-    header: { 'Idempotency-Key': key },
+    data: reconcile ? { original_request: input } : input,
+    legacyComment,
+    header: { 'Idempotency-Key': key, ...(reconcile ? { 'X-Comment-Reconcile': '1' } : {}) },
     silent: true,
   })
 }
