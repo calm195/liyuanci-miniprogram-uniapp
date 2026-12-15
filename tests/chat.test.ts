@@ -892,3 +892,18 @@ test('通知已读遇到限流不换幂等键，手动重试保留通知版本',
   assert.equal(writes(s.calls).length, 2)
   assert.deepEqual(writes(s.calls)[0], writes(s.calls)[1])
 })
+
+test('三域评论未通过通知不推测原文链接，暖评可按当前账号重读本人记录', () => {
+  const notice = { id: 'notice', version: 1, read: false }
+  for (const kind of ['wish_comment_rejected', 'guide_comment_rejected']) {
+    assert.equal(notificationDestination({ ...notice, kind }), null)
+    assert.equal(
+      notificationDestination({ ...notice, kind, target_ref: 'other-id', target_kind: 'wish' }),
+      null,
+    )
+  }
+  assert.deepEqual(notificationDestination({ ...notice, kind: 'whisper_comment_rejected' }), {
+    url: '/pages/whispers/settings?tab=comments',
+    label: '查看我的暖评',
+  })
+})

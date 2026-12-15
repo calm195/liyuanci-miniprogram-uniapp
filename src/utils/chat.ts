@@ -63,6 +63,14 @@ export function notificationConversation(notification: AppNotification): string 
 }
 
 export function notificationDestination(notification: AppNotification) {
+  if (notification.kind === 'whisper_comment_rejected')
+    return { url: '/pages/whispers/settings?tab=comments', label: '查看我的暖评' }
+  // 无目标的审核通知仅供本人阅读，不将其他字段解释为公开文章链接。
+  if (
+    notification.kind === 'wish_comment_rejected' ||
+    notification.kind === 'guide_comment_rejected'
+  )
+    return null
   const ref = encodeURIComponent(notification.target_ref || '')
   const conversation = notificationConversation(notification)
   if (conversation) {

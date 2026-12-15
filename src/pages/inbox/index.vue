@@ -371,7 +371,13 @@ useLoginRefresh(() => load())
             <text class="ui-copy" aria-hidden="true">→</text>
           </button>
         </view>
-        <text v-if="!notificationDestination(notification)" class="ui-meta"
+        <text
+          v-if="
+            !notificationDestination(notification) &&
+            notification.kind !== 'wish_comment_rejected' &&
+            notification.kind !== 'guide_comment_rejected'
+          "
+          class="ui-meta"
           >关联内容暂不可打开。</text
         >
         <button
