@@ -9,7 +9,7 @@ import { loadRuntime, pageScript } from './support/page-runtime.ts'
 async function setup() {
   const page = await loadRuntime(
     pageScript(new URL('../src/components/EditorHashtagPreview.vue', import.meta.url)) +
-      '\nexport { fieldInput, topicInput, cancel, finish, edit, fields, native, cursor, focused, composing, endComposition, editExisting, remove, selected, keydown }',
+      '\nexport { fieldInput, topicInput, cancel, finish, edit, fields, native, cursor, topicFocused, composing, endComposition, blurField, begin, remove, selected }',
     {
       ...editor,
       topicCharacters,
@@ -21,7 +21,7 @@ async function setup() {
   return page
 }
 const input = (value: string, cursor = value.length) => ({ detail: { value, cursor } })
-test('在中文正文中间输入井号，活动标签就地打字；结束后回到原光标，保留标点和换行', async () => {
+test('正文输入井号保持原控件，保存时保留话题、标点、空格和换行', async () => {
   const p = await setup()
   assert.deepEqual(editor.insertedSpan('前草案后', '前#草案后', 4), {
     from: 1,
@@ -30,70 +30,83 @@ test('在中文正文中间输入井号，活动标签就地打字；结束后�
   })
   p.fieldInput('body', input('前＃后', 2))
   await nextTick()
-  assert.equal(p.native.body, '前后')
-  assert.equal(p.focused.value, 'topic')
-  p.topicInput(input('自习'))
-  assert.equal(p.edit.value.value, '自习')
-  assert.deepEqual(p.selected.value.topics, [])
-  p.topicInput(input('自习。'))
-  await nextTick()
-  assert.deepEqual(p.selected.value.topics, ['＃自习'])
-  assert.equal(p.fields.body, '前。后')
-  assert.equal(p.cursor.body, 2)
-  assert.equal(p.focused.value, 'body')
-  p.fieldInput('body', input('前。#后', 3))
-  p.topicInput(input('复习'))
-  p.finish(true, true)
-  assert.equal(p.fields.body, '前。\n后')
-})
-test('中文合成结束前保持原焦点，连续中英文井号、粘贴、去重、改名、取消与独立删除', async () => {
-  const p = await setup()
-  p.composing.add('title')
-  p.fieldInput('title', input('题＃'))
+  assert.equal(p.native.body, '前＃后')
+  assert.equal(p.cursor.body, -1)
   assert.equal(p.edit.value, null)
-  p.endComposition('title', input('题＃'))
-  p.composing.add('topic')
-  p.topicInput(input('中。'))
-  assert.equal(p.edit.value.value, '中。')
-  p.endComposition('topic', input('中文#'))
+  assert.equal(p.topicFocused.value, false)
+  p.fieldInput('body', input('前＃自习。后', 5))
+  p.fieldInput('body', input('前＃自习。后\n#复习  #读书'))
+  assert.equal(p.finish(), true)
+  await nextTick()
+  assert.equal(p.fields.body, '前＃自习。后\n#复习  #读书')
+  assert.equal(p.native.body, p.fields.body)
+  assert.deepEqual(p.selected.value.topics, ['＃自习', '#复习', '#读书'])
+})
+test('标题失焦时保留孤立井号，正文中文候选上屏后才登记话题', async () => {
+  const p = await setup()
+  p.fieldInput('title', input('题＃'))
+  p.blurField('title')
+  await nextTick()
+  assert.equal(p.native.title, '题＃')
+  assert.equal(p.fields.title, '题＃')
+  assert.deepEqual(p.selected.value.topics, [])
+  p.fieldInput('body', input('前 # 后', 3))
+  p.composing.add('body')
+  p.fieldInput('body', input('前 #zhong 后', 8))
+  assert.equal(p.finish(), false)
+  assert.deepEqual(p.selected.value.topics, [])
+  p.endComposition('body', input('前 #中文 后', 5))
+  assert.equal(p.finish(), true)
+  assert.deepEqual(p.selected.value.topics, ['#中文'])
+  assert.equal(p.native.body, '前 #中文 后')
+})
+test('标题话题仍独立，正文删除保留其他来源，编辑话题时不改写正文原文', async () => {
+  const p = await setup()
+  p.fieldInput('title', input('题＃'))
+  p.fieldInput('title', input('题＃中文'))
+  p.fieldInput('title', input('题＃中文#'))
+  await nextTick()
   assert.deepEqual(p.selected.value.topics, ['＃中文'])
-  assert.equal(p.edit.value.mark, '#')
-  p.topicInput(input('AI '))
-  const pasted = '前#ＡＩ、#复习#自习后'
-  p.fieldInput('body', input(pasted, pasted.length - 1))
+  p.fieldInput('title', input('题#AI '))
+  assert.equal(p.fields.title, '题')
+  const pasted = '前#ＡＩ、#复习#自习 后'
+  p.fieldInput('body', input(pasted))
   assert.deepEqual(p.selected.value, {
     topics: ['＃中文', '#AI', '#复习', '#自习'],
     titleTopics: ['＃中文', '#AI'],
   })
-  p.editExisting('＃中文')
+  p.begin('＃中文', '＃中文')
   p.topicInput(input('改名'))
   p.cancel()
   assert.equal(p.selected.value.topics[0], '＃中文')
-  p.editExisting('#AI')
-  p.topicInput(input('复习 '))
-  assert.deepEqual(p.selected.value.titleTopics, ['＃中文', '#复习'])
+  p.begin('#复习', '#复习')
+  p.topicInput(input('读书 '))
+  assert.equal(p.fields.body, pasted)
+  p.fieldInput('body', input('前#自习 后'))
+  assert.deepEqual(p.selected.value.topics, ['＃中文', '#AI', '#读书', '#自习'])
   p.remove('＃中文')
-  assert.equal(p.fields.title, '题')
-  assert.deepEqual(p.selected.value.titleTopics, ['#复习'])
+  assert.deepEqual(p.selected.value.titleTopics, ['#AI'])
 })
-test('按原文码点限长；超长回到原文，空井号可以取消，明确空数组不重新抽取', async () => {
+test('点击添加可以直接登记话题，正文按文字保留并以码点识别合法话题', async () => {
   const p = await setup()
+  p.begin('#')
+  await nextTick()
+  assert.equal(p.topicFocused.value, true)
+  p.topicInput(input('校园'))
+  p.finish()
+  assert.deepEqual(p.selected.value.topics, ['#校园'])
+  assert.equal(p.fields.body, '前后')
   const name = '𠮷'.repeat(20)
-  p.fieldInput('body', input('前#后', 2))
-  p.topicInput(input(name))
-  p.finish()
-  assert.deepEqual(p.selected.value.topics, ['#' + name])
-  p.fieldInput('body', input('前#后', 2))
-  p.topicInput(input(name + '超'))
-  p.finish()
-  assert.equal(p.fields.body, '前#' + name + '超后')
-  p.fieldInput('title', input('题＃'))
-  p.keydown({ key: 'Backspace' })
-  assert.equal(p.edit.value, null)
-  assert.equal(p.fields.title, '题')
+  p.fieldInput('body', input('前#' + name + ' 后'))
+  assert.deepEqual(p.selected.value.topics, ['#校园', '#' + name])
+  p.fieldInput('body', input('前#' + name + '超 后'))
+  assert.deepEqual(p.selected.value.topics, ['#校园'])
+  assert.equal(p.fields.body, '前#' + name + '超 后')
+})
+test('旧话题可以从正文恢复，明确空数组保留原文', () => {
   assert.deepEqual(editor.editableArticle('旧题 #题', '旧文 #文'), {
     title: '旧题',
-    body: '旧文',
+    body: '旧文 #文',
     topics: ['#题', '#文'],
     title_topics: ['#题'],
   })
@@ -104,7 +117,7 @@ test('按原文码点限长；超长回到原文，空井号可以取消，明�
     title_topics: [],
   })
 })
-test('三个编辑入口提交同一组件的干净文本和独立话题；故事继承标签只读', () => {
+test('三个编辑入口提交同一组件的正文和独立话题；故事继承标签只读', () => {
   for (const file of [
     'components/WishPond.vue',
     'components/WhisperPostEditor.vue',

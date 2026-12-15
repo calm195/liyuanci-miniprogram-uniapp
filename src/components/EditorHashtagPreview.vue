@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { changeTopic, insertedSpan, parseTopicInsertion } from '@/utils/topic-editor'
-import type { TopicField } from '@/utils/topic-editor'
+import {
+  changeBodyTopics,
+  changeTopic,
+  insertedSpan,
+  parseTopicInsertion,
+} from '@/utils/topic-editor'
+import type { TopicField, TopicSelection } from '@/utils/topic-editor'
 import { topicCharacters } from '@/utils/topic-characters'
 
-const pastedTopicGap = new RegExp(
-  `^[ \\t\\u3000、]+(?=[#＃]${topicCharacters}{1,20}(?!${topicCharacters}))`,
-  'u',
-)
 const topicNamePrefix = new RegExp(`^${topicCharacters}*`, 'u')
 const markedTopicPrefix = new RegExp(`^([#＃]*)(${topicCharacters}*)`, 'u')
 
@@ -36,8 +37,6 @@ type Edit = {
   mark: string
   value: string
   original?: string
-  field?: TopicField
-  at: number
   serial: number
 }
 type NativeInput = {
@@ -49,10 +48,20 @@ type NativeInput = {
   key?: string
 }
 const fields = reactive({ title: props.title ?? '', body: props.body })
+const visible = { ...fields }
 const native = reactive({ ...fields })
 const cursor = reactive({ title: -1, body: -1 })
 const fieldRevision = { title: 0, body: 0 }
-const focused = ref<TopicField | 'topic' | null>(null)
+const topicFocused = ref(false)
+const inline = reactive<Partial<Record<TopicField, { from: number; end: number }>>>({})
+const inlineHint = computed(() =>
+  (['title', 'body'] as const).some((field) => {
+    const span = inline[field]
+    return span && Array.from(visible[field].slice(span.from + 1, span.end)).length > 20
+  })
+    ? '话题名称最多 20 个字符，可继续修改。'
+    : '',
+)
 const composing = new Set<TopicField | 'topic'>()
 const edit = ref<Edit | null>(null)
 const hint = ref('')
@@ -73,7 +82,8 @@ for (const field of ['title', 'body'] as const) {
     () => props[field],
     (value) => {
       if (fields[field] === (value ?? '')) return
-      fields[field] = native[field] = value ?? ''
+      delete inline[field]
+      fields[field] = visible[field] = native[field] = value ?? ''
       fieldRevision[field]++
     },
   )
@@ -87,136 +97,127 @@ const rows = computed(() => {
   if (active && !active.original) rows.push({ key: 'draft-' + active.serial, word: '' })
   return rows
 })
-function selectTopic(old: string | undefined, word: string | undefined, field?: TopicField) {
-  const result = changeTopic(selected.value, old, word, field)
+function updateSelection(result: TopicSelection) {
+  if (selected.value === result) return
   selected.value = result
   emit('update:topics', result.topics)
   emit('update:titleTopics', result.titleTopics)
 }
-function setField(field: TopicField, value: string, at: number, raw?: string) {
+function selectTopic(old: string | undefined, word: string | undefined, field?: TopicField) {
+  updateSelection(changeTopic(selected.value, old, word, field))
+}
+function setField(field: TopicField, value: string, display: string, raw: string, at: number) {
   fields[field] = value
+  visible[field] = display
   if (field === 'title') emit('update:title', value)
   else emit('update:body', value)
-  cursor[field] = at
   const revision = ++fieldRevision[field]
-  // textarea 的原生输入不会采用事件返回值。先同步原生文本，再发出清理后的值。
-  if (raw !== undefined && raw !== value) {
-    native[field] = raw
+  native[field] = raw
+  // textarea 不采用事件返回值。只有确认话题需要改写原生文本和光标。
+  if (raw !== display) {
+    cursor[field] = -1
     void nextTick(() => {
-      if (fieldRevision[field] === revision) native[field] = fields[field]
+      if (fieldRevision[field] !== revision) return
+      native[field] = display
+      cursor[field] = at
     })
-  } else native[field] = value
+  }
 }
-function refocus(target: TopicField | 'topic', at = -1) {
-  const sequence = serial
-  focused.value = null
-  if (target !== 'topic') cursor[target] = at
-  void nextTick(() => {
-    if (serial === sequence && (target !== 'topic' || edit.value)) focused.value = target
-  })
-}
-function begin(word: string, field?: TopicField, at = 0, original?: string) {
-  if (props.disabled) return
-  edit.value = { mark: word[0]!, value: word.slice(1), field, at, original, serial: ++serial }
+function begin(word: string, original?: string) {
+  if (props.disabled || !finish()) return
+  const current = ++serial
+  edit.value = { mark: word[0]!, value: word.slice(1), original, serial: current }
   emit('editing-change', true)
   hint.value = ''
-  refocus('topic')
-}
-function apply(
-  field: TopicField,
-  prefix: string,
-  inserted: string,
-  suffix: string,
-  complete: boolean,
-  raw?: string,
-  restore = true,
-) {
-  const { clean, words, pending } = parseTopicInsertion(inserted, complete)
-  words.forEach((word) => selectTopic(undefined, word, field))
-  const at = prefix.length + clean.length
-  setField(field, prefix + clean + suffix, at, raw)
-  if (pending) begin(pending, field, at)
-  else if (restore) refocus(field, at)
+  topicFocused.value = false
+  void nextTick(() => {
+    if (edit.value?.serial === current) topicFocused.value = true
+  })
 }
 const valueOf = (event: NativeInput) => event.detail?.value ?? event.target?.value ?? ''
 const isComposing = (event: NativeInput) => event.isComposing || event.detail?.isComposing
 const isPaste = (event: NativeInput) =>
   (event.inputType ?? event.detail?.inputType) === 'insertFromPaste'
-function fieldInput(field: TopicField, rawEvent: unknown) {
+function fieldInput(field: TopicField, rawEvent: unknown, fromComposition = false) {
   const event = rawEvent as NativeInput
   if (props.disabled || composing.has(field) || isComposing(event)) return
   const raw = valueOf(event)
-  if (raw === fields[field]) return
-  const { from, end, inserted } = insertedSpan(fields[field], raw, event.detail?.cursor)
-  if (!/[#＃]/u.test(inserted)) {
-    setField(field, raw, event.detail?.cursor ?? raw.length)
+  const previous = visible[field]
+  if (raw === previous) return
+  if (field === 'body') {
+    updateSelection(changeBodyTopics(selected.value, previous, raw))
+    setField(field, raw, raw, raw, -1)
     return
   }
-  finish()
-  // 微信 input 没有 paste 类型时，一次收到带井号的整段文本也当作粘贴完成。
-  apply(
-    field,
-    raw.slice(0, from),
-    inserted,
-    raw.slice(end),
-    isPaste(event) || inserted.length > 1,
-    raw,
-  )
+  let { from, end } = insertedSpan(previous, raw, event.detail?.cursor)
+  let value = raw
+  const span = inline[field]
+  if (span) {
+    const delta = raw.length - previous.length
+    if (end - delta < span.from || from > span.end) {
+      // 光标移到旧话题之外再输入时，先处理旧话题，再识别本次输入。
+      const start = span.from + (from < span.from ? delta : 0)
+      const stop = start + span.end - span.from
+      const { clean, words } = parseTopicInsertion(raw.slice(start, stop), true)
+      words.forEach((word) => selectTopic(undefined, word, field))
+      value = raw.slice(0, start) + clean + raw.slice(stop)
+      if (stop <= from) {
+        const removed = stop - start - clean.length
+        from -= removed
+        end -= removed
+      }
+    } else {
+      from = Math.min(from, span.from)
+      end = Math.max(end, span.end + delta)
+    }
+  }
+  const inserted = value.slice(from, end)
+  // 微信可能省略粘贴事件类型。中文候选上屏后仍允许继续输入话题。
+  const pasted = isPaste(event) || (!span && !fromComposition && inserted.length > 1)
+  const { clean, words, pending } = parseTopicInsertion(inserted, pasted, !!span && !pasted)
+  words.forEach((word) => selectTopic(undefined, word, field))
+  const prefix = value.slice(0, from) + clean
+  const suffix = value.slice(end)
+  if (pending) inline[field] = { from: prefix.length, end: prefix.length + pending.length }
+  else delete inline[field]
+  setField(field, prefix + suffix, prefix + pending + suffix, raw, prefix.length + pending.length)
 }
-function complete(name: string, tail = '', restore = false, pasted = false) {
+function finishInline(field: TopicField) {
+  const span = inline[field]
+  if (!span || composing.has(field)) return
+  delete inline[field]
+  const raw = visible[field]
+  const { clean, words } = parseTopicInsertion(raw.slice(span.from, span.end), true)
+  words.forEach((word) => selectTopic(undefined, word, field))
+  const value = raw.slice(0, span.from) + clean + raw.slice(span.end)
+  setField(field, value, value, raw, span.from + clean.length)
+}
+function complete(name: string) {
   const current = edit.value
   if (!current) return
   edit.value = null
+  topicFocused.value = false
   composing.delete('topic')
   emit('editing-change', false)
-  serial++
-  let literal = ''
   if (Array.from(name).length > 20) {
-    if (current.field) literal = current.mark + name
-    hint.value = current.field
-      ? '话题超过 20 个字符，已保留为普通文字。'
-      : '名称超过 20 个字符，已保留原话题。'
-  } else if (name) {
-    selectTopic(current.original, current.mark + name, current.field)
+    hint.value = current.original ? '名称超过 20 个字符，已保留原话题。' : '名称超过 20 个字符。'
+  } else {
+    if (name) selectTopic(current.original, current.mark + name)
     hint.value = ''
-    tail = pasted ? tail.replace(pastedTopicGap, '') : tail.replace(/^[ \t\u3000、]/u, '')
-  }
-  if (current.field) {
-    const field = current.field
-    const original = fields[field]
-    const prefix = original.slice(0, current.at) + literal
-    apply(
-      field,
-      prefix,
-      field === 'title' ? tail.replace(/[\r\n]/gu, '') : tail,
-      original.slice(current.at),
-      pasted,
-      undefined,
-      restore,
-    )
   }
 }
-function finish(restore = false, newline = false) {
+function finish() {
   if (composing.size) return false
-  const current = edit.value
-  if (!current) return true
-  const name = topicNamePrefix.exec(current.value)![0]
-  complete(
-    name,
-    current.value.slice(name.length) + (newline && current.field === 'body' ? '\n' : ''),
-    restore,
-  )
+  finishInline('title')
+  if (edit.value) complete(topicNamePrefix.exec(edit.value.value)![0])
   return true
 }
 function cancel() {
-  const current = edit.value
-  if (!current) return
   edit.value = null
+  topicFocused.value = false
   composing.delete('topic')
-  serial++
   emit('editing-change', false)
   hint.value = ''
-  if (current.field) refocus(current.field, current.at)
 }
 function matchesEdit(event: NativeInput) {
   const id = event.currentTarget?.dataset?.serial
@@ -226,7 +227,6 @@ function topicInput(rawEvent: unknown) {
   const event = rawEvent as NativeInput
   const current = edit.value
   if (!current || !matchesEdit(event) || props.disabled) return
-  const old = current.value
   const raw = valueOf(event)
   current.value = raw
   if (isComposing(event) || composing.has('topic')) return
@@ -236,8 +236,7 @@ function topicInput(rawEvent: unknown) {
   if (marks) current.mark = marks.slice(-1)
   current.value = name
   const tail = raw.slice(match[0].length)
-  const pasted = isPaste(event) || (raw.length - old.length > 1 && /[#＃]/u.test(raw))
-  if (tail || pasted) complete(name, tail, true, pasted)
+  if (tail) complete(name)
   else hint.value = Array.from(name).length > 20 ? '话题名称最多 20 个字符，可继续修改。' : ''
 }
 function endComposition(target: TopicField | 'topic', rawEvent: unknown) {
@@ -247,7 +246,19 @@ function endComposition(target: TopicField | 'topic', rawEvent: unknown) {
     const wasBlurred = edit.value?.serial === blurredSerial
     topicInput(event)
     if (wasBlurred) finish()
-  } else fieldInput(target, event)
+  } else {
+    fieldInput(target, event, true)
+    if (blurredFields.delete(target)) finishInline(target)
+  }
+}
+const blurredFields = new Set<TopicField>()
+function blurField(field: TopicField) {
+  if (composing.has(field)) blurredFields.add(field)
+  else finishInline(field)
+}
+function startComposition(field: TopicField) {
+  blurredFields.delete(field)
+  composing.add(field)
 }
 function blurTopic(rawEvent: unknown) {
   const event = rawEvent as NativeInput
@@ -258,10 +269,6 @@ function blurTopic(rawEvent: unknown) {
   globalThis.setTimeout(() => {
     if (current && edit.value === current) finish()
   }, 80)
-}
-function editExisting(word: string) {
-  if (!finish()) return
-  begin(word, undefined, 0, word)
 }
 function remove(word: string) {
   if (props.disabled || !finish()) return
@@ -282,16 +289,17 @@ defineExpose({ finish })
         :id="idPrefix + '-title'"
         :value="native.title"
         class="ui-input"
-        :focus="focused === 'title'"
         :cursor="cursor.title"
         :maxlength="-1"
         :disabled="disabled"
         :placeholder="titlePlaceholder"
         placeholder-class="field-placeholder"
         :ignore-composition-event="false"
-        @compositionstart="composing.add('title')"
+        @compositionstart="startComposition('title')"
         @compositionend="endComposition('title', $event)"
         @input="fieldInput('title', $event)"
+        @blur="blurField('title')"
+        @confirm="finishInline('title')"
       />
       <text class="editor-count">{{ Array.from(fields.title).length }} / 40</text>
     </template>
@@ -302,20 +310,24 @@ defineExpose({ finish })
       :value="native.body"
       class="ui-textarea"
       :cursor="cursor.body"
-      :focus="focused === 'body'"
       :maxlength="-1"
       :disabled="disabled"
       :placeholder="bodyPlaceholder"
       placeholder-class="field-placeholder"
       :ignore-composition-event="false"
-      @compositionstart="composing.add('body')"
+      @compositionstart="startComposition('body')"
       @compositionend="endComposition('body', $event)"
       @input="fieldInput('body', $event)"
     />
     <text v-if="bodyLimit" class="editor-count"
       >{{ Array.from(fields.body).length }} / {{ bodyLimit }}</text
     >
-    <text class="topic-caption">话题</text>
+    <view class="topic-heading">
+      <text class="topic-caption">话题</text>
+      <button v-if="!edit" class="topic-name topic-add" :disabled="disabled" @tap="begin('#')">
+        # 添加话题
+      </button>
+    </view>
     <view v-if="rows.length" class="topic-list">
       <template v-for="row in rows" :key="row.key">
         <view v-if="row.word" class="topic-item">
@@ -323,7 +335,7 @@ defineExpose({ finish })
             class="topic-name"
             :aria-label="'修改话题 ' + row.word"
             :disabled="disabled"
-            @tap="editExisting(row.word)"
+            @tap="begin(row.word, row.word)"
           >
             <text class="topic-label">{{ row.word }}</text>
           </button>
@@ -343,7 +355,7 @@ defineExpose({ finish })
             class="topic-input"
             :aria-label="edit.original ? '修改话题名称' : '输入话题名称'"
             :value="edit.value"
-            :focus="focused === 'topic'"
+            :focus="topicFocused"
             :selection-start="edit.original ? 0 : -1"
             :selection-end="edit.original ? edit.original.length - 1 : -1"
             :disabled="disabled"
@@ -354,16 +366,11 @@ defineExpose({ finish })
             @compositionstart="composing.add('topic')"
             @compositionend="endComposition('topic', $event)"
             @input="topicInput"
-            @confirm="finish(true, true)"
+            @confirm="finish()"
             @blur="blurTopic"
             @keydown="keydown"
           />
-          <button
-            class="topic-name"
-            :disabled="disabled"
-            aria-label="确认话题名称"
-            @tap="finish(true)"
-          >
+          <button class="topic-name" :disabled="disabled" aria-label="确认话题名称" @tap="finish()">
             完成
           </button>
           <button class="topic-remove" :disabled="disabled" aria-label="取消编辑话题" @tap="cancel">
@@ -372,8 +379,7 @@ defineExpose({ finish })
         </view>
       </template>
     </view>
-    <text v-else class="topic-hint">输入 # 加话题名称</text>
-    <text v-if="hint" class="topic-hint" role="status">{{ hint }}</text>
+    <text v-if="inlineHint || hint" class="topic-hint" role="status">{{ inlineHint || hint }}</text>
     <view v-if="inheritedTopics?.length" class="inherited-topics"
       ><text class="topic-caption">来自心愿标题</text
       ><text v-for="word in inheritedTopics" :key="word" class="inherited-word">{{
@@ -402,6 +408,12 @@ defineExpose({ finish })
 }
 .editor-count {
   align-self: flex-end;
+}
+.topic-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 .topic-caption {
   font-size: 26rpx;
@@ -450,6 +462,9 @@ defineExpose({ finish })
   font-size: 26rpx;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.topic-add {
+  color: var(--theme-teal);
 }
 .topic-name::after,
 .topic-remove::after {

@@ -69,13 +69,12 @@ export function articleTopics(
       (word) => typeof word === 'string' && /^[#＃]/u.test(word) && hashtagKey(word.slice(1)),
     ),
   )
-  // 旧包改稿可能同时传来内嵌词和已保存话题；仅清理属于本版本话题的词。
+  // 标题继续按话题投影排版，正文保留作者的井号、名称和原有换行。
   const keys = new Set(tags.map((tag) => hashtagKey(tag.name)))
   const inheritedKeys = inherited && new Set(inherited.map((topic) => hashtagKey(topic.slice(1))))
-  const ownKeys = inherited ? new Set(raw.map((topic) => hashtagKey(topic.slice(1)))) : keys
   return {
     title: articleText(title, inheritedKeys ?? keys),
-    body: articleText(body, ownKeys),
+    body,
     tags,
   }
 }

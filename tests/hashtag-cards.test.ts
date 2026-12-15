@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { compile, isVNode, proxyRefs, reactive, ref, type VNode } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 import { articleTopics, distinctHashtags } from '../src/utils/hashtags.ts'
+import { campuses, genders } from '../src/types/wish.ts'
 import { publicWishBody, ownWishBody, wishContentNotice } from '../src/utils/wish.ts'
 import { loadRuntime, pageScript } from './support/page-runtime.ts'
 
@@ -48,7 +49,7 @@ test('广场卡片从完整公开投影提取话题，首页、我的心愿、�
     preview.topics.value.map((tag: { text: string }) => tag.text),
     ['#AI', '#阅读', '#自习'],
   )
-  assert.equal(preview.displayedBody.value, '周末读书。')
+  assert.equal(preview.displayedBody.value, post.body)
   wish.topicFeed = false
   assert.deepEqual(preview.topics.value, [])
   assert.equal(preview.displayedBody.value, post.body)
@@ -61,11 +62,11 @@ test('广场卡片从完整公开投影提取话题，首页、我的心愿、�
   assert.deepEqual(feed.topics.value, distinctHashtags(post.title, post.body))
   const whisper = reactive({ content: post, preview: true, feed: true })
   const text = await withProps('WhisperContent', whisper, 'displayedBody')
-  assert.equal(text.displayedBody.value, '周末读书。')
+  assert.equal(text.displayedBody.value, post.body)
   whisper.feed = false
   assert.equal(text.displayedBody.value, post.body)
   whisper.preview = false
-  assert.equal(text.displayedBody.value, '周末读书。')
+  assert.equal(text.displayedBody.value, post.body)
 
   const story = reactive({
     content: post,
@@ -76,14 +77,68 @@ test('广场卡片从完整公开投影提取话题，首页、我的心愿、�
   })
   const wall = await withProps('PublicContent', story, 'displayedBody, topics')
   assert.deepEqual(wall.topics.value, feed.topics.value)
-  assert.equal(wall.displayedBody.value, '周末读书。')
+  assert.equal(wall.displayedBody.value, post.body)
   story.readOnly = true
   assert.deepEqual(wall.topics.value, [])
-  assert.equal(wall.displayedBody.value, '周末读书。')
+  assert.equal(wall.displayedBody.value, post.body)
   story.readOnly = false
   story.compact = false
   assert.deepEqual(wall.topics.value, [])
-  assert.equal(wall.displayedBody.value, '周末读书。')
+  assert.equal(wall.displayedBody.value, post.body)
+})
+
+test('悄悄话列表仅显示一行身份，保留帖主标记并在没有标签时显示署名', async () => {
+  const whisper = reactive({
+    content: {
+      ...post,
+      viewer_is_author: true,
+      identity: {
+        label: '大学城大四男生',
+        tags: { campus: 'university_town', grade: '4', gender: 'male' },
+      },
+    },
+    preview: true,
+    feed: true,
+  })
+  const tagProps = reactive({
+    byline: true,
+    get tags() {
+      return whisper.content.identity.tags
+    },
+    get bylineFallback() {
+      return whisper.content.identity.label
+    },
+  })
+  const tags = await withProps('IdentityTags', tagProps, 'labels', {
+    defineOptions: () => {},
+    useUserStore: () => ({ user: { grade_options: [{ code: '4', label: '大四' }] } }),
+    useWhispersStore: () => ({}),
+    campuses,
+    genders,
+  })
+  const compiled = (name: string): ((context: object, cache: unknown[]) => unknown) =>
+    compile(parse(readFileSync(component(name), 'utf8')).descriptor.template!.content, {
+      isCustomElement: () => true,
+    })
+  const identityView = compiled('IdentityTags')
+  const contentView = compiled('WhisperContent')
+  const content = await withProps('WhisperContent', whisper, 'article, displayedBody')
+  function bylines(node: unknown): string[] {
+    if (!isVNode(node)) return []
+    if (node.type === 'IdentityTags')
+      return bylines(identityView(proxyRefs({ ...tagProps, ...tags }), []))
+    if (['identity-byline', 'whisper-byline'].includes(node.props?.class))
+      return [String(node.children).trim()]
+    return Array.isArray(node.children) ? node.children.flatMap(bylines) : []
+  }
+  const render = () => bylines(contentView(proxyRefs({ ...whisper, ...content }), []))
+  assert.deepEqual(render(), ['帖主', '大学城 · 大四 · 男'])
+  whisper.content.viewer_is_author = false
+  assert.deepEqual(render(), ['大学城 · 大四 · 男'])
+  whisper.content.identity = { label: '小鲤鱼ABC123', tags: { campus: '', grade: '', gender: '' } }
+  assert.deepEqual(render(), ['小鲤鱼ABC123'])
+  whisper.content.identity.label = '自定义昵称'
+  assert.deepEqual(render(), ['自定义昵称'])
 })
 
 test('实际话题按钮按本卡展开，点按钮阻止冒泡并保留来源和已读范围', async () => {

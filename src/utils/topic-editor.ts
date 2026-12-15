@@ -1,4 +1,4 @@
-import { articleTopics, hashtagKey } from './hashtags.ts'
+import { articleTopics, distinctHashtags, hashtagKey } from './hashtags.ts'
 import { topicCharacters } from './topic-characters.ts'
 
 const topicInsertion = new RegExp(`[#＃](${topicCharacters}*)`, 'gu')
@@ -57,6 +57,25 @@ export function changeTopic(
   return { topics, titleTopics: topics.filter((t) => titleKeys.has(keyOf(t))) }
 }
 
+// 正文话题的增删跟随原文，仍保留标题来源和仅通过话题入口添加的其他标签。
+export function changeBodyTopics(selection: TopicSelection, previous: string, body: string) {
+  if (!/[#＃]/u.test(previous) && !/[#＃]/u.test(body)) return selection
+  const before = new Set(distinctHashtags(previous).map(({ name }) => hashtagKey(name)))
+  const after = new Map(distinctHashtags(body).map(({ text, name }) => [hashtagKey(name), text]))
+  const titleKeys = new Set(selection.titleTopics.map(keyOf))
+  let result = selection
+  for (const word of selection.topics) {
+    const key = keyOf(word)
+    if (before.has(key) && !after.has(key) && !titleKeys.has(key)) {
+      result = changeTopic(result, word, undefined)
+    }
+  }
+  for (const [key, word] of after) {
+    if (!before.has(key)) result = changeTopic(result, undefined, word, 'body')
+  }
+  return result
+}
+
 // cursor 由原生控件提供，避免相同前后缀或选区替换时把光标后面的旧字吞入话题。
 export function insertedSpan(previous: string, value: string, cursor?: number) {
   let from = 0
@@ -76,7 +95,7 @@ export function insertedSpan(previous: string, value: string, cursor?: number) {
   return { from, end, inserted: value.slice(from, end) }
 }
 
-export function parseTopicInsertion(text: string, finishLast: boolean) {
+export function parseTopicInsertion(text: string, finishLast: boolean, inline = false) {
   const words: string[] = []
   let pending = ''
   let clean = ''
@@ -92,7 +111,8 @@ export function parseTopicInsertion(text: string, finishLast: boolean) {
     else if (valid) words.push(raw)
     else clean += raw
     previousTag = valid
-    last = end
+    // 行内输入时吃掉确认话题的单个空格或顿号，保留标点和换行。
+    last = end + (inline && valid && /^[ \t\u3000、]/u.test(text.slice(end)) ? 1 : 0)
   }
   return { clean: clean + text.slice(last), words, pending }
 }

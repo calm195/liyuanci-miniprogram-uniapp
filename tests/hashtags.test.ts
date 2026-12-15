@@ -253,8 +253,13 @@ test('源广场凭原生页面实例恢复已读范围及滚动，同账号不�
 test('历史原文保留句中词义，独立标签进入详情行，显式清空与只读继承互相独立', () => {
   assert.deepEqual(articleTopics('约人', '#测试\n相约#图书馆 自习。 #读书'), {
     title: '约人',
-    body: '相约图书馆 自习。',
+    body: '#测试\n相约#图书馆 自习。 #读书',
     tags: distinctHashtags('#测试 #图书馆 #读书'),
+  })
+  assert.deepEqual(articleTopics('约人', '原样 #AI', ['#AI']), {
+    title: '约人',
+    body: '原样 #AI',
+    tags: distinctHashtags('#AI'),
   })
   assert.deepEqual(articleTopics('约人', '原样 #AI', []), {
     title: '约人',
@@ -270,7 +275,7 @@ test('历史原文保留句中词义，独立标签进入详情行，显式清�
 test('历史故事只派生本故事正文的话题，父标题显式清空优先于原文', () => {
   const article = articleTopics('相约 #旧话题', '来读书。 #阅读', undefined, [])
   assert.equal(article.title, '相约 #旧话题')
-  assert.equal(article.body, '来读书。')
+  assert.equal(article.body, '来读书。 #阅读')
   assert.deepEqual(article.tags, distinctHashtags('#阅读'))
   assert.deepEqual(articleTopics('相约 #书单', '其他原文 #书单', [], ['#书单']), {
     title: '相约',

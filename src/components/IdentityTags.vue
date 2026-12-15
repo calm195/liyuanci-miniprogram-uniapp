@@ -11,6 +11,7 @@ const props = defineProps<{
   gradeLabel?: string
   compact?: boolean
   byline?: boolean
+  bylineFallback?: string
 }>()
 const user = useUserStore()
 const whispers = useWhispersStore()
@@ -30,7 +31,9 @@ const labels = computed(() => {
 })
 </script>
 <template>
-  <text v-if="byline && labels.length" class="identity-byline">{{ labels.join(' · ') }}</text>
+  <text v-if="byline && (labels.length || bylineFallback)" class="identity-byline">{{
+    labels.join(' · ') || bylineFallback
+  }}</text>
   <view v-else-if="labels.length" class="identity-tags" :class="{ compact }"
     ><text v-for="label in labels" :key="label">{{ label }}</text></view
   >
