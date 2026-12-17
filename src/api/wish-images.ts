@@ -1,5 +1,5 @@
 import { request } from '@/utils/request'
-import { uploadMediaFile } from '@/utils/media-upload'
+import { uploadMediaFile, type MediaUploadContext } from '@/utils/media-upload'
 import { config } from '@/config'
 import { session } from '@/utils/session'
 import type { WishImage } from '@/types/wish'
@@ -13,14 +13,19 @@ export function uploadWishImage(
   filePath: string,
   key: string,
   onUploadProgress?: (percent: number) => void,
+  context?: MediaUploadContext,
 ) {
-  return uploadMediaFile<WishImage>({
-    url: '/wish-images',
-    filePath,
-    timeout: 120000,
-    onUploadProgress,
-    header: { 'Idempotency-Key': key },
-  })
+  return uploadMediaFile<WishImage>(
+    {
+      url: '/wish-images',
+      filePath,
+      timeout: 120000,
+      onUploadProgress,
+      header: { 'Idempotency-Key': key },
+      validReceipt: (receipt) => typeof receipt?.id === 'string' && !!receipt.id,
+    },
+    context,
+  )
 }
 // 仅请求自己配置的 API，避免将会话凭据附在任意返回地址上。
 export function requestWishImage(

@@ -563,10 +563,15 @@ async function changeAvatar(remove = false, confirmed = false) {
     if (remove && !pending && !confirmed && !(await confirm('恢复默认头像', '确定使用默认头像？')))
       return
     if (!active() || !allowed('putMeProfile')) return
-    const command = pending ?? { path, version: snapshot.version, key: whisperKey() }
+    const command: NonNullable<ProfileIdentityDraft['pending']> = pending ?? {
+      path,
+      version: snapshot.version,
+      key: whisperKey(),
+    }
+    const upload = path ? (command.upload ??= {}) : undefined
     avatarPending.value = command
-    const result = path
-      ? await uploadAvatar(path, command.version, command.key)
+    const result = upload
+      ? await uploadAvatar(path, command.version, command.key, { recovery: upload, active })
       : await deleteAvatar(command.version, command.key)
     if (!active()) return
     const expectedReceiptVersion = command.version + 1

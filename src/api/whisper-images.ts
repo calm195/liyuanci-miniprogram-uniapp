@@ -1,5 +1,5 @@
 import { config } from '@/config'
-import { uploadMediaFile } from '@/utils/media-upload'
+import { uploadMediaFile, type MediaUploadContext } from '@/utils/media-upload'
 import { isAllowedApiBaseUrl, request } from '@/utils/request'
 import { createImageDownloadQueue } from '@/utils/image-download-queue'
 import { session } from '@/utils/session'
@@ -14,26 +14,26 @@ function imagePath(id: string, post?: WhisperImagePost) {
     : `/me/whispers/images/${encodeURIComponent(id)}`
 }
 
-export async function uploadWhisperImage(
+export function uploadWhisperImage(
   filePath: string,
   key: string,
   onUploadProgress?: (percent: number) => void,
+  context?: MediaUploadContext,
 ) {
-  const image = await uploadMediaFile<WhisperImage>({
-    url: '/me/whispers/images',
-    filePath,
-    timeout: 120000,
-    onUploadProgress,
-    header: { 'Idempotency-Key': key, 'X-Whisper-Media-Version': '1' },
-  })
-  if (
-    !image ||
-    typeof image.id !== 'string' ||
-    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(image.id) ||
-    !['pending', 'approved', 'rejected'].includes(image.scan_state)
+  return uploadMediaFile<WhisperImage>(
+    {
+      url: '/me/whispers/images',
+      filePath,
+      timeout: 120000,
+      onUploadProgress,
+      header: { 'Idempotency-Key': key, 'X-Whisper-Media-Version': '1' },
+      validReceipt: (image) =>
+        typeof image?.id === 'string' &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(image.id) &&
+        ['pending', 'approved', 'rejected'].includes(image.scan_state),
+    },
+    context,
   )
-    throw new Error('图片上传回执暂未确认。')
-  return image
 }
 
 // 从可信的 API 地址和结构化标识拼路径，不向外部 URL 发送会话。

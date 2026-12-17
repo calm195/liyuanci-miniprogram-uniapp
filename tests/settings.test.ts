@@ -112,6 +112,8 @@ async function setup(
     {
       uploadMediaFile: async (options: Input) => {
         const input = { ...options, method: 'POST', silent: true }
+        // 有效回执校验在传输封装中消费，原业务请求只携带文件和命令参数。
+        Reflect.deleteProperty(input, 'validReceipt')
         calls.push(input)
         return transport(input)
       },

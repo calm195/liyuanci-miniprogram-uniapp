@@ -4,6 +4,7 @@ import { useUserStore } from '@/stores/user'
 import { session } from '@/utils/session'
 import type { MatchmakingPreferences } from '@/types/matchmaking'
 import type { ProfileUpdate } from '@/types/settings'
+import type { MediaUploadRecovery } from '@/utils/media-upload'
 
 export interface ProfileIdentityDraft {
   choice: {
@@ -12,7 +13,13 @@ export interface ProfileIdentityDraft {
   } | null
   avatarPath: string
   restoreAvatar: boolean
-  pending: { path: string; version: number; key: string; reviewing?: boolean } | null
+  pending: {
+    path: string
+    version: number
+    key: string
+    reviewing?: boolean
+    upload?: MediaUploadRecovery
+  } | null
   avatarSaved: boolean
 }
 

@@ -91,7 +91,7 @@ function responseErrorMessage(
   return '请求未完成，请稍后重试'
 }
 
-function uploadFailure(message: string | undefined) {
+export function uploadFailure(message: string | undefined) {
   // 微信原生错误可能包含本地文件路径，只提取固定错误类型。
   const detail = message ?? ''
   if (/url not in domain list|domain.*not.*(?:allow|valid)/i.test(detail))

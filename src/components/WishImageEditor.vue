@@ -9,6 +9,7 @@ import { uploadWhisperImage, requestWhisperImage } from '@/api/whisper-images'
 import { readImageReviewStatus } from '@/api/content-image-status'
 import { interactionKey } from '@/api/interactions'
 import { session } from '@/utils/session'
+import type { MediaUploadRecovery } from '@/utils/media-upload'
 import {
   contentImageMaxBytes,
   contentImageMaxPixels,
@@ -35,6 +36,7 @@ type ImageEntry = {
   path: string
   scanState?: string
   progress?: number
+  upload?: MediaUploadRecovery
   status: 'ready' | 'queued' | 'uploading' | 'processing' | 'rejected' | 'failed'
 }
 const entries = ref<ImageEntry[]>([])
@@ -224,6 +226,7 @@ async function upload(item: ImageEntry) {
           item.progress = Math.max(item.progress ?? 0, Math.min(100, Math.trunc(percent)))
         if (item.progress === 100) item.status = 'processing'
       },
+      { recovery: (item.upload ??= {}), active: () => active() && entries.value.includes(item) },
     )
     if (!active() || !entries.value.includes(item)) return
     item.id = result.id
