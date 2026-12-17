@@ -46,12 +46,14 @@ const listing = object({
 })
 
 function invalid(): never {
-  throw new RequestError('授课体验接口参数或返回数据不符合约定', -3)
+  throw new RequestError('学习评论接口参数或返回数据不符合约定', -3)
 }
 function pathId(id: string) {
   return resourceId(id) ? id.toLowerCase() : invalid()
 }
-const offeringPath = (id: string) => '/learning/offerings/' + pathId(id) + '/comments'
+type Scope = 'offering' | 'course'
+const commentPath = (id: string, scope: Scope) =>
+  (scope === 'course' ? '/learning/courses/' : '/learning/offerings/') + pathId(id) + '/comments'
 async function write(url: string, data: object, key: string) {
   if (!/^[!-~]{1,128}$/.test(key)) invalid()
   const result = await request<unknown>({
@@ -66,15 +68,16 @@ async function write(url: string, data: object, key: string) {
 }
 
 export async function getLearningComments(
-  offeringId: string,
+  targetId: string,
   cursor?: string,
   limit = learningCommentPageSize,
+  scope: Scope = 'offering',
 ) {
   if (cursor !== undefined && (!cursor || cursor.length > 2048)) invalid()
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) invalid()
   const result = await request<unknown>({
     url:
-      offeringPath(offeringId) +
+      commentPath(targetId, scope) +
       '?limit=' +
       limit +
       (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
@@ -96,26 +99,32 @@ export async function getLearningComments(
 }
 
 export function postLearningComment(
-  offeringId: string,
+  targetId: string,
   value: string,
   key: string,
   previousId?: string,
+  scope: Scope = 'offering',
 ) {
   const body = trimLearningComment(value)
   const count = learningCommentLength(body)
   if (count < 1 || count > learningCommentLimit) invalid()
   return write(
-    offeringPath(offeringId),
+    commentPath(targetId, scope),
     { body, ...(previousId ? { previous_comment_id: pathId(previousId) } : {}) },
     key,
   )
 }
 
-export async function withdrawLearningComment(commentId: string, version: number, key: string) {
+export async function withdrawLearningComment(
+  commentId: string,
+  version: number,
+  key: string,
+  scope: Scope = 'offering',
+) {
   const id = pathId(commentId)
   if (!Number.isSafeInteger(version) || version < 1) invalid()
   const result = await write(
-    '/me/learning-comments/' + id + '/withdraw',
+    (scope === 'course' ? '/me/course-comments/' : '/me/learning-comments/') + id + '/withdraw',
     { expected_version: version },
     key,
   )

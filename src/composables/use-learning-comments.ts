@@ -27,7 +27,11 @@ export function useLearningComments(
   ticket: () => () => boolean,
   subject: () => string,
   pageSize = learningCommentPreviewSize,
+  scope: () => 'offering' | 'course' = () => 'offering',
 ) {
+  const label = () => (scope() === 'course' ? '课程短评' : '授课体验')
+  const targetKind = (): 'learning_course_comment' | 'learning_offering_comment' =>
+    scope() === 'course' ? 'learning_course_comment' : 'learning_offering_comment'
   const rows = ref<PublicLearningComment[]>([])
   const mine = ref<MyLearningComment | null>(null)
   const total = ref<number | null>(null)
@@ -59,7 +63,7 @@ export function useLearningComments(
     report.value ? reportCommands.value[report.value.id] : undefined,
   )
   const reported = ref<string[]>([])
-  const confirmation = ref<'discard' | 'withdraw' | null>(null)
+  const confirmation = ref<'discard' | 'discard-both' | 'withdraw' | null>(null)
   let answer: ((confirmed: boolean) => void) | undefined
   let view = 0
   let query = 0
@@ -108,7 +112,7 @@ export function useLearningComments(
     answer = undefined
     confirmation.value = null
   }
-  function confirm(kind: 'discard' | 'withdraw') {
+  function confirm(kind: 'discard' | 'discard-both' | 'withdraw') {
     if (answer) return Promise.resolve(false)
     confirmation.value = kind
     return new Promise<boolean>((resolve) => {
@@ -135,14 +139,27 @@ export function useLearningComments(
     { flush: 'sync' },
   )
 
-  async function guardDraft() {
-    if (!hasDraft.value) {
-      discard()
-      return true
-    }
+  function prepareDiscard() {
     const current = scoped()
-    if (!(await confirm('discard')) || !current()) return false
-    discard()
+    const original = draft.value
+    const form = editor.value
+    return {
+      required: hasDraft.value,
+      confirm,
+      valid: () => current() && draft.value === original && editor.value === form && !answer,
+      discard,
+    }
+  }
+
+  // 两个编辑器共用一次离开确认。等待期间任一上下文或草稿已变，都保留原文。
+  async function guardDraft(other?: ReturnType<typeof prepareDiscard>) {
+    const first = prepareDiscard()
+    const prompt = first.required ? first : other
+    const both = first.required && other?.required
+    if (prompt?.required && !(await prompt.confirm(both ? 'discard-both' : 'discard'))) return false
+    if (!first.valid() || (other && !other.valid())) return false
+    first.discard()
+    other?.discard()
     return true
   }
 
@@ -158,7 +175,7 @@ export function useLearningComments(
     retryAppend.value = false
     transientRead.value = false
     try {
-      const data = await getLearningComments(id, cursor, pageSize)
+      const data = await getLearningComments(id, cursor, pageSize, scope())
       if (!current()) return
       if (!append) seen.clear()
       if (data.next_cursor && seen.has(data.next_cursor)) {
@@ -195,12 +212,12 @@ export function useLearningComments(
       }
       listError.value =
         status === 404
-          ? '当前任课记录的授课体验不可查看。'
+          ? `当前${label()}不可查看。`
           : status === 401 || status === 403
-            ? '当前账号无法查看授课体验，请重新登录或核对学生认证。'
+            ? `当前账号无法查看${label()}，请重新登录或核对学生认证。`
             : status === 400
               ? '列表位置已变化，请从第一页重新读取。'
-              : '授课体验暂时无法读取，请重试。'
+              : `${label()}暂时无法读取，请重试。`
     } finally {
       if (current()) loading.value = false
     }
@@ -271,7 +288,7 @@ export function useLearningComments(
     try {
       if (verify) {
         // 先查本人回执，再用原键核实未确认的写入，避免更换正文形成第二条评论。
-        const fresh = await getLearningComments(id, undefined, pageSize)
+        const fresh = await getLearningComments(id, undefined, pageSize, scope())
         if (!active() || !stillOwned()) return
         if (
           command.action === 'withdraw' &&
@@ -284,8 +301,8 @@ export function useLearningComments(
       }
       const result =
         command.action === 'publish'
-          ? await postLearningComment(id, command.body, command.key, command.previousId)
-          : await withdrawLearningComment(command.id, command.version, command.key)
+          ? await postLearningComment(id, command.body, command.key, command.previousId, scope())
+          : await withdrawLearningComment(command.id, command.version, command.key, scope())
       await accept(result)
     } catch (failure) {
       if (!stillOwned()) return
@@ -309,7 +326,7 @@ export function useLearningComments(
     if (length.value < 1 || length.value > learningCommentLimit) {
       actionError.value = length.value
         ? '请将正文缩短至 500 字以内。'
-        : '请输入授课体验，不能只填空白。'
+        : `请输入${label()}，不能只填空白。`
       return
     }
     await send({
@@ -345,7 +362,7 @@ export function useLearningComments(
     const collected = new Map<string, ReportType>()
     try {
       await findSafetyItem(
-        (cursor) => listReportTypes(cursor, true, 'learning_offering_comment'),
+        (cursor) => listReportTypes(cursor, true, targetKind()),
         (item) => {
           if (
             !item ||
@@ -379,7 +396,7 @@ export function useLearningComments(
     const old = reportWrite.value
     const retrying = old?.input.id === currentReport.id
     if (!retrying && !rows.value.some((row) => row.id === currentReport.id && row.can_report)) {
-      currentReport.error = '这条授课体验当前不可举报。'
+      currentReport.error = `这条${label()}当前不可举报。`
       return
     }
     const command =
@@ -387,8 +404,8 @@ export function useLearningComments(
         ? old
         : {
             input: {
-              target_kind: 'learning_offering_comment' as const,
-              reason_scope: 'learning_offering_comment' as const,
+              target_kind: targetKind(),
+              reason_scope: targetKind(),
               id: currentReport.id,
               type_code: currentReport.code,
             },
@@ -459,6 +476,7 @@ export function useLearningComments(
     settleConfirmation,
     clearView,
     guardDraft,
+    prepareDiscard,
     load,
     transientRead,
     retryAppend,

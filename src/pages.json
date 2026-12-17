@@ -297,21 +297,21 @@
     {
       "path": "pages/resources/application",
       "style": {
-        "navigationBarTitleText": "申请详情",
+        "navigationBarTitleText": "课程信息补充详情",
         "enablePullDownRefresh": true
       }
     },
     {
       "path": "pages/resources/applications",
       "style": {
-        "navigationBarTitleText": "我的学习目录申请",
+        "navigationBarTitleText": "我补充的课程信息",
         "enablePullDownRefresh": true
       }
     },
     {
       "path": "pages/resources/application-form",
       "style": {
-        "navigationBarTitleText": "学习目录申请",
+        "navigationBarTitleText": "补充课程信息",
         "enablePullDownRefresh": true
       }
     },

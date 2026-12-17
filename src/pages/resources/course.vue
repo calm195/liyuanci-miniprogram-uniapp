@@ -4,6 +4,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import LearningComments from '@/components/LearningComments.vue'
 import LearningPageStatus from '@/components/LearningPageStatus.vue'
+import { rejectedLearningComment } from '@/api/comments'
 import { getCourse, putStyle } from '@/api/learning'
 import { useLearningComments } from '@/composables/use-learning-comments'
 import { useLearningScreen } from '@/composables/use-learning-screen'
@@ -23,9 +24,15 @@ declare const wx: {
   disableAlertBeforeUnload?: () => void
 }
 let routeOffering = '',
-  routeTeacher = ''
+  routeTeacher = '',
+  focus = '',
+  resubmit = ''
 onLoad((query) => {
   id.value = typeof query?.id === 'string' ? query.id.toLowerCase() : ''
+  if (query?.scope === 'course' || (query?.scope === 'offering' && query?.offering_id)) {
+    focus = query.scope === 'course' ? '#course-feedback' : '#teacher-feedback'
+    resubmit = typeof query.resubmit === 'string' ? query.resubmit : ''
+  }
   routeOffering = typeof query?.offering_id === 'string' ? query.offering_id.toLowerCase() : ''
   routeTeacher = typeof query?.teacher_id === 'string' ? query.teacher_id.toLowerCase() : ''
 })
@@ -48,24 +55,56 @@ const page = useLearningScreen(
   () => {
     course.value = null
     comments.clearView()
+    courseComments.clearView()
   },
   () => {
     selected.value = ''
+    resubmit = ''
+    focus = ''
   },
   async () => {
-    if (offering.value) await comments.load()
+    const active = page.ticket()
+    const original = selected.value
+    await Promise.all([courseComments.load(), offering.value ? comments.load() : undefined])
+    if (!resubmit || !focus || !active()) return
+    const source = focus === '#course-feedback' ? 'course' : 'offering'
+    const model = source === 'course' ? courseComments : comments
+    const current = () => active() && (source === 'course' || selected.value === original)
+    if (!current()) return
+    try {
+      const mine = model.mine.value
+      const previous =
+        mine?.id === resubmit
+          ? mine
+          : model.mayPublish.value
+            ? await rejectedLearningComment(source, resubmit, id.value, original, current)
+            : null
+      if (!current()) return
+      if (model.mayPublish.value && previous?.status === 'rejected' && !model.editor.value)
+        model.compose(previous)
+      else notice.value = '请核对本次发言资格和评论的最新状态。'
+    } catch {
+      if (current()) notice.value = '暂时无法核对原短评，请返回我的评论刷新后重试。'
+    }
+  },
+  () => {
+    const selector = focus
+    focus = ''
+    resubmit = ''
+    return selector
   },
 )
 const { ready, gate, busy, error, notice, canApply } = page
 const offering = computed(() => course.value?.offerings.find((o) => o.id === selected.value))
-const comments = useLearningComments(selected, page.ticket, () =>
-  [session.getEpoch(), page.user.user?.id, page.user.user?.verification].join(':'),
-)
+const subject = () =>
+  [session.getEpoch(), page.user.user?.id, page.user.user?.verification].join(':')
+const comments = useLearningComments(selected, page.ticket, subject)
+const courseComments = useLearningComments(id, page.ticket, subject, undefined, () => 'course')
 // #ifdef MP-WEIXIN
 watch(
-  comments.hasDraft,
+  () => comments.hasDraft.value || courseComments.hasDraft.value,
   (present) => {
-    if (present) wx.enableAlertBeforeUnload?.({ message: '授课体验草稿尚未提交，是否放弃并离开？' })
+    if (present) wx.enableAlertBeforeUnload?.({ message: '评论草稿尚未提交，是否放弃并离开？' })
     else wx.disableAlertBeforeUnload?.()
   },
   { flush: 'sync' },
@@ -103,13 +142,23 @@ async function choose(offeringId: string) {
   error.value = ''
   await comments.load()
 }
+async function confirmLeave() {
+  return comments.guardDraft(courseComments.prepareDiscard())
+}
+async function openCourseComments() {
+  if (!course.value || !(await confirmLeave())) return
+  const active = page.ticket()
+  await page.rememberScroll()
+  if (active())
+    await uni.navigateTo({ url: learningLink('comments', { id: id.value, scope: 'course' }) })
+}
 async function openLearning(url: string) {
-  if (!(await comments.guardDraft())) return
+  if (!(await confirmLeave())) return
   await uni.navigateTo({ url })
 }
 async function openAllComments() {
   const current = offering.value
-  if (!current || !(await comments.guardDraft())) return
+  if (!current || !(await confirmLeave())) return
   const active = page.ticket()
   await page.rememberScroll()
   if (!active() || offering.value?.id !== current.id) return
@@ -218,6 +267,12 @@ async function vote(target?: TeachingStyle) {
           </button></view
         ></view
       >
+      <view id="course-feedback"
+        ><LearningComments
+          :course="course"
+          :comments="courseComments"
+          @open-all="openCourseComments"
+      /></view>
       <view class="learning-section"
         ><view class="course-teachers-heading"
           ><text class="learning-heading">任课老师</text
@@ -327,11 +382,12 @@ async function vote(target?: TeachingStyle) {
             >
               核实本次风格评价
             </button></view
-          ><LearningComments
-            :offering="offering"
-            :comments="comments"
-            @open-all="openAllComments"
-          /><view class="learning-actions course-resources"
+          ><view id="teacher-feedback"
+            ><LearningComments
+              :offering="offering"
+              :comments="comments"
+              @open-all="openAllComments" /></view
+          ><view class="learning-actions course-resources"
             ><button
               class="learning-primary"
               @click="

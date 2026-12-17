@@ -163,7 +163,9 @@ const target = computed(() => (a.value ? publishedApplicationLink(a.value) : '')
         :url="learningLink('application', { id: a.resubmits_id })"
         >查看上一次申请</navigator
       >
-      <navigator class="ui-link" :url="learningLink('applications')">查看我的申请</navigator></view
+      <navigator class="ui-link" :url="learningLink('applications')"
+        >查看我补充的课程信息</navigator
+      ></view
     ></AppPage
   >
 </template>

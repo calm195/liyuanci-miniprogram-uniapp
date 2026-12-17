@@ -13,7 +13,7 @@ const query = (cursor?: string) =>
 export const listReportTypes = (
   cursor?: string,
   silent = false,
-  target?: 'learning_offering_comment',
+  target?: 'learning_offering_comment' | 'learning_course_comment',
 ) =>
   request<SafetyPage<ReportType>>({
     url: `/report-types${query(cursor)}${target ? '&target_kind=' + target : ''}`,

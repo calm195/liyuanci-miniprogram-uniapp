@@ -1,9 +1,15 @@
-export type ReportKind = 'wish' | 'story' | 'application' | 'message' | 'learning_offering_comment'
+export type ReportKind =
+  | 'wish'
+  | 'story'
+  | 'application'
+  | 'message'
+  | 'learning_offering_comment'
+  | 'learning_course_comment'
 export interface ReportInput {
   target_kind: ReportKind
   id: string
   type_code: string
-  reason_scope?: 'learning_offering_comment'
+  reason_scope?: 'learning_offering_comment' | 'learning_course_comment'
   description?: string
 }
 export interface SafetyPage<T> {

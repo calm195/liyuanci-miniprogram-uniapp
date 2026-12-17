@@ -196,10 +196,6 @@ onLoad((q) => {
   ])
   if (pending.value) recoverCommand(pending.value)
   routeValid.value = true
-  if (isCatalogApplication.value || isCreditApplication.value)
-    uni.setNavigationBarTitle({
-      title: isCreditApplication.value ? '完善学分信息' : applicationKinds[kind.value],
-    })
 })
 const page = useLearningScreen(read, clear, forget)
 const { ready, busy, gate, notice, error, canApply } = page
@@ -560,7 +556,7 @@ watch(
     />
     <view v-if="ready" class="learning-stack">
       <view v-if="kind === 'offering'" class="learning-card">
-        <text class="learning-title">任课信息申请</text>
+        <text class="learning-title">补充课程信息</text>
         <text class="learning-meta">{{
           parent ? '根据驳回原因修改后重新送审。' : '学生提交后，由运营核对并发布。'
         }}</text>
@@ -579,7 +575,7 @@ watch(
             id="view-receipt"
             class="learning-primary"
             :url="learningLink('application', { id: confirmed.id })"
-            >查看本次申请</navigator
+            >查看课程信息补充详情</navigator
           ></view
         ></template
       >
@@ -967,7 +963,7 @@ watch(
         class="ui-link"
         :class="{ 'learning-catalog-requests': kind !== 'offering' }"
         :url="learningLink('applications')"
-        >查看我的申请</navigator
+        >查看我补充的课程信息</navigator
       >
     </view></AppPage
   >

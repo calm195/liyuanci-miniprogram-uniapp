@@ -612,3 +612,56 @@ test('学习目录与广场分别保留条件；通选类别联动、专业课�
     assert.equal(courses().has(key), false)
   assert.equal(s.runtime.keyword.value, '学期')
 })
+
+test('无教师也能写整课短评，任课切换不丢原课草稿，撤销认证后清空两侧', async () => {
+  const s = await setupResourcePage('course')
+  let offerings: ReturnType<typeof offering>[] = []
+  s.transport(async () => envelope({ ...course, offerings }))
+  await s.runtime.page.reload()
+  const { courseComments, comments } = s.runtime
+  assert.equal(s.runtime.offering.value, undefined)
+  assert.equal(courseComments.mayPublish.value, true)
+  assert.equal(comments.total.value, null)
+  courseComments.compose()
+  courseComments.draft.value = '这门课的递归需要多练习。'
+  offerings = [offering(first), offering(second)]
+  await s.runtime.page.reload()
+  await s.runtime.choose(second)
+  assert.equal(s.runtime.offering.value.id, second)
+  assert.equal(courseComments.draft.value, '这门课的递归需要多练习。')
+  assert.equal(comments.draft.value, '')
+  comments.compose()
+  comments.draft.value = '本次任课的体验。'
+  session.clear()
+  assert.equal(courseComments.draft.value, '')
+  assert.equal(comments.draft.value, '')
+})
+
+test('同课双草稿一次确认，取消或输入变化时完整保留，确认后一起清空', async () => {
+  const s = await setupResourcePage('course')
+  s.transport(async () => envelope({ ...course, offerings: [offering(first)] }))
+  await s.runtime.page.reload()
+  const { comments, courseComments, confirmLeave } = s.runtime
+  comments.compose()
+  courseComments.compose()
+  comments.draft.value = '体验'
+  courseComments.draft.value = '短评'
+  const cancel = confirmLeave()
+  assert.equal(comments.confirmation.value, 'discard-both')
+  assert.equal(courseComments.confirmation.value, null)
+  comments.settleConfirmation(false)
+  assert.equal(await cancel, false)
+  assert.equal(comments.draft.value, '体验')
+  assert.equal(courseComments.draft.value, '短评')
+  const edited = confirmLeave()
+  courseComments.draft.value = '新短评'
+  comments.settleConfirmation(true)
+  assert.equal(await edited, false)
+  assert.equal(comments.draft.value, '体验')
+  assert.equal(courseComments.draft.value, '新短评')
+  const confirmed = confirmLeave()
+  comments.settleConfirmation(true)
+  assert.equal(await confirmed, true)
+  assert.equal(comments.draft.value, '')
+  assert.equal(courseComments.draft.value, '')
+})

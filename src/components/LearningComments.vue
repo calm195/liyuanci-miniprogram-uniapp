@@ -2,14 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import AppNotice from '@/components/AppNotice.vue'
 import type { useLearningComments } from '@/composables/use-learning-comments'
-import type { Offering } from '@/types/learning'
+import type { Offering, CourseDetail } from '@/types/learning'
 import { learningCommentStatuses } from '@/types/learning-comments'
 import { learningCommentLimit, learningCommentPreviewSize } from '@/utils/learning-comments'
 import { displayTime } from '@/utils/time'
 
 const props = defineProps<{
   comments: ReturnType<typeof useLearningComments>
-  offering: Offering
+  offering?: Offering
+  course?: CourseDetail
   full?: boolean
 }>()
 const emit = defineEmits<{ openAll: [] }>()
@@ -47,10 +48,23 @@ const {
   confirmation,
   settleConfirmation,
 } = props.comments
-const editing = computed(() => editor.value?.offeringId === props.offering.id)
+const prefix = computed(() => (props.course ? 'course' : 'learning'))
+const label = computed(() => (props.course ? '课程短评' : '授课体验'))
+const discardLabel = computed(() =>
+  confirmation.value === 'discard-both' ? '课程短评和授课体验' : label.value,
+)
+const context = computed(
+  () =>
+    props.course?.name ||
+    [props.offering?.course_name, props.offering?.teacher_name, props.offering?.college_name].join(
+      ' · ',
+    ),
+)
+const targetId = computed(() => props.course?.id ?? props.offering?.id)
+const editing = computed(() => editor.value?.offeringId === targetId.value)
 const showWithdrawn = ref(false)
 watch(
-  () => [props.offering.id, mine.value?.id, mine.value?.status],
+  () => [targetId.value, mine.value?.id, mine.value?.status],
   () => {
     showWithdrawn.value = false
   },
@@ -81,53 +95,57 @@ function chooseReport(event: { detail: { value: string | number } }) {
 </script>
 
 <template>
-  <view id="learning-comments" class="learning-card learning-comments">
+  <view :id="prefix + '-comments'" class="learning-card learning-comments">
     <view class="experience-row">
       <view class="experience-heading">
-        <text class="learning-heading">{{ full ? '公开评论' : '授课体验' }}</text>
-        <text v-if="total !== null" id="learning-comments-total" class="experience-count">{{
+        <text class="learning-heading">{{ full ? label + ' · 公开评论' : label }}</text>
+        <text v-if="total !== null" :id="prefix + '-comments-total'" class="experience-count">{{
           total
         }}</text>
       </view>
       <button
         v-if="!full && canStart"
-        id="learning-comment-compose"
+        :id="prefix + '-comment-compose'"
         class="learning-primary experience-primary"
         @click="compose()"
       >
-        ＋ 写授课体验
+        ＋ 写{{ label }}
       </button>
     </view>
     <AppNotice :message="notice" kind="success" />
     <AppNotice :message="actionError" :kind="uncertain ? 'uncertain' : 'error'" />
-    <text v-if="total !== null && !offering.can_vote" class="experience-status">
+    <text v-if="total !== null && offering && !offering.can_vote" class="experience-status">
       当前仅可阅读授课体验。
     </text>
     <AppNotice :message="transientRead ? listError : ''" kind="error" floating-only />
     <view v-if="listError" class="experience-status">
       <text v-if="!transientRead">{{ listError }}</text>
-      <button id="learning-comments-retry" class="experience-link" @click="retry()">
-        {{ retryAppend ? '重试加载更多' : '重新读取授课体验' }}
+      <button :id="prefix + '-comments-retry'" class="experience-link" @click="retry()">
+        {{ retryAppend ? '重试加载更多' : '重新读取' + label }}
       </button>
     </view>
     <text v-else-if="loading && total === null" role="status" class="experience-status">
-      正在读取授课体验…
+      正在读取{{ label }}…
     </text>
 
-    <view v-if="!full && editing" id="learning-comment-editor" class="experience-editor">
+    <view v-if="!full && editing" :id="prefix + '-comment-editor'" class="experience-editor">
       <text class="experience-editor-title">{{
-        editor?.previousId ? '修改授课体验' : '写授课体验'
+        (editor?.previousId ? '修改' : '写') + label
       }}</text>
       <text class="learning-meta learning-copy">
-        {{ offering.course_name }} · {{ offering.teacher_name }} · {{ offering.college_name }}
+        {{ context }}
       </text>
-      <text class="experience-label">体验内容</text>
+      <text class="experience-label">评论内容</text>
       <textarea
-        id="learning-comment-input"
+        :id="prefix + '-comment-input'"
         v-model="draft"
         class="experience-input"
-        aria-label="体验内容"
-        placeholder="可以聊聊授课节奏、作业反馈，或对你有帮助的教学安排"
+        aria-label="评论内容"
+        :placeholder="
+          course
+            ? '聊聊这门课的内容、学习难点或准备建议'
+            : '可以聊聊授课节奏、作业反馈，或对你有帮助的教学安排'
+        "
         :maxlength="-1"
         :cursor-spacing="40"
         :disabled="!!pending"
@@ -143,7 +161,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
         <button class="ui-button" :disabled="!!pending" @click="guardDraft()">取消</button>
         <button
           v-if="!pending"
-          id="learning-comment-submit"
+          :id="prefix + '-comment-submit'"
           class="learning-primary experience-primary"
           @click="publish()"
         >
@@ -153,11 +171,11 @@ function chooseReport(event: { detail: { value: string | number } }) {
     </view>
     <view
       v-else-if="!full && ownReceipt && mine && (mine.status !== 'withdrawn' || showWithdrawn)"
-      id="learning-comment-mine"
+      :id="prefix + '-comment-mine'"
       class="experience-editor"
     >
       <view class="experience-row">
-        <text class="experience-editor-title">我的授课体验</text>
+        <text class="experience-editor-title">我的{{ label }}</text>
         <text class="experience-count">{{ learningCommentStatuses[mine.status] }}</text>
       </view>
       <text
@@ -173,7 +191,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
       </text>
       <button
         v-if="mayPublish && mine.status === 'rejected'"
-        id="learning-comment-resubmit"
+        :id="prefix + '-comment-resubmit'"
         class="experience-link experience-self-action"
         @click="compose(mine)"
       >
@@ -181,7 +199,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
       </button>
       <button
         v-if="mayWithdraw"
-        id="learning-comment-withdraw-receipt"
+        :id="prefix + '-comment-withdraw-receipt'"
         class="experience-link experience-self-action"
         :disabled="!!pending"
         @click="withdraw()"
@@ -199,7 +217,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
     </button>
     <button
       v-if="pending"
-      id="learning-comment-verify"
+      :id="prefix + '-comment-verify'"
       class="ui-button experience-verify"
       :loading="pending.sending"
       :disabled="pending.sending"
@@ -207,10 +225,10 @@ function chooseReport(event: { detail: { value: string | number } }) {
     >
       {{ pending.sending ? '正在处理' : '核实本次操作' }}
     </button>
-    <text v-if="total === 0" class="experience-status">还没有同学分享这位老师的授课体验。</text>
+    <text v-if="total === 0" class="experience-status">还没有同学分享{{ label }}。</text>
     <view
       v-for="row in rows"
-      :id="'learning-comment-' + row.id"
+      :id="prefix + '-comment-' + row.id"
       :key="row.id"
       class="experience-comment"
     >
@@ -226,7 +244,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
         </view>
         <button
           v-if="row.is_mine && mayWithdraw"
-          id="learning-comment-withdraw-public"
+          :id="prefix + '-comment-withdraw-public'"
           class="experience-link"
           :disabled="!!pending"
           @click="withdraw()"
@@ -235,7 +253,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
         </button>
         <button
           v-else-if="row.can_report && !reported.includes(row.id)"
-          :id="'learning-comment-report-' + row.id"
+          :id="prefix + '-comment-report-' + row.id"
           class="experience-link"
           @click="showReport(row.id)"
         >
@@ -246,7 +264,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
     </view>
     <button
       v-if="!full && total !== null && total > learningCommentPreviewSize"
-      id="learning-comments-all"
+      :id="prefix + '-comments-all'"
       class="experience-more"
       @click="emit('openAll')"
     >
@@ -254,7 +272,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
     </button>
     <button
       v-if="full && next && !listError"
-      id="learning-comments-more"
+      :id="prefix + '-comments-more'"
       class="experience-more"
       :loading="loading"
       :disabled="loading"
@@ -268,30 +286,30 @@ function chooseReport(event: { detail: { value: string | number } }) {
       <view
         class="experience-dialog"
         role="dialog"
-        :aria-label="confirmation === 'discard' ? '放弃草稿' : '撤回授课体验'"
+        :aria-label="confirmation !== 'withdraw' ? '放弃草稿' : '撤回' + label"
       >
         <text class="experience-editor-title">{{
-          confirmation === 'discard' ? '放弃这段草稿？' : '撤回这条授课体验？'
+          confirmation !== 'withdraw' ? '放弃' + discardLabel + '草稿？' : '撤回这条' + label + '？'
         }}</text>
         <text class="learning-meta">{{
-          confirmation === 'discard'
-            ? '草稿属于当前课程和老师，放弃后将清空已输入的文字。'
+          confirmation !== 'withdraw'
+            ? discardLabel + '中已输入的文字将被清空。'
             : '撤回后其他同学无法查看，你可以重新撰写。'
         }}</text>
         <view class="experience-actions">
           <button
-            id="learning-comments-confirm-cancel"
+            :id="prefix + '-comments-confirm-cancel'"
             class="ui-button"
             @click="settleConfirmation(false)"
           >
-            {{ confirmation === 'discard' ? '继续编辑' : '取消' }}
+            {{ confirmation !== 'withdraw' ? '继续编辑' : '取消' }}
           </button>
           <button
-            id="learning-comments-confirm"
+            :id="prefix + '-comments-confirm'"
             class="learning-primary experience-primary"
             @click="settleConfirmation(true)"
           >
-            {{ confirmation === 'discard' ? '放弃草稿' : '确认撤回' }}
+            {{ confirmation !== 'withdraw' ? '放弃草稿' : '确认撤回' }}
           </button>
         </view>
       </view>
@@ -299,18 +317,18 @@ function chooseReport(event: { detail: { value: string | number } }) {
     <view v-if="report" class="experience-overlay">
       <view class="experience-backdrop" aria-hidden="true" @click="closeReport()" />
       <view
-        id="learning-comment-report-dialog"
+        :id="prefix + '-comment-report-dialog'"
         class="experience-dialog"
         role="dialog"
-        aria-label="举报授课体验"
+        :aria-label="'举报' + label"
       >
-        <text class="experience-editor-title">举报授课体验</text>
+        <text class="experience-editor-title">举报{{ label }}</text>
         <text class="learning-meta">请选择举报原因，交由平台核查。</text>
         <text class="experience-label">举报原因</text>
         <text v-if="report.loading" role="status" class="learning-meta">正在读取举报类型…</text>
         <picker
           v-else-if="report.types.length"
-          id="learning-comment-report-reason"
+          :id="prefix + '-comment-report-reason'"
           :range="report.types"
           range-key="label"
           :disabled="!!currentReportWrite"
@@ -331,7 +349,7 @@ function chooseReport(event: { detail: { value: string | number } }) {
           </button>
           <button
             v-if="report.types.length || currentReportWrite"
-            id="learning-comment-report-submit"
+            :id="prefix + '-comment-report-submit'"
             class="learning-primary experience-primary"
             :loading="currentReportWrite?.sending"
             :disabled="currentReportWrite?.sending || (!currentReportWrite && !report.code)"

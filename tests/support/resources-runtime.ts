@@ -277,7 +277,7 @@ export async function setupResourcePage(
           : name === 'index'
             ? 'switchTab, categories, category, keyword, search, results, more, contribution, openContribution, changeZone, courses, changeCreditCategory, changeType, creditOptions, changeCredits, courseDraft, searchCourse, clearCourseFilters'
             : name === 'course'
-              ? 'course,offering,selected,choose,vote,pending'
+              ? 'course,offering,selected,choose,vote,pending,courseComments,comments,confirmLeave'
               : name === 'results'
                 ? 'list, entry, more'
                 : 'load, detail, pending, writing, copy, submit, downloadFile, downloaded') +

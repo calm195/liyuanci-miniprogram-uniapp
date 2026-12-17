@@ -9,6 +9,7 @@ export function useLearningScreen(
   clear: () => void,
   forget: () => void,
   afterRead?: () => Promise<void>,
+  focus?: () => string,
 ) {
   let scrollTop = 0
   let returnPosition: number | undefined
@@ -59,7 +60,9 @@ export function useLearningScreen(
     }
     if (active() && generation === navigation) {
       returnPosition = undefined
-      uni.pageScrollTo({ scrollTop: position, duration: 0 })
+      const selector = focus?.()
+      if (selector) uni.pageScrollTo({ selector, duration: 0 })
+      else uni.pageScrollTo({ scrollTop: position, duration: 0 })
     }
   }
   onShow(() => void reload())

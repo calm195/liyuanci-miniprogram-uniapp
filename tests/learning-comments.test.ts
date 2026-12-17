@@ -50,7 +50,7 @@ async function api(request: (options: never) => unknown) {
     },
   )
 }
-async function state(overrides: Record<string, unknown>, pageSize?: number) {
+async function state(overrides: Record<string, unknown>, pageSize?: number, scope = 'offering') {
   const runtime = await loadRuntime(
     readFileSync(new URL('../src/composables/use-learning-comments.ts', import.meta.url), 'utf8'),
     {
@@ -70,6 +70,7 @@ async function state(overrides: Record<string, unknown>, pageSize?: number) {
     () => () => true,
     () => subject.value,
     pageSize,
+    () => scope,
   )
   return { comments, selected, subject }
 }
@@ -282,4 +283,77 @@ test('撤回成功刷新断网时立即撤下公开行，保留本人回执和�
   assert.equal(comments.mayPublish.value, false)
   assert.equal(comments.transientRead.value, true)
   assert.equal(comments.retryAppend.value, false)
+})
+
+test('课程短评与任课接口路径独立，重提只带原驳回标识，撤回校验本人回执版本', async () => {
+  const calls: { url: string; data: unknown }[] = []
+  const r = await api((input: { url: string; data: unknown }) => {
+    calls.push(input)
+    if (input.url.includes('?')) return page()
+    if (input.url.endsWith('/withdraw'))
+      return { ...mine, status: 'withdrawn', body: '', version: 2 }
+    return mine
+  })
+  await r.getLearningComments(first, undefined, 5, 'course')
+  assert.equal(calls[0]?.url, '/learning/courses/' + first + '/comments?limit=5')
+  for (const input of [' 　', '🙂'.repeat(501)])
+    assert.throws(() => r.postLearningComment(first, input, 'key', second, 'course'))
+  for (const input of ['🙂', '🙂'.repeat(500)]) {
+    await r.postLearningComment(first, ' ' + input + '　', 'key', second, 'course')
+    assert.equal(calls.at(-1)?.url, '/learning/courses/' + first + '/comments')
+    assert.deepEqual(calls.at(-1)?.data, { body: input, previous_comment_id: second })
+  }
+  const result = await r.withdrawLearningComment(commentId, 1, 'withdraw-key', 'course')
+  assert.equal(calls.at(-1)?.url, '/me/course-comments/' + commentId + '/withdraw')
+  assert.equal(result.status, 'withdrawn')
+  await assert.rejects(r.withdrawLearningComment(commentId, 2, 'withdraw-key', 'course'))
+})
+test('整课举报只读取短评专用字典，保留原有公开数量和首屏本人摘要', async () => {
+  const calls: unknown[] = []
+  const { comments } = await state(
+    {
+      getLearningComments: async (_id: string, cursor: string, _limit: number, scope: string) => {
+        assert.equal(scope, 'course')
+        return {
+          ...page(cursor ? null : mine),
+          total: 2,
+          next_cursor: cursor ? null : 'second',
+          items: [
+            {
+              id: cursor ? second : first,
+              body: '合成短评',
+              published_at: '2026-12-17T01:00:00Z',
+              is_mine: false,
+              can_report: true,
+            },
+          ],
+        }
+      },
+      listReportTypes: async (_c: unknown, _s: boolean, kind: string) => {
+        assert.equal(kind, 'learning_course_comment')
+        return { items: [{ code: 'unrelated', label: '与课程无关' }], next_cursor: null }
+      },
+      submitReport: async (input: unknown) => {
+        calls.push(input)
+        return { id: 'report', version: 1, status: 'pending' }
+      },
+    },
+    1,
+    'course',
+  )
+  await comments.load()
+  await comments.load(true)
+  assert.deepEqual(comments.mine.value, mine)
+  await comments.showReport(first)
+  comments.report.value.code = 'unrelated'
+  await comments.sendReport()
+  assert.deepEqual(calls, [
+    {
+      id: first,
+      type_code: 'unrelated',
+      target_kind: 'learning_course_comment',
+      reason_scope: 'learning_course_comment',
+    },
+  ])
+  assert.equal(comments.total.value, 2)
 })

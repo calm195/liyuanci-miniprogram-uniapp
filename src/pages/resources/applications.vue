@@ -49,7 +49,7 @@ async function more() {
     />
     <view v-if="ready" class="learning-stack"
       ><view class="learning-card"
-        ><text class="learning-title">我的学习申请</text
+        ><text class="learning-title">我补充的课程信息</text
         ><text class="learning-meta">查看送审内容、审核结果和已发布的记录。</text></view
       >
       <view class="learning-chips"
@@ -78,7 +78,7 @@ async function more() {
           :tag="applicationStates[a.status]"
           :url="learningLink('application', { id: a.id })"
       /></view>
-      <text v-else class="ui-state">暂无符合条件的申请。</text>
+      <text v-else class="ui-state">暂无符合条件的课程信息补充记录。</text>
       <button
         v-if="cursor"
         class="ui-button"
