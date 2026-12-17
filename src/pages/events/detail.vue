@@ -76,7 +76,7 @@ async function submit() {
   }
   const current = session.getEpoch()
   try {
-    if (await store.verify(activity)) notify('投稿已受理，可在我的投稿中查看进度。', 'success')
+    if (await store.verify(activity)) notify('投稿已受理，可在我的资料投稿中查看进度。', 'success')
   } catch (failure) {
     if (current !== session.getEpoch()) return
     if (isFinalSubmissionFailure(failure)) {

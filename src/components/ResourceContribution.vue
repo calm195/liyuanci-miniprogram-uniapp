@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
 import { getResourceSubmissionQr } from '@/api/resource-submission-qr'
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean; embedded?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const imageUrl = ref('')
 const state = ref<'loading' | 'empty' | 'ready' | 'failed'>('loading')
@@ -56,7 +56,11 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <view v-if="open" class="contribution-mask" @tap.self="emit('close')">
+  <view
+    v-if="open"
+    :class="embedded ? 'contribution-inline' : 'contribution-mask'"
+    @tap.self="!embedded && emit('close')"
+  >
     <view class="contribution-panel">
       <text class="ui-copy title">资料投稿</text>
       <text v-if="state === 'loading'" class="ui-copy">正在读取投稿二维码…</text>
@@ -79,6 +83,7 @@ onUnmounted(() => {
           :data-url="imageUrl"
           class="contribution-image"
           mode="widthFix"
+          @click="preview"
           @error="onImageError"
         />
         <button
@@ -89,11 +94,18 @@ onUnmounted(() => {
           查看大图
         </button>
       </template>
-      <button class="ui-button" @click="emit('close')">关闭</button>
+      <button v-if="!embedded" class="ui-button" @click="emit('close')">关闭</button>
     </view>
   </view>
 </template>
 <style scoped>
+.contribution-inline .contribution-panel {
+  border-radius: 30rpx;
+  box-shadow: none;
+  max-height: none;
+  padding-bottom: 30rpx;
+}
+
 .contribution-mask {
   position: fixed;
   inset: 0;

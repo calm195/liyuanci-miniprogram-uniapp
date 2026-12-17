@@ -115,3 +115,95 @@ export const getMyEventSubmission = (id: string) =>
     url: '/me/event-submissions/' + encodeURIComponent(id),
     silent: true,
   })
+
+export type EventGroup = Pick<
+  EventSubmission,
+  'event_id' | 'event_title_at_accept' | 'accepted_at' | 'status'
+> & {
+  count: number
+  group_token: string
+}
+
+type SubmissionPage<T> = { items: T[]; next_cursor?: string | null }
+
+function checkPage<T extends EventGroup | EventSubmission>(
+  page: SubmissionPage<T>,
+  cursor?: string,
+) {
+  if (
+    !Array.isArray(page?.items) ||
+    (page.next_cursor != null &&
+      (typeof page.next_cursor !== 'string' || !page.next_cursor || page.next_cursor === cursor))
+  )
+    throw new Error('投稿分页位置无效')
+  for (const item of page.items) {
+    if (
+      !item ||
+      typeof item.event_id !== 'string' ||
+      !item.event_id ||
+      typeof item.event_title_at_accept !== 'string' ||
+      !item.event_title_at_accept ||
+      typeof item.accepted_at !== 'string' ||
+      !Number.isFinite(Date.parse(item.accepted_at)) ||
+      !['pending', 'processing', 'accepted', 'rejected'].includes(item.status)
+    )
+      throw new Error('活动投稿信息不完整')
+  }
+  return page
+}
+
+const groupQuery = (cursor?: string) =>
+  '?limit=20' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
+
+export async function listSubmissionGroups(cursor?: string) {
+  const page = checkPage(
+    await request<SubmissionPage<EventGroup>>({
+      url: '/me/event-submission-groups' + groupQuery(cursor),
+      silent: true,
+    }),
+    cursor,
+  )
+  if (
+    page.items.some(
+      (item) =>
+        typeof item.group_token !== 'string' ||
+        !item.group_token ||
+        !Number.isSafeInteger(item.count) ||
+        item.count < 1,
+    )
+  )
+    throw new Error('投稿分组信息不完整')
+  return page
+}
+
+export async function listGroupSubmissions(group: EventGroup, cursor?: string) {
+  const page = checkPage(
+    await request<SubmissionPage<EventSubmission>>({
+      url:
+        '/me/event-submission-groups/' +
+        encodeURIComponent(group.event_id) +
+        '/submissions' +
+        groupQuery(cursor) +
+        '&group_token=' +
+        encodeURIComponent(group.group_token),
+      silent: true,
+    }),
+    cursor,
+  )
+  if (
+    page.items.some(
+      (item) =>
+        item.event_id !== group.event_id ||
+        typeof item.id !== 'string' ||
+        !item.id ||
+        typeof item.receipt_no !== 'string' ||
+        !item.receipt_no ||
+        !Number.isSafeInteger(item.version) ||
+        item.version < 1 ||
+        typeof item.body !== 'string' ||
+        typeof item.title !== 'string',
+    )
+  )
+    throw new Error('稿件与所属活动不匹配')
+  return page
+}

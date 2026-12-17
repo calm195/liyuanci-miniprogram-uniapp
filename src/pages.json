@@ -14,7 +14,7 @@
     },
     {
       "path": "pages/events/mine",
-      "style": { "navigationBarTitleText": "我的投稿", "enablePullDownRefresh": true }
+      "style": { "navigationBarTitleText": "我的资料投稿", "enablePullDownRefresh": true }
     },
     {
       "path": "pages/events/receipt",
