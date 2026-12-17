@@ -198,6 +198,7 @@ const applicationInProgress = computed(
 const moderationAvailable = computed(
   () => !config.useMock && !!publicContent.value && !isOwner.value,
 )
+const editCommentId = ref('')
 const commentsRequested = ref(false)
 const commentsSection = ref<{ prepareRefresh: () => () => Promise<void> } | null>(null)
 const commentsAvailable = computed(() => !config.useMock && publicAvailable.value)
@@ -857,6 +858,8 @@ onLoad((query) => {
   sharedEntry.value = reference.value !== undefined || query?.shared === '1'
   manage.value = !sharedEntry.value && query?.manage === '1'
   id.value = typeof query?.id === 'string' ? query.id : ''
+  editCommentId.value =
+    !sharedEntry.value && typeof query?.editComment === 'string' ? query.editComment : ''
   commentsRequested.value = query?.section === 'comments'
 })
 onShow(() => {
@@ -1212,6 +1215,7 @@ onPullDownRefresh(async () => {
           :key="currentWish.id"
           :comment-count="publicContent?.comment_count ?? currentWish.comment_count"
           :wish-id="currentWish.id"
+          :edit-comment="editCommentId"
           :version="currentWish.version"
           :content-version="currentWish.content_version ?? publicContent?.content_version"
           :comments-epoch="currentWish.comments_epoch ?? publicContent?.comments_epoch"
@@ -1221,6 +1225,7 @@ onPullDownRefresh(async () => {
           :owner="isOwner"
           :browse-only="browseOnly"
           :refresh-target="refreshInteractionTarget"
+          @consumed="editCommentId = ''"
           @refresh="load(true)"
         />
       </view>

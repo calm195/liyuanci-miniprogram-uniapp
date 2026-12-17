@@ -17,7 +17,7 @@ import {
 } from '@/api/guides'
 import { interactionKey } from '@/api/interactions'
 import { mergeLocated, useCommentLocation } from '@/composables/use-comment-location'
-import { mergePublicComments } from '@/utils/comment-order'
+import { canExpandReplies, mergePublicComments } from '@/utils/comment-order'
 import { useContentPublishingPolicyStore } from '@/stores/content-publishing-policy'
 import { useUserStore } from '@/stores/user'
 import { useCommentRecovery, type GuideCommentCommand } from '@/stores/comment-recovery'
@@ -37,6 +37,7 @@ const rows = ref<GuideComment[]>([])
 const cursor = ref<string>()
 const replyPages = ref<Record<string, ReplyPage>>({})
 const expanded = ref<Record<string, boolean>>({})
+const failedRoot = ref('')
 const composer = ref(false)
 const target = ref<GuideComment>()
 const commentBody = ref('')
@@ -95,10 +96,17 @@ async function load(more = false) {
     if (!more) {
       replyPages.value = {}
       expanded.value = {}
+      failedRoot.value = ''
       await location.locate(
         active,
         (window, focus) => {
           rows.value = mergePublicComments(rows.value, [window.root], (item) => item.created_at)
+          if (window.root.reply_count === 0) {
+            delete expanded.value[window.root_id]
+            delete replyPages.value[window.root_id]
+            if (failedRoot.value === window.root_id) failedRoot.value = ''
+            return
+          }
           if (window.authoritative || window.replies?.length) {
             if (focus) expanded.value[window.root_id] = true
             replyPages.value[window.root_id] = {
@@ -143,14 +151,27 @@ async function loadReplies(root: string) {
   if (busy.value || !props.active) return
   const active = inScope()
   const previous = replyPages.value[root]
+  const oldRoot = rows.value.find((r) => r.id === root)
+  const current = () =>
+    active() &&
+    replyPages.value[root] === previous &&
+    rows.value.find((r) => r.id === root) === oldRoot
   const next = previous?.earlier || previous?.cursor || previous?.later
   if (previous && !next) return
   busy.value = true
   error.value = ''
   try {
     const result = await listGuideReplies(props.guideId, root, next)
-    if (!active()) return
+    if (!current()) return
+    if (failedRoot.value === root) failedRoot.value = ''
     if (next && result.next_cursor === next) throw new Error('分页位置未更新。')
+    if (!Array.isArray(result.items)) throw new Error('楼内回复格式异常')
+    if (!previous && !result.items.length && result.next_cursor == null) {
+      if (oldRoot) oldRoot.reply_count = 0
+      delete expanded.value[root]
+      delete replyPages.value[root]
+      return
+    }
     replyPages.value[root] = {
       items: previous?.earlier
         ? mergeLocated(result.items, previous.items)
@@ -159,8 +180,12 @@ async function loadReplies(root: string) {
       later: previous?.earlier ? previous.later : undefined,
       cursor: previous?.earlier ? undefined : result.next_cursor || undefined,
     }
-  } catch {
-    if (active()) error.value = '楼内回复暂时无法读取，请重试。'
+  } catch (cause) {
+    if (!current()) return
+    if (cause instanceof RequestError && [401, 403, 404, 409].includes(cause.statusCode))
+      delete replyPages.value[root]
+    failedRoot.value = root
+    error.value = '楼内回复暂时无法读取，请重试。'
   } finally {
     if (active()) busy.value = false
   }
@@ -314,6 +339,7 @@ watch(
     rows.value = []
     replyPages.value = {}
     expanded.value = {}
+    failedRoot.value = ''
     cursor.value = undefined
     if (id !== oldId || epoch !== oldEpoch) {
       pending.value = undefined
@@ -410,8 +436,10 @@ defineExpose({ load, compose })
     >
       <template #actions>
         <CommentActionBar
-          :can-expand="!!root.reply_count || !!replyPages[root.id]"
-          :expanded="!!expanded[root.id]"
+          :can-expand="canExpandReplies(root.reply_count, replyPages[root.id]?.items)"
+          :expanded="
+            !!expanded[root.id] && canExpandReplies(root.reply_count, replyPages[root.id]?.items)
+          "
           :reply-count="root.reply_count"
           @toggle="toggleReplies(root.id)"
         />
@@ -425,7 +453,9 @@ defineExpose({ load, compose })
         </button>
       </template>
       <CommentReplies
-        :expanded="!!expanded[root.id]"
+        :expanded="
+          !!expanded[root.id] && canExpandReplies(root.reply_count, replyPages[root.id]?.items)
+        "
         :loading="busy"
         :has-more="
           !!(
@@ -434,6 +464,7 @@ defineExpose({ load, compose })
             replyPages[root.id]?.later
           )
         "
+        :retry="failedRoot === root.id"
         @more="loadReplies(root.id)"
       >
         <CommentThread

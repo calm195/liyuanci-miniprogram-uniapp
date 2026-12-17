@@ -28,3 +28,8 @@ export function mergePublicComments<T extends { id: string }>(
     )
   })
 }
+
+/** 零条是本次服务端的明确结论。旧响应没有数量时，仅允许展开实际读到的回复。 */
+export function canExpandReplies(count: number | null | undefined, items?: readonly unknown[]) {
+  return count == null ? !!items?.length : Number.isSafeInteger(count) && count > 0
+}

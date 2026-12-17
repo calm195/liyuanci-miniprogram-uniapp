@@ -15,7 +15,7 @@ async function setup() {
       : { items: [{ id: 'reply-1' }], next_cursor: 'next' }
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
-      '\nexport { replies, expandedReplies, toggleReplies, expand, body, pending }',
+      '\nexport { roots, replies, expandedReplies, toggleReplies, expand, body, pending }',
     {
       defineProps: () => ({ wishId: 'wish', version: 3, commentsEpoch: 1, commentsOpen: true }),
       defineEmits: () => () => {},
@@ -33,7 +33,7 @@ async function setup() {
           calls.push({ ...query })
           return read(query)
         }
-        return { items: query?.kind ? [] : [root], next_cursor: null }
+        return { items: query?.kind === 'author_supplement' ? [] : [root], next_cursor: null }
       },
       listOwnWishComments: async () => ({ items: [], next_cursor: null }),
     },
@@ -123,4 +123,20 @@ test('心愿楼内缓存遵循会话与离页代次，旧响应不能恢复已�
     assert.deepEqual(s.runtime.replies.value, {})
     assert.deepEqual(s.runtime.expandedReplies.value, {})
   }
+})
+
+test('心愿回复首屏为空时收起并清除旧数量，分页为空保留已读回复', async () => {
+  const s = await setup()
+  const r = s.runtime
+  s.setRead(async () => ({ items: [], next_cursor: null }))
+  await r.toggleReplies(s.root)
+  assert.equal(r.roots.value[0].reply_count, 0)
+  assert.ok(!r.expandedReplies.value.root)
+  assert.equal(r.replies.value.root, undefined)
+  const more = await setup()
+  await more.runtime.toggleReplies(more.root)
+  more.setRead(async () => ({ items: [], next_cursor: null }))
+  await more.runtime.expand(more.root)
+  assert.equal(more.runtime.roots.value[0].reply_count, 2)
+  assert.equal(more.runtime.replies.value.root.items.length, 1)
 })

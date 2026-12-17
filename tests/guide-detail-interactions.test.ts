@@ -201,3 +201,32 @@ test('攻略评论响应丢失、下拉和重新挂载后都保留同一笔待�
   assert.equal(after.pending.value, undefined)
   assert.deepEqual(store.guides, {})
 })
+
+test('攻略最后一条回复撤回后，完整空首屏清零计数并收起，重新读取后可展开新回复', async () => {
+  let count = 0
+  const r = await loadRuntime(
+    pageScript(new URL('../src/components/GuideComments.vue', import.meta.url)) +
+      '\nexport {rows,load,expanded,toggleReplies,replyPages}',
+    {
+      session: { getEpoch: () => 1, getToken: () => '' },
+      RequestError: Error,
+      defineProps: () => ({ active: true, guideId: 'guide-1' }),
+      defineEmits: () => () => {},
+      useCommentRecovery: () => ({ guides: {} }),
+      useUserStore: () => ({ isLoggedIn: false }),
+      useContentPublishingPolicyStore: () => ({ requiresVerification: () => false }),
+      listGuideComments: async () => ({ items: [{ id: 'root', reply_count: 1 }] }),
+      listGuideReplies: async () => ({ items: count++ ? [{ id: 'new' }] : [], next_cursor: null }),
+    },
+  )
+  await settle()
+  r.toggleReplies('root')
+  await settle()
+  assert.equal(r.rows.value[0].reply_count, 0)
+  assert.ok(!r.expanded.value.root)
+  assert.equal(r.replyPages.value.root, undefined)
+  await r.load()
+  r.toggleReplies('root')
+  await settle()
+  assert.equal(r.replyPages.value.root.items[0].id, 'new')
+})

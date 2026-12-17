@@ -35,9 +35,10 @@ import {
   useCommentLocation,
   useOwnCommentRefresh,
 } from '@/composables/use-comment-location'
-import { mergePublicComments } from '@/utils/comment-order'
+import { canExpandReplies, mergePublicComments } from '@/utils/comment-order'
 const props = defineProps<{
   wishId: string
+  editComment?: string
   commentCount?: number
   version: number
   contentVersion?: number
@@ -49,7 +50,7 @@ const props = defineProps<{
   browseOnly?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
 }>()
-const emit = defineEmits<{ refresh: [] }>()
+const emit = defineEmits<{ refresh: []; consumed: [] }>()
 const user = useUserStore()
 const { requestLogin } = useLogin()
 const readComments = (options?: Parameters<typeof listWishComments>[1]) =>
@@ -339,6 +340,12 @@ function resumeLocations() {
     (window, focus) => {
       const list = window.section === 'supplements' ? supplements : roots
       list.value = mergePublicComments(list.value, [window.root], (i) => i.published_at)
+      if (window.root.reply_count === 0) {
+        delete expandedReplies.value[window.root_id]
+        delete replies.value[window.root_id]
+        if (failedRead.value === window.root_id) startRead()
+        return
+      }
       if (window.authoritative || window.replies?.length) {
         if (focus) expandedReplies.value[window.root_id] = true
         replies.value[window.root_id] = {
@@ -402,6 +409,32 @@ async function load() {
     replies.value = {}
     expandedReplies.value = {}
     if (!props.browseOnly) await resumeLocations()
+    if (active() && props.editComment && !props.browseOnly) {
+      const id = props.editComment
+      try {
+        const comment = await ownWishComment(id)
+        if (!active()) return
+        emit('consumed')
+        if (
+          comment.id !== id ||
+          comment.wish_id !== props.wishId ||
+          comment.parent_content_version !== props.contentVersion ||
+          !comment.allowed_actions.includes('wishCommentUpdate') ||
+          !canWrite.value ||
+          pending.value ||
+          editing.value ||
+          body.value
+        ) {
+          error.value = '请核对当前评论状态和草稿，再选择修改。'
+          return
+        }
+        busy.value = false
+        own.value = [comment, ...own.value.filter((item) => item.id !== id)]
+        beginEdit(comment)
+      } catch {
+        if (active()) error.value = '暂时无法确认这条评论的状态，请刷新重试。'
+      }
+    }
   } catch (failure) {
     if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取，请重试。')
   } finally {
@@ -449,6 +482,11 @@ async function expand(root: WishComment) {
   const context = ticket()
   const active = () => context() && currentRead === readGeneration
   const previous = replies.value[root.id]
+  const previousRoot = roots.value.find((r) => r.id === root.id)
+  const current = () =>
+    active() &&
+    replies.value[root.id] === previous &&
+    roots.value.find((r) => r.id === root.id) === previousRoot
   if (previous && !previous.cursor) return
   startRead()
   busy.value = true
@@ -457,9 +495,17 @@ async function expand(root: WishComment) {
       root_comment_id: root.id,
       ...(previous?.cursor ? { cursor: previous.cursor } : {}),
     })
-    if (!active()) return
+    if (!current()) return
     checkParent(result)
     if (previous?.cursor && result.next_cursor === previous.cursor) throw new Error('分页已变化')
+    if (!Array.isArray(result.items)) throw new Error('楼内回复格式异常')
+    if (!previous && !result.items.length && result.next_cursor == null) {
+      // 完整空首屏覆盖根楼旧计数，定位和翻页的空片段不改变总数。
+      if (previousRoot) previousRoot.reply_count = 0
+      delete expandedReplies.value[root.id]
+      delete replies.value[root.id]
+      return
+    }
     replies.value[root.id] = {
       items: previous?.before
         ? mergeLocated(result.items, previous.items)
@@ -469,7 +515,7 @@ async function expand(root: WishComment) {
       after: previous?.before && result.next_cursor ? previous.after : undefined,
     }
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败，请重试。')
+    if (current() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败，请重试。')
   } finally {
     if (active()) busy.value = false
   }
@@ -944,15 +990,20 @@ defineExpose({ prepareRefresh })
       @revealed="location.revealed"
       ><template #actions>
         <CommentActionBar
-          :can-expand="!!(item.reply_count || replies[item.id])"
-          :expanded="!!expandedReplies[item.id]"
-          :reply-count="item.reply_count || replies[item.id]?.items.length"
+          :can-expand="canExpandReplies(item.reply_count, replies[item.id]?.items)"
+          :expanded="
+            !!expandedReplies[item.id] &&
+            canExpandReplies(item.reply_count, replies[item.id]?.items)
+          "
+          :reply-count="item.reply_count"
           :expand-disabled="busy && !expandedReplies[item.id] && !replies[item.id]"
           @toggle="toggleReplies(item)"
         />
       </template>
       <CommentReplies
-        :expanded="!!expandedReplies[item.id]"
+        :expanded="
+          !!expandedReplies[item.id] && canExpandReplies(item.reply_count, replies[item.id]?.items)
+        "
         :loading="busy"
         :has-more="!!replies[item.id]?.cursor"
         :retry="failedRead === item.id"

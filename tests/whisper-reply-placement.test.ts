@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ref } from 'vue'
+import { ref, reactive } from 'vue'
 import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
 
 async function replies(
@@ -138,4 +138,108 @@ test('楼内列表：收起子回复输入框仍保留草稿和未知命令，�
   await settle()
   assert.equal(s.runtime.editorHere('target'), true)
   assert.equal(s.calls(), 1)
+})
+
+test('零回复单楼核对清除旧游标、展开与重试，迟到分页不能恢复最后一条回复', async () => {
+  const props = reactive({
+    post: { id: 'post', content_version: 3, comments_epoch: 2 },
+    root: { id: 'root', reply_count: 1 },
+    location: {
+      root: { id: 'root', reply_count: 1 },
+      replies: [{ id: 'child' }],
+      replies_after_cursor: 'next',
+      authoritative: false,
+      focus: true,
+    },
+  })
+  let finish!: (value: unknown) => void
+  const r = await loadRuntime(
+    pageScript(new URL('../src/components/WhisperReplies.vue', import.meta.url)) +
+      '\nexport {items,repliesExpanded,cursor,error,load,busy}',
+    {
+      defineProps: () => props,
+      defineEmits: () => () => {},
+      session: { getEpoch: () => 1 },
+      callWhisper: () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    },
+  )
+  assert.equal(r.repliesExpanded.value, true)
+  assert.equal(r.items.value.length, 1)
+  const delayed = r.load()
+  props.root.reply_count = 0
+  props.location = { ...props.location, root: props.root, replies: [], authoritative: true }
+  await settle()
+  finish({
+    items: [{ id: 'stale', post_id: 'post', parent_content_version: 3, root_comment_id: 'root' }],
+    next_cursor: 'another',
+  })
+  await delayed
+  assert.deepEqual(r.items.value, [])
+  assert.equal(r.repliesExpanded.value, false)
+  assert.equal(r.busy.value, false)
+  assert.equal(r.error.value, '')
+  assert.equal(r.cursor.value, null)
+})
+
+test('悄悄话最后一条回复已撤回，空首屏消除旧入口，新快照可重新展开', async () => {
+  const props = reactive({
+    post: { id: 'post', content_version: 3, comments_epoch: 2 },
+    root: { id: 'root', reply_count: 1 },
+  })
+  let count = 0
+  const r = await loadRuntime(
+    pageScript(new URL('../src/components/WhisperReplies.vue', import.meta.url)) +
+      '\nexport {canExpand,items,repliesExpanded,toggleReplies}',
+    {
+      defineProps: () => props,
+      defineEmits: () => () => {},
+      session: { getEpoch: () => 1 },
+      callWhisper: async () => ({
+        items: count++
+          ? [{ id: 'new', post_id: 'post', parent_content_version: 3, root_comment_id: 'root' }]
+          : [],
+        next_cursor: null,
+      }),
+    },
+  )
+  assert.equal(r.canExpand.value, true)
+  await r.toggleReplies()
+  assert.equal(r.canExpand.value, false)
+  assert.equal(r.repliesExpanded.value, false)
+  props.root = { ...props.root }
+  await settle()
+  assert.equal(r.canExpand.value, true)
+  await r.toggleReplies()
+  assert.equal(r.items.value[0].id, 'new')
+  assert.equal(r.repliesExpanded.value, true)
+})
+
+test('悄悄话旧快照返回空首屏时不得隐藏刚刷新过的根楼入口', async () => {
+  const props = reactive({
+    post: { id: 'post', content_version: 3, comments_epoch: 2 },
+    root: { id: 'root', reply_count: 1 },
+  })
+  let finish!: (result: unknown) => void
+  const r = await loadRuntime(
+    pageScript(new URL('../src/components/WhisperReplies.vue', import.meta.url)) +
+      '\nexport {canExpand,toggleReplies,repliesExpanded}',
+    {
+      defineProps: () => props,
+      defineEmits: () => () => {},
+      session: { getEpoch: () => 1 },
+      callWhisper: () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    },
+  )
+  const wait = r.toggleReplies()
+  props.root = { id: 'root', reply_count: 2 }
+  finish({ items: [], next_cursor: null })
+  await wait
+  assert.equal(r.canExpand.value, true)
+  assert.equal(r.repliesExpanded.value, false)
 })

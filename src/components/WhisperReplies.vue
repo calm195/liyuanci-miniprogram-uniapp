@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
 import CommentThread from '@/components/CommentThread.vue'
 import CommentActionBar from '@/components/CommentActionBar.vue'
 import CommentReplies from '@/components/CommentReplies.vue'
 
 import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
-import { mergePublicComments } from '@/utils/comment-order'
+import { canExpandReplies, mergePublicComments } from '@/utils/comment-order'
 import { mergeLocated, type CommentWindow } from '@/composables/use-comment-location'
 import { callWhisper } from '@/api/whispers'
 import type { PublicComment, PublicPost } from '@/types/whispers'
@@ -26,6 +26,11 @@ const emit = defineEmits<{
 const items = ref<PublicComment[]>([])
 const cursor = ref<string | null>(null)
 const loaded = ref(false)
+// 普通首屏已证明最后一条回复消失时，隐藏上一轮根楼计数，直到收到新的根楼或定位快照。
+const emptyFirstPage = ref(false)
+const canExpand = computed(
+  () => !emptyFirstPage.value && canExpandReplies(props.root.reply_count, items.value),
+)
 let olderCursor: string | null = null
 const repliesExpanded = ref(false)
 const busy = ref(false)
@@ -48,9 +53,29 @@ watch(
   { flush: 'sync' },
 )
 watch(
+  () => [
+    props.root,
+    props.root.reply_count,
+    props.post.content_version,
+    props.post.comments_epoch,
+    session.getEpoch(),
+  ],
+  () => {
+    emptyFirstPage.value = false
+    if (props.root.reply_count === 0) clear()
+  },
+  { flush: 'sync' },
+)
+watch(
   () => props.location,
   (selection) => {
     if (!selection || (!selection.authoritative && !selection.replies?.length)) return
+    emptyFirstPage.value = false
+    // 单楼核对替换旧的读请求，防止撤回最后一条后迟到分页重新填入。
+    if (selection.root.reply_count === 0) return clear()
+    generation++
+    busy.value = false
+    error.value = ''
     items.value = mergePublicComments(
       selection.authoritative && !selection.replies_after_cursor ? [] : items.value,
       selection.replies ?? [],
@@ -157,6 +182,8 @@ async function load() {
   const current = generation
   const epoch = session.getEpoch()
   const previous = cursor.value
+  const root = props.root
+  const count = root.reply_count
   error.value = ''
   busy.value = true
   try {
@@ -177,6 +204,13 @@ async function load() {
       (previous && result.next_cursor === previous)
     )
       throw Object.assign(new Error('回复上下文已变化'), { statusCode: 409 })
+    if (!previous && !result.next_cursor && !result.items.length) {
+      clear()
+      // 同楼刷新可能带回新回复。旧查询只能清除自身展开态，不能覆盖更新的根楼。
+      emptyFirstPage.value = root === props.root && count === props.root.reply_count
+      return
+    }
+    emptyFirstPage.value = false
     items.value = olderCursor
       ? mergeLocated(result.items, items.value)
       : mergeLocated(items.value, result.items)
@@ -204,13 +238,13 @@ async function load() {
   <view class="whisper-replies">
     <view class="expand-replies"
       ><CommentActionBar
-        :can-expand="!!(root.reply_count || loaded || error)"
-        :expanded="repliesExpanded"
-        :reply-count="root.reply_count || items.length"
+        :can-expand="canExpand"
+        :expanded="repliesExpanded && canExpand"
+        :reply-count="emptyFirstPage ? 0 : root.reply_count"
         @toggle="toggleReplies"
       /> </view
     ><CommentReplies
-      :expanded="repliesExpanded"
+      :expanded="repliesExpanded && canExpand"
       :loading="busy"
       :has-more="!!cursor"
       :retry="!!error"
