@@ -36,7 +36,7 @@ class RequestError extends Error {
     this.statusCode = statusCode
   }
 }
-async function setup() {
+async function setup(realRequest = false) {
   setActivePinia(createPinia())
   let epoch = 1
   let token = 'synthetic-token'
@@ -45,6 +45,7 @@ async function setup() {
     user: structuredClone(actor) as typeof actor | null,
     validated: true,
     isLoggedIn: true,
+    expired: false,
     refresh: async () => {},
     clearSession: () => {
       clears++
@@ -55,17 +56,42 @@ async function setup() {
       user.isLoggedIn = false
     },
   })
-  const config = { useMock: false }
+  const config = { useMock: false, apiBaseUrl: 'https://review.invalid/api/v1' }
+  const purged: string[] = []
   const session = { getEpoch: () => epoch, getToken: () => token }
   const calls: Input[] = []
   let transport: (input: Input) => Promise<unknown> = async (input) =>
     input.method === 'POST' ? accepted : { status: 'processing' }
+  const http = await loadRuntime(
+    readFileSync(new URL('../src/utils/request.ts', import.meta.url), 'utf8'),
+    {
+      config,
+      session: {
+        ...session,
+        clear: () => {
+          token = ''
+          epoch++
+        },
+      },
+      uni: {
+        request: (input: Input & { success: (value: unknown) => void; fail: () => void }) => {
+          void transport(input).then(input.success, input.fail)
+        },
+        $emit: (event: string) => {
+          if (event === 'auth:expired') {
+            user.clearSession()
+            user.expired = true
+          }
+        },
+      },
+    },
+  )
   const api = await loadRuntime(
     readFileSync(new URL('../src/api/deletion.ts', import.meta.url), 'utf8'),
     {
       request: async (input: Input) => {
         calls.push(input)
-        return transport(input)
+        return realRequest ? http.request(input) : transport(input)
       },
     },
   )
@@ -76,17 +102,23 @@ async function setup() {
       useUserStore: () => user,
       config,
       session,
-      RequestError,
+      RequestError: realRequest ? http.RequestError : RequestError,
       ...api,
       canDeleteAccount,
       validDeletionReceipt,
       deletionAccepted,
       deletionStatus,
+      clearDeletionLocal: (owner: string) => {
+        purged.push(owner)
+        return true
+      },
     },
   )
   const store = module.useDeletionStore()
   return {
     store,
+    purged,
+    http,
     user,
     calls,
     config,
@@ -258,13 +290,14 @@ test('REQ-018：匿名查询不登录也可用，畸形句柄不请求，切账�
   assert.equal(h.store.status, null)
   assert.equal(h.store.receipt, '')
 })
-async function page() {
-  const h = await setup()
+async function page(realRequest = false) {
+  const h = await setup(realRequest)
+  const launches: string[] = []
   const hooks: Record<string, () => unknown> = {}
   let callback: ((value: { confirm: boolean }) => void) | undefined
   const r = await loadRuntime(
     pageScript(new URL('../src/pages/deletion/index.vue', import.meta.url)) +
-      '\nexport { acknowledged, confirmDeletion, refresh, inputReceipt, queryReceipt, busy, eligible, maySubmit, notice }',
+      '\nexport { acknowledged, confirmDeletion, refresh, busy, eligible, maySubmit, notice }',
     {
       config: h.config,
       useUserStore: () => h.user,
@@ -273,6 +306,10 @@ async function page() {
       canDeleteAccount,
       validDeletionReceipt,
       uni: {
+        reLaunch: (options: { url: string }) => {
+          assert.equal(options.url, '/pages/profile/index')
+          launches.push(options.url)
+        },
         showModal: (options: { success: (value: { confirm: boolean }) => void }) => {
           callback = options.success
         },
@@ -290,7 +327,7 @@ async function page() {
   )
   hooks.show!()
   await settle()
-  return { ...h, r, hooks, confirm: (confirm: boolean) => callback!({ confirm }) }
+  return { ...h, r, hooks, launches, confirm: (confirm: boolean) => callback!({ confirm }) }
 }
 test('REQ-018：显式勾选加弹窗确认，取消和离页阻止写入，确认后版本复核', async () => {
   const h = await page()
@@ -300,6 +337,8 @@ test('REQ-018：显式勾选加弹窗确认，取消和离页阻止写入，确�
   await h.r.confirmDeletion()
   h.confirm(false)
   assert.equal(h.calls.length, 0)
+  assert.equal(h.r.acknowledged.value, false)
+  h.r.acknowledged.value = true
   await h.r.confirmDeletion()
   h.hooks.hide!()
   h.confirm(true)
@@ -330,7 +369,7 @@ test('注销资格读取失败时保持关闭，重试成功后恢复提交', as
   assert.equal(h.r.maySubmit.value, true)
 })
 
-test('REQ-018：离页不丢在途受理与回执，返回页可继续查询', async () => {
+test('REQ-018：离页不丢在途受理，确认后直接返回个人中心', async () => {
   const h = await page()
   h.r.acknowledged.value = true
   let finish!: (value: unknown) => void
@@ -360,4 +399,136 @@ test('REQ-018：结果不明后会话过期仍保留提示，应用恢复不并�
   assert.ok(h.store.error)
   const app = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
   assert.ok(app.includes('deletion.submitting || deletion.uncertain'))
+})
+
+test('注销响应丢失自动以原参数和原键核实一次，收到受理后清理会话', async () => {
+  const h = await page()
+  let first = true
+  h.transport(async () => {
+    if (first) {
+      first = false
+      throw new Error('超时')
+    }
+    return accepted
+  })
+  h.r.acknowledged.value = true
+  await h.r.confirmDeletion()
+  h.confirm(true)
+  await settle()
+  assert.equal(h.calls.length, 2)
+  assert.deepEqual(h.calls[0], h.calls[1])
+  assert.equal(h.clears(), 1)
+  assert.equal(h.r.acknowledged.value, false)
+})
+test('注销会话失效不能自动重放，受理前核对版本发现变化须重新确认', async () => {
+  const h = await page()
+  h.user.refresh = async () => {
+    h.user.user!.version++
+  }
+  h.r.acknowledged.value = true
+  await h.r.confirmDeletion()
+  assert.equal(h.r.acknowledged.value, false)
+  assert.equal(h.calls.length, 0)
+  h.user.refresh = async () => {}
+  h.transport(async () => {
+    h.user.clearSession()
+    throw new RequestError(401)
+  })
+  h.r.acknowledged.value = true
+  await h.r.confirmDeletion()
+  h.confirm(true)
+  await settle()
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.store.uncertain, true)
+  assert.equal(h.store.receipt, '')
+})
+test('注销隔离本机个人偏好和设备草稿，其他环境和其他账号保留', async () => {
+  const account = 'student'
+  const removed: string[] = []
+  const r = await loadRuntime(
+    readFileSync(new URL('../src/utils/deletion-local.ts', import.meta.url), 'utf8'),
+    {
+      config: { apiBaseUrl: 'local' },
+      PREFIX: 'uni-starter:',
+      preferenceKey: (owner: string) => 'preference:' + owner,
+      clearGuideRecoveryAccount: (owner: string) => removed.push('guide:' + owner),
+      uni: {
+        getStorageInfoSync: () => ({
+          keys: [
+            'uni-starter:content-draft-v1:local:wish:student:new',
+            'uni-starter:content-draft-v1:local:whisper:student:new',
+            'uni-starter:content-draft-v1:other:wish:student:new',
+            'uni-starter:content-draft-v1:local:wish:peer:new',
+            'uni-starter:theme',
+          ],
+        }),
+        removeStorageSync: (key: string) => removed.push(key),
+      },
+    },
+  )
+  assert.equal(r.clearDeletionLocal(account), true)
+  assert.equal(removed.length, 6)
+  assert.ok(removed.every((key) => key.includes(account) && !key.includes('other')))
+})
+
+test('注销采用实际请求层，未读 401 和受理 202 先后次序均只清一次并重置页面，换号拒绝回执', async () => {
+  for (const order of ['expired-first', 'accepted-first', 'switched', 'invalid']) {
+    const h = await page(true)
+    let poll!: (value: unknown) => void
+    let deletion!: (value: unknown) => void
+    h.transport(
+      (input) =>
+        new Promise((resolve) => {
+          if (input.method === 'POST') deletion = resolve
+          else poll = resolve
+        }),
+    )
+    const unread = h.http
+      .request({ url: '/me/notifications/summary', silent: true })
+      .catch(() => {})
+    h.r.acknowledged.value = true
+    await h.r.confirmDeletion()
+    h.confirm(true)
+    const expire = async () => {
+      poll({ statusCode: 401, data: { code: 401, request_id: 'expired' } })
+      await unread
+    }
+    if (order !== 'accepted-first') await expire()
+    if (order === 'switched') {
+      h.user.user = { ...actor, id: 'new-owner' }
+      h.epoch()
+    }
+    deletion({
+      statusCode: 202,
+      data: { code: 0, request_id: 'accepted', data: order === 'invalid' ? {} : accepted },
+    })
+    await settle()
+    if (order === 'accepted-first') await expire()
+    assert.deepEqual(h.purged, [actor.id])
+    assert.equal(h.clears(), 1)
+    assert.equal(h.store.uncertain, order === 'invalid')
+    const success = order === 'expired-first' || order === 'accepted-first'
+    assert.equal(h.store.receipt, success ? accepted.deletion_receipt : '')
+    assert.equal(h.launches.length, success ? 1 : 0)
+    if (success) assert.equal(h.user.expired, false)
+    if (order === 'switched') assert.equal(h.user.user?.id, 'new-owner')
+  }
+})
+
+test('注销回包丢失，原键核实收到 401 时清私有数据，仍保留未知结果', async () => {
+  const h = await page(true)
+  h.transport(async () => {
+    if (h.calls.length === 1) throw new Error('超时')
+    return { statusCode: 401, data: { code: 401, request_id: 'expired' } }
+  })
+  h.r.acknowledged.value = true
+  await h.r.confirmDeletion()
+  h.confirm(true)
+  await settle()
+  assert.equal(h.calls.length, 2)
+  assert.deepEqual(h.calls[0], h.calls[1])
+  assert.deepEqual(h.purged, [actor.id])
+  assert.equal(h.store.uncertain, true)
+  assert.equal(h.store.receipt, '')
+  assert.equal(h.launches.length, 0)
 })

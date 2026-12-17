@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { useCommentIdentity } from '@/stores/comment-identity'
 import { refreshDictionaries } from '@/features/dictionaries/load'
 import { onAppShow, onAppHide, onThemeChange } from '@dcloudio/uni-app'
@@ -25,11 +26,19 @@ function refreshPublicDictionaries() {
       /* 保留已验证快照，首次失败显示安全占位。 */
     })
 }
+const deletion = useDeletionStore()
+// 确认注销后同时暂停已有轮询与新轮询，前台且命令已结束才恢复。
+watch(
+  () => deletion.submitting || deletion.uncertain,
+  (paused) => {
+    if (paused) unread.stop()
+    else if (foreground === 'normal') unread.start()
+  },
+  { flush: 'sync' },
+)
 function resumeSession() {
-  unread.start()
-  // 注销在途或结果不明时避免并发资格查询清掉会话，导致已受理回执被当作旧响应丢弃。
-  const deletion = useDeletionStore()
   if (deletion.submitting || deletion.uncertain) return
+  unread.start()
   void useUserStore()
     .refresh(false, true)
     .then(() => useCommentIdentity().refresh())
@@ -42,6 +51,7 @@ onAppShow(() => {
   // 微信热启动的入口参数不一定对应当前页面，等实际显示的页面通知后再恢复会话。
   foreground = 'waiting'
   // #ifndef MP-WEIXIN
+  foreground = 'normal'
   refreshPublicDictionaries()
   resumeSession()
   // #endif

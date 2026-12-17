@@ -237,14 +237,21 @@ export async function request<T>(options: RequestOptions): Promise<T> {
     })
     // 平台回调只交付响应；校验放在 Promise 之后，校验器抛错也会正常拒绝请求。
     if (epoch !== session.getEpoch()) {
-      if (
-        canRetryPublic &&
+      const expired =
         !session.getToken() &&
         lastExpiration?.before === epoch &&
         lastExpiration.after === session.getEpoch()
+      if (expired && canRetryPublic) return await readAsGuest()
+      // 同一令牌刚被并发 401 清掉时，仍核验注销受理凭据。换号、重新登录及普通响应一律隔离。
+      if (
+        !expired ||
+        !token ||
+        options.auth === false ||
+        options.method !== 'POST' ||
+        options.url !== '/me/deletion-requests' ||
+        response.statusCode !== 202
       )
-        return await readAsGuest()
-      throw new RequestError('会话已变化，请重新操作', -1, 'SESSION_CHANGED')
+        throw new RequestError('会话已变化，请重新操作', -1, 'SESSION_CHANGED')
     }
     const body = response.data as ApiResponse<T>
     if (response.statusCode === 401 && options.auth !== false && token) {

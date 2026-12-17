@@ -3,18 +3,26 @@ import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
 import { useUserStore } from '@/stores/user'
 import { useDeletionStore } from '@/stores/deletion'
 import { session } from '@/utils/session'
-import { canDeleteAccount, validDeletionReceipt } from '@/utils/deletion'
+import { canDeleteAccount } from '@/utils/deletion'
 
 const user = useUserStore()
 const deletion = useDeletionStore()
 const acknowledged = ref(false)
-const inputReceipt = ref('')
+watch(
+  [() => user.user?.id, () => session.getEpoch()],
+  () => {
+    acknowledged.value = false
+    checked.value = false
+    confirming.value = false
+  },
+  { flush: 'sync' },
+)
 const preparing = ref(false)
 const confirming = ref(false)
 const notice = ref('')
@@ -54,67 +62,83 @@ async function confirmDeletion() {
   if (!maySubmit.value) return
   const owner = user.user!.id
   const epoch = session.getEpoch()
+  const version = user.user!.version
   await refresh()
   if (!visible || owner !== user.user?.id || epoch !== session.getEpoch() || !maySubmit.value)
     return
-  const version = user.user!.version
+  if (version !== user.user!.version) {
+    acknowledged.value = false
+    notice.value = '账号信息已更新，请重新核对并勾选。'
+    return
+  }
   const current = generation
   confirming.value = true
   uni.showModal({
-    title: '确认注销账号',
+    title: '确认注销本人账号？',
     content:
       '受理后当前会话将失效，普通内容和相关交互不可继续访问，清理将在后台进行。此操作不可撤销，是否确认提交？',
     confirmText: '确认注销',
     success: (result) => {
+      if (current !== generation) return
       confirming.value = false
+      if (!result.confirm || version !== user.user?.version) {
+        acknowledged.value = false
+        if (result.confirm) notice.value = '账号信息已更新，请重新核对并勾选。'
+        return
+      }
       if (
-        !result.confirm ||
         !visible ||
-        current !== generation ||
         !acknowledged.value ||
         owner !== user.user?.id ||
         epoch !== session.getEpoch()
       )
         return
+      acknowledged.value = false
       void submitDeletion(owner, epoch, version)
     },
     fail: () => {
+      if (current !== generation) return
+      acknowledged.value = false
       confirming.value = false
     },
   })
 }
 async function submitDeletion(owner: string, epoch: number, version: number, retry = false) {
   await deletion.submit(owner, epoch, version, retry)
-  if (visible && deletion.receipt && !deletion.error)
-    notice.value = '注销申请已受理，请保存删除回执并查询清理进度。'
+  // 首次响应丢失时，只允许原有效会话核实同一请求，禁止构造新命令。
+  if (
+    !retry &&
+    deletion.uncertain &&
+    owner === user.user?.id &&
+    epoch === session.getEpoch() &&
+    session.getToken()
+  ) {
+    await deletion.submit(owner, epoch, version, true)
+  }
+  if (deletion.receipt && !session.getToken()) {
+    const warning = deletion.error
+    const message = '注销已受理，已退出登录。其余清理由系统自动完成。'
+    notice.value = message
+    uni.reLaunch({
+      url: '/pages/profile/index',
+      success: () => {
+        if (session.getToken()) return
+        uni.$emit('app:notice', {
+          message,
+          description: warning || undefined,
+          kind: warning ? 'warning' : 'success',
+        })
+      },
+    })
+    return
+  }
+  if (visible && !deletion.uncertain && deletion.error && session.getToken()) {
+    await refresh()
+  }
 }
 function retry() {
   if (busy.value || !visible || !deletion.uncertain) return
   return submitDeletion('', -1, -1, true)
-}
-function queryReceipt() {
-  if (busy.value) return
-  const handle = inputReceipt.value.trim()
-  if (!validDeletionReceipt(handle)) {
-    notice.value = '请输入有效的删除回执。'
-    return
-  }
-  notice.value = ''
-  inputReceipt.value = ''
-  return deletion.read(handle)
-}
-function copyReceipt() {
-  if (!deletion.receipt || busy.value) return
-  uni.setClipboardData({
-    data: deletion.receipt,
-    showToast: false,
-    success: () => {
-      if (visible) notice.value = '回执已复制，请自行妥善保存，勿分享给他人。'
-    },
-    fail: () => {
-      if (visible) notice.value = '回执复制失败，请重试。'
-    },
-  })
 }
 function toggle(event: { detail: { value: string[] } }) {
   acknowledged.value = event.detail.value.includes('ack')
@@ -126,7 +150,6 @@ function leave() {
   confirming.value = false
   checked.value = false
   acknowledged.value = false
-  inputReceipt.value = ''
   notice.value = ''
 }
 onShow(() => {
@@ -137,8 +160,7 @@ onHide(leave)
 onUnload(leave)
 onPullDownRefresh(async () => {
   try {
-    if (deletion.receipt) await deletion.read()
-    else await refresh()
+    await refresh()
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -147,7 +169,7 @@ useLoginRefresh(() => refresh())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="注销账号" description="先核对资格与后果，再决定是否提交。" />
+    <PageHeading title="账号注销" description="请先了解注销会带来的影响。" />
     <view class="ui-section ui-stack">
       <text class="ui-copy"
         >注销受理后，账号会话将撤销，普通资料、心愿、故事、申请和双方普通聊天等进入清理，相关内容不可继续访问，旧审核或投递不会恢复这些内容。</text
@@ -159,12 +181,13 @@ useLoginRefresh(() => refresh())
         >已认定违规或已生成危机事件的限定证据按规则保留。备份保留 90
         天，恢复须重新执行删除；注销不表示立即抹除全部备份或合法保留证据。</text
       >
-      <text class="ui-copy">提交不可撤销。处理完成前只显示处理中，不代表全部物理清理已完成。</text>
+      <text class="ui-copy">注销不可撤销。受理后立即退出所有设备，系统会自动继续清理。</text>
     </view>
-    <text v-if="config.useMock" class="ui-copy">合成模式不提交注销，也不查询真实回执。</text>
+    <text v-if="config.useMock" class="ui-copy">合成模式不提交注销。</text>
     <template v-if="!deletion.receipt && !deletion.uncertain">
       <LoginLink v-if="!user.isLoggedIn" class="ui-link">前往登录</LoginLink>
       <button
+        v-if="user.isLoggedIn && (!checked || !user.validated)"
         class="ui-button"
         :disabled="busy || config.useMock"
         :loading="isPageActionPending('pages-deletion-index-button-1')"
@@ -179,7 +202,10 @@ useLoginRefresh(() => refresh())
         >
         <text v-else-if="checked && !eligible" class="ui-copy">当前服务未开放账号注销。</text>
       </template>
-      <checkbox-group @change="runPageAction(() => toggle($event))">
+      <checkbox-group
+        v-if="user.isLoggedIn && eligible"
+        @change="runPageAction(() => toggle($event))"
+      >
         <label
           ><checkbox
             value="ack"
@@ -189,7 +215,8 @@ useLoginRefresh(() => refresh())
         >
       </checkbox-group>
       <button
-        class="ui-button"
+        v-if="user.isLoggedIn"
+        class="ui-button ui-button-primary"
         :disabled="!maySubmit"
         :loading="isPageActionPending('pages-deletion-index-button-2')"
         @click="runPageAction(() => confirmDeletion(), 'pages-deletion-index-button-2')"
@@ -199,76 +226,17 @@ useLoginRefresh(() => refresh())
     </template>
     <text v-if="deletion.submitting" class="ui-copy">正在提交，请等待受理结果…</text>
     <view v-if="deletion.uncertain" class="ui-section ui-stack">
-      <text class="ui-copy"
-        >注销结果尚未确认，请勿重复发起。会话失效不等于已取得删除回执或清理完成。</text
-      >
+      <text class="ui-copy">注销结果尚未确认，请勿重复发起。系统会继续处理已受理的任务。</text>
       <button
         class="ui-button"
         :disabled="busy || !user.isLoggedIn"
         :loading="isPageActionPending('pages-deletion-index-button-3')"
         @click="runPageAction(() => retry(), 'pages-deletion-index-button-3')"
       >
-        手动重试原请求
+        核实本次结果
       </button>
     </view>
-    <view v-if="deletion.receipt" class="ui-section ui-stack">
-      <text class="ui-copy"
-        >删除回执已取得。回执是查询凭证，仅在本次应用运行期间保留，请自行保存。</text
-      >
-      <text class="ui-copy" selectable>{{ deletion.receipt }}</text>
-      <button
-        class="ui-button"
-        :disabled="busy"
-        :loading="isPageActionPending('pages-deletion-index-button-4')"
-        @click="runPageAction(() => copyReceipt(), 'pages-deletion-index-button-4')"
-      >
-        复制回执
-      </button>
-      <button
-        class="ui-button"
-        :disabled="busy || config.useMock"
-        :loading="isPageActionPending('pages-deletion-index-button-5')"
-        @click="runPageAction(() => deletion.read(), 'pages-deletion-index-button-5')"
-      >
-        查询当前进度
-      </button>
-    </view>
-    <view v-if="deletion.status" class="ui-section ui-stack">
-      <text v-if="deletion.status.status === 'processing'" class="ui-copy"
-        >处理中：后台清理尚未完成。</text
-      >
-      <text v-else class="ui-copy"
-        >已完成：服务端报告本次注销清理完成。合法保留证据及备份规则仍适用。</text
-      >
-      <text
-        v-if="deletion.status.status === 'processing' && deletion.status.retryable_error"
-        class="ui-copy"
-        >后台清理遇到可重试问题，仍需等待后续处理。</text
-      >
-    </view>
-    <view class="ui-section ui-stack">
-      <text class="ui-copy"
-        >已有删除回执可直接查询，无需登录。回执无效或过期不代表清理已停止或完成。</text
-      >
-      <input
-        v-model="inputReceipt"
-        class="ui-input"
-        placeholder-class="field-placeholder"
-        :disabled="busy"
-        :maxlength="2048"
-        placeholder="输入自行保存的删除回执"
-      />
-      <button
-        class="ui-button"
-        :disabled="busy || config.useMock || !inputReceipt.trim()"
-        :loading="isPageActionPending('pages-deletion-index-button-6')"
-        @click="runPageAction(() => queryReceipt(), 'pages-deletion-index-button-6')"
-      >
-        使用回执查询
-      </button>
-    </view>
-    <text v-if="deletion.reading" class="ui-copy">正在读取进度…</text>
-    <AppNotice :message="notice" kind="info" />
-    <AppNotice :message="deletion.error" kind="error" />
+    <AppNotice :message="notice" :kind="deletion.receipt ? 'success' : 'info'" />
+    <AppNotice :message="deletion.error" :kind="deletion.uncertain ? 'uncertain' : 'error'" />
   </AppPage>
 </template>

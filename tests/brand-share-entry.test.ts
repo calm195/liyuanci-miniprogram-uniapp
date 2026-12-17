@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { reactive } from 'vue'
 import { loadRuntime, pageScript } from './support/page-runtime.ts'
 
 type Query = Record<string, string>
@@ -8,6 +9,7 @@ type Query = Record<string, string>
 async function setupApp(weixin = true) {
   const state = { token: '测试会话', browseOnly: false }
   const calls: string[] = []
+  const deletion = reactive({ submitting: false, uncertain: false })
   const events: Record<string, (visit: unknown) => void> = {}
   let appShow!: (options?: { path: string; query?: Query }) => void
   let appHide!: () => void
@@ -35,7 +37,7 @@ async function setupApp(weixin = true) {
     session: { getToken: () => state.token },
     isShareBrowseOnly: () => state.browseOnly,
     useThemeStore: () => ({ updateSystemMode() {} }),
-    useDeletionStore: () => ({}),
+    useDeletionStore: () => deletion,
     useUnreadStore: () => ({ start: () => calls.push('start'), stop: () => calls.push('stop') }),
     useEntryStore: () => entry,
     useUserStore: () => ({ refresh: async () => calls.push('refresh') }),
@@ -63,7 +65,7 @@ async function setupApp(weixin = true) {
     load(query)
     return show
   }
-  return { state, calls, entry, appShow, appHide, page }
+  return { state, calls, entry, appShow, appHide, page, deletion }
 }
 
 test('微信热启动采用当前页面，旧品牌参数或空参数不会错误启停账号读取', async () => {
@@ -187,4 +189,24 @@ test('品牌预览仅在完整小程序内重开干净首页，失败可重试',
   assert.equal(calls[1]!.url, '/pages/index/index')
   calls[1]!.complete()
   assert.equal(page.error.value, '')
+})
+
+test('注销提交和结果未知期间停止未读轮询，恢复前台也不发起资格查询', async () => {
+  const { page, appShow, appHide, deletion, calls } = await setupApp()
+  const show = await page('pages/deletion/index', {})
+  appShow()
+  show()
+  assert.ok(calls.includes('start'))
+  deletion.submitting = true
+  assert.equal(calls.at(-1), 'stop')
+  calls.length = 0
+  appHide()
+  appShow()
+  show()
+  deletion.uncertain = true
+  deletion.submitting = false
+  assert.equal(calls.includes('start'), false)
+  assert.equal(calls.includes('refresh'), false)
+  deletion.uncertain = false
+  assert.equal(calls.at(-1), 'start')
 })

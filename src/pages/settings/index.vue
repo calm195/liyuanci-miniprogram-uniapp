@@ -1283,7 +1283,7 @@ useLoginRefresh(() => load())
     </view>
     <AppNotice :message="notice" kind="info" />
     <AppNotice :message="error" kind="error" />
-    <navigator url="/pages/deletion/index" class="ui-section">账号注销与删除进度</navigator>
+    <navigator url="/pages/deletion/index" class="ui-section">账号注销</navigator>
   </AppPage>
 </template>
 

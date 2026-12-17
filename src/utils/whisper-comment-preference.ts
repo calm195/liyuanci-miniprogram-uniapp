@@ -5,7 +5,7 @@ import { matchesSchema } from '@/utils/whispers-schema'
 import { whisperSchemas } from '@/utils/whispers-contract-extensions'
 import type { IdentityInput, ModuleConfig, NicknameState } from '@/types/whispers'
 
-function preferenceKey(owner: string) {
+export function preferenceKey(owner: string) {
   return `liyuanci:comment-identity:${encodeURIComponent(config.apiBaseUrl)}:${encodeURIComponent(owner)}`
 }
 export function readCommentIdentityPreference(

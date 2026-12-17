@@ -2,7 +2,7 @@ interface StorageItem<T> {
   value: T
   expiresAt: number | null
 }
-const PREFIX = 'uni-starter:'
+export const PREFIX = 'uni-starter:'
 
 export const storage = {
   // ttl 使用毫秒；未指定时永久保存。仅删除本模板键，不影响其他业务缓存。
