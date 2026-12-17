@@ -94,6 +94,7 @@ function choose(mode: IdentityInput['mode']) {
   if (props.disabled || props.fixed) return
   error.value = ''
   if (mode === 'semi') {
+    if (noTags.value) return
     if (props.identity.mode === 'semi' && !store.issue(props.identity)) save(props.identity)
     else picking.value = !picking.value
   } else if (mode === 'named') {
@@ -169,7 +170,7 @@ function toggle(key: keyof Tags) {
         :key="opt.key"
         class="mode"
         :class="{ chosen: !invalid && identity.mode === opt.key }"
-        :disabled="disabled"
+        :disabled="disabled || (opt.key === 'semi' && noTags)"
         :aria-pressed="!invalid && identity.mode === opt.key"
         @click="choose(opt.key)"
       >
@@ -196,7 +197,7 @@ function toggle(key: keyof Tags) {
         }}</text>
       </button>
     </view>
-    <view v-if="picking && noTags" class="missing"
+    <view v-if="expanded && !fixed && noTags" class="missing"
       ><text class="sub">暂无可用资料</text
       ><button @click="completeProfile">去补充资料 ›</button></view
     >

@@ -63,6 +63,30 @@ export function notificationConversation(notification: AppNotification): string 
 }
 
 export function notificationDestination(notification: AppNotification) {
+  // 仅使用明确的本人发言引用，原内容引用不能充当评论标识。
+  if (
+    notification.comment_id &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(notification.comment_id)
+  ) {
+    const source = (
+      {
+        wish_comment_rejected: 'wish',
+        whisper_comment_rejected: 'whisper',
+        guide_comment_rejected: 'guide',
+        learning_course_comment_rejected: 'course',
+        learning_offering_comment_rejected: 'offering',
+      } as Record<string, string>
+    )[notification.kind]
+    if (source)
+      return {
+        url:
+          '/pages/comments/history?source=' +
+          source +
+          '&id=' +
+          encodeURIComponent(notification.comment_id),
+        label: '查看我的评论',
+      }
+  }
   if (notification.kind === 'whisper_comment_rejected')
     return { url: '/pages/whispers/settings?tab=comments', label: '查看我的暖评' }
   // 无目标的审核通知仅供本人阅读，不将其他字段解释为公开文章链接。

@@ -23,9 +23,21 @@ const rename = ref(false)
 
 const user = useUserStore()
 const tab = ref<'nickname' | 'comments'>('nickname')
+let redirecting = false
 onLoad((query) => {
   rename.value = query?.rename === '1'
-  if (query?.tab === 'comments') tab.value = 'comments'
+  if (query?.tab === 'comments' && !rename.value) {
+    redirecting = true
+    const target = query.id ?? query.commentId
+    const reference = typeof target === 'string' ? '&id=' + encodeURIComponent(target) : ''
+    uni.redirectTo({
+      url: '/pages/comments/history?source=whisper' + reference,
+      fail: () => {
+        redirecting = false
+        void switchTab('comments')
+      },
+    })
+  }
 })
 const state = ref<NicknameState | null>(null)
 const label = ref('')
@@ -64,7 +76,7 @@ const candidateLabels = {
   isolated: '安全处理中',
 }
 async function load(more = false) {
-  if (more && !cursor.value) return
+  if (redirecting || (more && !cursor.value)) return
   const previous = more ? cursor.value! : undefined
   const selected = tab.value
   await page.read(async (active) => {
@@ -194,31 +206,14 @@ useLoginRefresh(() => load())
 <template>
   <AppPage responsive-padding>
     <LoginLink v-if="!user.isLoggedIn" class="ui-link">登录后设置评论身份</LoginLink>
-    <view v-else class="settings-tabs">
-      <button
-        class="ui-button"
-        :class="{ selected: tab === 'nickname' }"
-        :disabled="locked"
-        :loading="isPageActionPending('whisper-settings-tab-nickname')"
-        @click="runPageAction(() => switchTab('nickname'), 'whisper-settings-tab-nickname')"
-      >
-        身份与昵称
-      </button>
-      <button
-        class="ui-button"
-        :class="{ selected: tab === 'comments' }"
-        :disabled="locked"
-        :loading="isPageActionPending('whisper-settings-tab-comments')"
-        @click="runPageAction(() => switchTab('comments'), 'whisper-settings-tab-comments')"
-      >
-        我的评论
-      </button>
-    </view>
-    <view v-if="tab === 'nickname' && state" class="identity-settings">
+    <view
+      v-if="tab === 'nickname' && user.isLoggedIn && (state || identities.candidates)"
+      class="identity-settings"
+    >
       <view class="identity-banner">
         <image class="pond" src="/static/illustrations/pond.jpg" mode="aspectFill" />
         <text class="identity-settings-title" role="heading">评论身份</text>
-        <text class="identity-settings-caption">心愿与悄悄话共用</text>
+        <text class="identity-settings-caption">用于新的心愿普通评论、暖评和回复</text>
       </view>
       <view class="identity-card">
         <CommentIdentity
@@ -243,9 +238,9 @@ useLoginRefresh(() => load())
       <view v-if="state.candidate" class="notice"
         ><text class="ui-copy truncate-name">{{ state.candidate.label }}</text
         ><text class="ui-copy">{{ candidateLabels[state.candidate.status] }}</text
-        ><text v-if="state.candidate.review_result?.decision === 'rejected'" class="ui-copy"
-          >你发布的内容含有违规信息</text
-        ></view
+        ><text v-if="state.candidate.review_result?.decision === 'rejected'" class="ui-copy">{{
+          state.candidate.review_result.reason || '昵称未通过审核，请修改后重新提交。'
+        }}</text></view
       >
       <input
         v-if="canSave && rename"

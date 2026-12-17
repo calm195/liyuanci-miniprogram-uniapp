@@ -345,9 +345,13 @@
       }
     },
     {
+      "path": "pages/comments/history",
+      "style": { "navigationBarTitleText": "我的评论", "enablePullDownRefresh": true }
+    },
+    {
       "path": "pages/whispers/settings",
       "style": {
-        "navigationBarTitleText": "悄悄话设置",
+        "navigationBarTitleText": "评论身份",
         "enablePullDownRefresh": true
       }
     },
