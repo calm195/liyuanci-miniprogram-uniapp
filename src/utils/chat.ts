@@ -85,14 +85,19 @@ export function notificationDestination(notification: AppNotification) {
   if (notification.kind === 'crisis_care') {
     return { url: `/pages/care/index?id=${ref}`, label: '查看援助资源' }
   }
+  if (
+    (notification.kind === 'penalty_notice' || notification.kind === 'appeal_result') &&
+    notification.target_kind
+  )
+    return null
   if (notification.kind === 'penalty_notice') {
     return {
-      url: `/pages/safety/index?penaltyId=${ref}&notificationId=${encodeURIComponent(notification.id)}`,
+      url: `/pages/safety/index?from=notice&tab=appeals&penaltyId=${ref}&notificationId=${encodeURIComponent(notification.id)}`,
       label: '查看账号处置',
     }
   }
   if (notification.kind === 'appeal_result') {
-    return { url: '/pages/safety/index?tab=appeals', label: '查看申诉结果' }
+    return { url: `/pages/safety/index?tab=appeals&appealId=${ref}`, label: '查看申诉结果' }
   }
   switch (notification.target_kind) {
     case 'wish':

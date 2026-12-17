@@ -22,8 +22,13 @@ export type ApplicationManageRecovery = Owner & {
   application: { id: string; version: number }
   wishVersion?: number
 }
+type AppealRecovery = Owner & {
+  kind: 'appeal'
+  penalty: string
+  body: string
+}
 export type ActionRecovery =
-  WishActionRecovery | ApplicationSubmitRecovery | ApplicationManageRecovery
+  WishActionRecovery | ApplicationSubmitRecovery | ApplicationManageRecovery | AppealRecovery
 
 // 仅在本次账号会话的内存中保留原请求，页面重建可核实，退出或换会话即清除。
 export const useActionRecoveryStore = defineStore('action-recovery', () => {

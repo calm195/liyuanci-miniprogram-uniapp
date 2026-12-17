@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive } from 'vue'
-import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
+import { loadRuntime, pageScript, settle, actionRecoveryStore } from './support/page-runtime.ts'
 import { findSafetyItem, validWarning, warningConfirmable } from '../src/utils/safety.ts'
 import type { Warning } from '../src/types/safety.ts'
 import { mergeMessages } from '../src/utils/chat.ts'
@@ -112,6 +112,7 @@ async function setup(page = 'safety', query: Record<string, string> = {}) {
     page === 'safety'
       ? 'tab,warnings,appeals,selected,cursor,countdown,penaltyId,body,busy,writing,uncertain,error,notice,scoped,mayAck,load,refreshWarning,warningAction,appeal,openAppeal,selectTab,permitted'
       : 'kind,id,types,code,description,ready,busy,writing,uncertain,finished,error,notice,scoped,maySubmit,load,submit'
+  const recovery = await actionRecoveryStore(user, { getEpoch: () => epoch, getToken: () => token })
   const runtime = await loadRuntime(
     pageScript(new URL(`../src/pages/${page}/index.vue`, import.meta.url))
       .replace(/globalThis\.setInterval/g, 'timers.setInterval')
@@ -120,6 +121,7 @@ async function setup(page = 'safety', query: Record<string, string> = {}) {
       ...api,
       ...helpers,
       timers,
+      useActionRecoveryStore: () => recovery,
       config,
       RequestError,
       useUserStore: () => user,
@@ -670,4 +672,93 @@ test('REQ-018：同账号令牌epoch变化时忽略晚到回执并解除忙碌�
   assert.equal(s.r.finished.value, false)
   assert.equal(s.r.ready.value, false)
   assert.equal(s.r.notice.value, '')
+})
+
+test('本人通知先核验目标再区分警告与处罚，申诉回执失效不会冒选其他条', async () => {
+  const h = await setup('safety', {
+    from: 'notice',
+    tab: 'appeals',
+    penaltyId: initial.id,
+    notificationId: 'n',
+  })
+  assert.equal(h.r.tab.value, 'warnings')
+  assert.equal(h.r.warnings.value[0].id, initial.id)
+  const a = await setup('safety', { tab: 'appeals', appealId: 'missing' })
+  assert.match(a.r.notice.value, /失效/)
+  assert.equal(a.r.penaltyId.value, '')
+})
+test('申诉网络中断后离页，重新核验同一目标时恢复原内容与幂等键', async () => {
+  const h = await setup('safety', { tab: 'appeals', penaltyId: initial.id, notificationId: 'n' })
+  h.r.body.value = '合成申诉说明'
+  h.transport(async (input) => {
+    if (input.method === 'POST') throw new Error('超时')
+    return { items: [], next_cursor: null }
+  })
+  await h.r.appeal()
+  h.hooks.hide()
+  h.hooks.show()
+  await settle()
+  assert.equal(h.r.uncertain.value, true)
+  assert.equal(h.r.body.value, '合成申诉说明')
+  await h.r.appeal()
+  const submissions = h.calls.filter((i) => i.method === 'POST')
+  assert.equal(submissions.length, 2)
+  assert.deepEqual(submissions[0], submissions[1])
+})
+
+test('通知定位第 21 条警告，翻页后引用与倒数保持有效，提交最新版本且仅一次', async () => {
+  const s = await setup('safety', { warningId: initial.id })
+  const first = Array.from({ length: 20 }, (_, i) => ({ ...initial, id: 'other-' + i }))
+  let latest = { ...displayed, server_now: '2026-10-23T00:00:29Z', remaining_seconds: 1 }
+  s.transport(async (input) => {
+    if (input.method) return { ...due, version: 7, acknowledged_at: due.server_now }
+    if (input.url.includes('cursor=')) return { items: [{ ...latest }], next_cursor: null }
+    return { items: first, next_cursor: 'next' }
+  })
+  await s.r.load()
+  assert.equal(s.r.warnings.value[0].id, initial.id)
+  assert.equal(s.r.mayAck.value, false)
+  latest = { ...latest, version: 5 }
+  await s.r.load(true)
+  assert.equal(s.r.warnings.value.length, 21)
+  assert.equal(s.r.selected.value, s.r.warnings.value[0])
+  assert.ok(s.hasTimer())
+  await s.r.warningAction(s.r.warnings.value[0], 'ack')
+  assert.equal(s.calls.filter((x) => x.method).length, 0)
+  latest = { ...due, version: 6 }
+  await s.tick()
+  assert.equal(s.r.mayAck.value, true)
+  const warning = s.r.warnings.value[0]
+  await Promise.all([s.r.warningAction(warning, 'ack'), s.r.warningAction(warning, 'ack')])
+  const writes = s.calls.filter((x) => x.method)
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0]!.data, { expected_version: 6 })
+})
+test('申诉超时后代理 403 不清原键，重进核实复用同一请求，可信拒绝才结束', async () => {
+  const s = await setup('safety', {
+    tab: 'appeals',
+    penaltyId: initial.id,
+    notificationId: 'synthetic-notice',
+  })
+  let attempt = 0
+  s.transport(async (input) => {
+    if (!input.method) return { items: [], next_cursor: null }
+    if (++attempt === 1) throw new Error('超时')
+    throw Object.assign(new RequestError(403), { businessError: attempt === 3 })
+  })
+  s.r.body.value = '申诉内容'
+  await s.r.appeal()
+  await s.r.appeal()
+  assert.equal(s.r.uncertain.value, true)
+  s.hooks.hide()
+  s.hooks.show()
+  await settle()
+  assert.equal(s.r.uncertain.value, true)
+  assert.equal(s.r.body.value, '申诉内容')
+  await s.r.appeal()
+  assert.equal(s.r.uncertain.value, false)
+  const writes = s.calls.filter((x) => x.method)
+  assert.equal(writes.length, 3)
+  assert.deepEqual(writes[0], writes[1])
+  assert.deepEqual(writes[1], writes[2])
 })

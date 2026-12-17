@@ -2,7 +2,8 @@
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
-import PageHeading from '@/components/PageHeading.vue'
+import { useActionRecoveryStore } from '@/stores/action-recovery'
+import { displayTime } from '@/utils/time'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
@@ -21,6 +22,11 @@ import {
 import type { Warning, Appeal, AppealInput } from '@/types/safety'
 
 const user = useUserStore()
+const recovery = useActionRecoveryStore()
+const targetAppeal = ref('')
+const targetWarning = ref('')
+const penaltySummary = ref('')
+let fromNotice = false
 const appealLabels: Record<string, string> = {
   pending: '待复核',
   accepted: '已撤销处罚',
@@ -79,6 +85,7 @@ function clear() {
   cursor.value = null
   countdown.value = 0
   penaltyId.value = ''
+  penaltySummary.value = ''
   body.value = ''
   readOwner.value = ''
   readEpoch.value = -1
@@ -89,10 +96,10 @@ function clear() {
 function key() {
   return `safety-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
-function selectWarning(warning: Warning) {
+function selectWarning(warning: Warning, remaining = warning.remaining_seconds) {
   stopTimer()
   selected.value = warning
-  countdown.value = warning.remaining_seconds
+  countdown.value = remaining
   if (!warning.first_displayed_at || warning.remaining_seconds === 0 || warning.acknowledged_at)
     return
   const current = generation
@@ -119,16 +126,19 @@ async function load(more = false) {
   if (writing.value || uncertain.value || (more && (busy.value || !scoped.value || !cursor.value)))
     return
   const current = ++generation
-  const owner = user.user?.id
+  let owner = user.user?.id
   const epoch = session.getEpoch()
   const next = more ? cursor.value! : undefined
   const active = () =>
-    visible && current === generation && owner === user.user?.id && epoch === session.getEpoch()
+    visible &&
+    current === generation &&
+    (!owner || owner === user.user?.id) &&
+    epoch === session.getEpoch()
   if (!more) clear()
   error.value = ''
   notice.value = ''
   busy.value = false
-  if (config.useMock || !owner || !session.getToken()) {
+  if (config.useMock || !session.getToken()) {
     error.value = '请登录并连接真实服务后查看警告与申诉。'
     return
   }
@@ -136,20 +146,75 @@ async function load(more = false) {
   try {
     await user.refresh(false)
     if (!active()) return
+    owner = user.user?.id
+    if (!owner) throw new Error('无法核验本人会话')
     readOwner.value = owner
     readEpoch.value = epoch
-    if (!permitted(tab.value === 'warnings' ? 'getMeWarnings' : 'getMeAppeals'))
-      throw new Error('当前不可读取')
+    if (!permitted(tab.value === 'warnings' ? 'getMeWarnings' : 'getMeAppeals')) {
+      clear()
+      error.value = '当前账号暂无查看权限。'
+      return
+    }
+    if (!more && fromNotice && targetPenalty.value && permitted('getMeWarnings')) {
+      const owned = await ownPenaltyNotification(notificationId.value, targetPenalty.value, active)
+      if (!active()) return
+      if (!owned) {
+        targetPenalty.value = ''
+        notice.value = '当前处罚引用无法核验，请从本人警告或处罚通知重新进入。'
+      } else {
+        const warning = await findSafetyItem(
+          listWarnings,
+          (w) => w.id === targetPenalty.value && validWarning(w),
+          active,
+        )
+        if (!active()) return
+        if (warning) {
+          tab.value = 'warnings'
+          targetWarning.value = warning.id
+          targetPenalty.value = ''
+        }
+      }
+      fromNotice = false
+    }
     if (tab.value === 'warnings') {
       const page = await listWarnings(next)
       if (!active()) return
       checkSafetyPage(page)
       if (page.items.some((item) => !validWarning(item))) throw new Error('警告投影异常')
+      if (!more && targetWarning.value) {
+        const focused =
+          page.items.find((w) => w.id === targetWarning.value) ??
+          (await findSafetyItem(
+            listWarnings,
+            (w) => w.id === targetWarning.value && validWarning(w),
+            active,
+          ))
+        if (!active()) return
+        if (!focused) notice.value = '当前警告已失效或不属于本人。'
+        else {
+          page.items = [focused, ...page.items.filter((w) => w.id !== focused.id)]
+          if (focused.first_displayed_at) selected.value = focused
+        }
+      }
       warnings.value = [
         ...new Map(
           [...(more ? warnings.value : []), ...page.items].map((item) => [item.id, item]),
         ).values(),
       ]
+      // 通知定位会把后续页的警告置顶。翻页合并后重新绑定相同 ID 的最新记录及本轮计时器。
+      const previous = selected.value
+      if (previous) {
+        const latest = warnings.value.find((item) => item.id === previous.id)
+        if (latest && !latest.acknowledged_at && latest.first_displayed_at) {
+          selectWarning(
+            latest,
+            more && latest === previous ? countdown.value : latest.remaining_seconds,
+          )
+        } else {
+          stopTimer()
+          selected.value = null
+        }
+      }
       cursor.value = page.next_cursor
     } else {
       const page = await listAppeals(next)
@@ -165,6 +230,14 @@ async function load(more = false) {
         )
       )
         throw new Error('申诉投影异常')
+      if (!more && targetAppeal.value) {
+        const focused =
+          page.items.find((w) => w.id === targetAppeal.value) ??
+          (await findSafetyItem(listAppeals, (w) => w.id === targetAppeal.value, active))
+        if (!active()) return
+        if (!focused) notice.value = '当前申诉已失效或不属于本人。'
+        else page.items = [focused, ...page.items.filter((w) => w.id !== focused.id)]
+      }
       appeals.value = [
         ...new Map(
           [...(more ? appeals.value : []), ...page.items].map((item) => [item.id, item]),
@@ -174,25 +247,36 @@ async function load(more = false) {
       if (!more && targetPenalty.value && permitted('postMeAppeals')) {
         const owned = warningSource.value
           ? permitted('getMeWarnings') &&
-            !!(await findSafetyItem(
+            (await findSafetyItem(
               listWarnings,
               (w) => w.id === targetPenalty.value && validWarning(w),
               active,
             ))
           : await ownPenaltyNotification(notificationId.value, targetPenalty.value, active)
         if (!active()) return
-        if (owned) penaltyId.value = targetPenalty.value
-        else notice.value = '当前处罚引用无法核验，请从本人警告或处罚通知重新进入。'
+        if (owned) {
+          penaltyId.value = targetPenalty.value
+          if (typeof owned === 'object') penaltySummary.value = owned.notice
+          const saved = recovery.get('penalty:' + penaltyId.value)
+          if (saved?.kind === 'appeal') {
+            pending = { input: { penalty_id: saved.penalty, body: saved.body }, key: saved.key }
+            body.value = saved.body
+            uncertain.value = true
+          }
+        } else notice.value = '当前处罚引用无法核验，请从本人警告或处罚通知重新进入。'
       }
     }
     if (cursor.value) {
       if (seen.has(cursor.value)) throw new Error('列表游标重复')
       seen.add(cursor.value)
     }
-  } catch {
+  } catch (e) {
     if (active()) {
       clear()
-      error.value = '读取失败或当前无权访问，请刷新后重试。'
+      error.value =
+        e instanceof RequestError && [401, 403].includes(e.statusCode)
+          ? '当前账号暂无查看权限。'
+          : '读取失败，请刷新后重试。'
     }
   } finally {
     finish(current)
@@ -258,9 +342,11 @@ async function warningAction(warning: Warning, action: 'display' | 'ack') {
     if (action === 'ack') {
       warnings.value = warnings.value.filter((item) => item.id !== warning.id)
       selected.value = null
-      notice.value = '警告已确认；确认不代表解除其他处罚。'
+      targetWarning.value = ''
+      notice.value = '警告已确认，确认不代表解除其他处罚。'
     } else {
       warnings.value = warnings.value.map((item) => (item.id === warning.id ? result : item))
+      targetWarning.value = warning.id
       selectWarning(result)
     }
   } catch {
@@ -296,12 +382,28 @@ async function appeal() {
         }),
       )
       if (!confirmed || !active() || !permitted('postMeAppeals')) return
-      pending = { input, key: key() }
+      const commandKey = key()
+      if (
+        !recovery.save('penalty:' + input.penalty_id, {
+          kind: 'appeal',
+          owner: readOwner.value,
+          epoch: readEpoch.value,
+          key: commandKey,
+          penalty: input.penalty_id,
+          body: input.body,
+        })
+      ) {
+        error.value = '请重新读取当前处罚，核对上次申诉状态。'
+        return
+      }
+      pending = { input, key: commandKey }
     }
     if (!active() || !permitted('postMeAppeals')) return
     const result = await submitAppeal(pending.input, pending.key)
     if (!active()) return
     if (!acceptedSafety(result)) throw new Error('申诉回执异常')
+    recovery.remove('penalty:' + pending.input.penalty_id, pending.key)
+    targetAppeal.value = result.id
     pending = null
     uncertain.value = false
     body.value = ''
@@ -314,10 +416,12 @@ async function appeal() {
     if (!active()) return
     if (
       failure instanceof RequestError &&
+      failure.businessError &&
       failure.statusCode >= 400 &&
       failure.statusCode < 500 &&
       ![408, 429].includes(failure.statusCode)
     ) {
+      if (pending) recovery.remove('penalty:' + pending.input.penalty_id, pending.key)
       pending = null
       uncertain.value = false
       writing.value = false
@@ -334,6 +438,7 @@ async function appeal() {
 function selectTab(value: 'warnings' | 'appeals') {
   if (busy.value || writing.value || uncertain.value) return
   tab.value = value
+  targetWarning.value = targetAppeal.value = ''
   return load()
 }
 function openAppeal(warning: Warning) {
@@ -360,11 +465,15 @@ function leave() {
   notice.value = ''
 }
 watch(
-  () => user.user?.id,
-  () => {
+  [() => user.user?.id, () => session.getEpoch()],
+  ([next, nextEpoch], [previous, previousEpoch]) => {
+    if (nextEpoch === previousEpoch && !previous && next) return
+    targetWarning.value = targetAppeal.value = ''
+    fromNotice = false
     generation++
     clear()
     targetPenalty.value = ''
+    warningSource.value = false
     notificationId.value = ''
     busy.value = false
     writing.value = false
@@ -372,7 +481,10 @@ watch(
   { flush: 'sync' },
 )
 onLoad((query) => {
-  if (query?.tab === 'appeals') tab.value = 'appeals'
+  targetWarning.value = typeof query?.warningId === 'string' ? query.warningId : ''
+  targetAppeal.value = typeof query?.appealId === 'string' ? query.appealId : ''
+  if (query?.tab === 'appeals' || query?.penaltyId || targetAppeal.value) tab.value = 'appeals'
+  fromNotice = query?.from === 'notice' || (!query?.tab && !!query?.penaltyId)
   targetPenalty.value = typeof query?.penaltyId === 'string' ? query.penaltyId : ''
   notificationId.value = typeof query?.notificationId === 'string' ? query.notificationId : ''
 })
@@ -393,32 +505,43 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="账号安全与申诉" description="查看本人警告、限制与申诉处理情况。" />
     <LoginLink v-if="!user.isLoggedIn" class="ui-link">前往登录</LoginLink>
     <text v-if="scoped && user.user?.penalty_notice" class="ui-copy">{{
       user.user.penalty_notice
     }}</text>
-    <button
-      class="ui-button"
-      :disabled="busy || writing || uncertain"
-      :loading="isPageActionPending('pages-safety-index-button-1')"
-      @click="runPageAction(() => selectTab('warnings'), 'pages-safety-index-button-1')"
+    <view class="safety-tabs">
+      <button
+        class="ui-button"
+        :class="{ 'ui-button-primary': tab === 'warnings' }"
+        :aria-pressed="tab === 'warnings'"
+        :disabled="busy || writing || uncertain"
+        :loading="isPageActionPending('pages-safety-index-button-1')"
+        @click="runPageAction(() => selectTab('warnings'), 'pages-safety-index-button-1')"
+      >
+        本人警告
+      </button>
+      <button
+        class="ui-button"
+        :class="{ 'ui-button-primary': tab === 'appeals' }"
+        :aria-pressed="tab === 'appeals'"
+        :disabled="busy || writing || uncertain"
+        :loading="isPageActionPending('pages-safety-index-button-2')"
+        @click="runPageAction(() => selectTab('appeals'), 'pages-safety-index-button-2')"
+      >
+        本人申诉
+      </button></view
     >
-      本人警告
-    </button>
-    <button
-      class="ui-button"
-      :disabled="busy || writing || uncertain"
-      :loading="isPageActionPending('pages-safety-index-button-2')"
-      @click="runPageAction(() => selectTab('appeals'), 'pages-safety-index-button-2')"
-    >
-      本人申诉
-    </button>
 
     <template v-if="tab === 'warnings'">
       <text v-if="scoped && !busy && !warningRows.length" class="ui-copy">暂无未确认警告</text>
       <view v-for="warning in warningRows" :key="warning.id" class="ui-section ui-stack">
+        <text v-if="targetWarning === warning.id" class="safety-caption">通知对应的警告</text>
         <text class="ui-copy">{{ warning.notice }}</text>
+        <text class="safety-caption">{{
+          warning.first_displayed_at
+            ? '已阅读 · ' + displayTime(warning.first_displayed_at)
+            : '尚未阅读 · 打开后需阅读 30 秒'
+        }}</text>
         <button
           class="ui-button"
           :disabled="busy || writing || !permitted('postMeWarningsIdDisplay')"
@@ -430,13 +553,20 @@ useLoginRefresh(() => load())
             )
           "
         >
-          阅读警告并核验计时
+          {{ warning.first_displayed_at ? '核对剩余时间' : '阅读警告' }}
         </button>
         <template v-if="activeWarning?.id === warning.id">
-          <text class="ui-copy">首次展示：{{ warning.first_displayed_at }}</text>
-          <text class="ui-copy">可确认时间：{{ warning.confirmable_at }}</text>
+          <text v-if="warning.confirmable_at" class="ui-copy"
+            >可确认时间 · {{ displayTime(warning.confirmable_at) }}</text
+          >
           <text class="ui-copy"
-            >约剩 {{ countdown }} 秒；确认资格以服务端时间为准，重新进入不重置计时。</text
+            >{{
+              countdown
+                ? '还需阅读 ' + countdown + ' 秒'
+                : mayAck
+                  ? '现在可以确认阅读'
+                  : '正在核对时间'
+            }}，确认阅读不会自动解除处罚。</text
           >
           <button
             class="ui-button"
@@ -482,7 +612,10 @@ useLoginRefresh(() => load())
     </template>
     <template v-else>
       <view v-if="scoped && penaltyId" class="ui-section ui-stack">
-        <text class="ui-copy">针对当前核验的本人处罚提交申诉。受理不会自动解除处罚。</text>
+        <text class="ui-copy"
+          >申诉对象 · {{ penaltySummary || '本人处罚记录 ' + penaltyId.slice(-6) }}</text
+        >
+        <text class="safety-caption">受理不会自动解除处罚。</text>
         <textarea
           v-model="body"
           class="ui-textarea"
@@ -503,10 +636,11 @@ useLoginRefresh(() => load())
       <text v-if="scoped && !penaltyId" class="ui-copy"
         >可在「本人警告」选择对应记录提交申诉。</text
       >
-      <text v-if="uncertain" class="ui-copy">离开页面将清除未确认内容，请避免重复新建申诉。</text>
+      <text v-if="uncertain" class="ui-copy">结果尚未确认，本次登录期间将保留原申诉供核实。</text>
       <view v-for="(item, index) in appealRows" :key="item.id" class="ui-section ui-stack">
         <text class="ui-copy"
-          >申诉 {{ index + 1 }}：{{ appealLabels[item.status] || '状态待核对' }}</text
+          >{{ item.id === targetAppeal ? '通知对应的申诉' : '申诉 ' + (index + 1) }} ·
+          {{ appealLabels[item.status] || '状态待核对' }}</text
         >
         <text v-if="item.reason" class="ui-copy">处理说明：{{ item.reason }}</text>
       </view>
@@ -521,7 +655,29 @@ useLoginRefresh(() => load())
     >
       加载下一页
     </button>
+    <button
+      v-if="error && !uncertain && user.isLoggedIn"
+      class="ui-link"
+      :disabled="busy || writing"
+      @click="load()"
+    >
+      重新读取
+    </button>
     <AppNotice :message="notice" kind="info" />
     <AppNotice :message="error" kind="error" />
   </AppPage>
 </template>
+<style scoped>
+.safety-tabs {
+  display: flex;
+  gap: 16rpx;
+  margin: 20rpx 0;
+}
+.safety-tabs button {
+  flex: 1;
+}
+.safety-caption {
+  font-size: 26rpx;
+  color: var(--theme-muted);
+}
+</style>

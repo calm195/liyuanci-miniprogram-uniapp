@@ -61,7 +61,10 @@ export async function ownPenaltyNotification(
   return !!(await findSafetyItem(
     listNotifications,
     (item) =>
-      item.id === notificationId && item.kind === 'penalty_notice' && item.target_ref === penaltyId,
+      item.id === notificationId &&
+      item.kind === 'penalty_notice' &&
+      !item.target_kind &&
+      item.target_ref === penaltyId,
     current,
   ))
 }
