@@ -91,7 +91,7 @@ export function updateWishComment(
     silent: true,
   })
 }
-export function withdrawWishComment(comment: WishComment, key: string) {
+export function withdrawWishComment(comment: Pick<WishComment, 'id' | 'version'>, key: string) {
   return request<WishComment>({
     url: `/me/wish-comments/${encodeURIComponent(comment.id)}/withdraw`,
     method: 'POST',

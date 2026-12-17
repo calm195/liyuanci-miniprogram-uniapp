@@ -29,6 +29,8 @@ type Intent = {
   failures: number
   state: 'waiting' | 'visible' | 'closed'
   manual?: boolean
+  history?: boolean
+  bindParent?: boolean
 }
 type Result<T> = CommentWindow<T> | { state: 'pending' | 'closed' }
 type Queue = { serial: number; intents: Map<string, Intent> }
@@ -48,6 +50,29 @@ function scopedKey(kind: CommentKind, target: string) {
 }
 export function discardCommentLocation(kind: CommentKind, target: string) {
   targets.delete(scopedKey(kind, target))
+}
+
+// 只暂存用户指定的发言标识。原页读到最新父内容后绑定版本并调用原定位接口。
+export function locateFromHistory(kind: CommentKind, target: string, id: string, version?: number) {
+  if (!session.getToken() || !target || !id) return
+  const key = scopedKey(kind, target)
+  const page: Queue = targets.get(key) ?? { serial: 0, intents: new Map() }
+  page.intents.set(id, {
+    id,
+    version,
+    serial: ++page.serial,
+    due: 0,
+    reads: 0,
+    failures: 0,
+    state: 'waiting',
+    manual: true,
+    history: true,
+    bindParent: true,
+  })
+  targets.set(key, page)
+  return () => {
+    if (page.intents.get(id)?.bindParent) page.intents.delete(id)
+  }
 }
 
 export function useCommentLocation<
@@ -122,7 +147,11 @@ export function useCommentLocation<
         id: i.id,
         done: true,
         available: i.state === 'visible',
-        message: '第 ' + i.serial + ' 条 · ' + (i.state === 'visible' ? '已公开' : '未公开'),
+        message:
+          '第 ' +
+          i.serial +
+          ' 条 · ' +
+          (i.state === 'visible' ? '已公开' : i.history ? '当前不可定位' : '未公开'),
       }))
   }
   function stop() {
@@ -211,8 +240,13 @@ export function useCommentLocation<
     const page = queue()
     const key = scopedKey(kind, target())
     const epoch = session.getEpoch()
-    for (const intent of page.intents.values())
+    for (const intent of page.intents.values()) {
+      if (intent.bindParent) {
+        intent.revision = revision()
+        intent.bindParent = false
+      }
       if (intent.revision !== revision()) page.intents.delete(intent.id)
+    }
     check = () =>
       active() &&
       session.getEpoch() === epoch &&
