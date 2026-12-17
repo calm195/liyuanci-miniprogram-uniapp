@@ -288,7 +288,7 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="消息" description="聊天与通知，重要的回应都在这里。" />
+    <PageHeading title="通知中心" description="聊天与通知，重要的回应都在这里。" />
     <view class="inbox-tabs"
       ><button
         class="ui-button"

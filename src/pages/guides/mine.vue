@@ -19,7 +19,7 @@ const { items, error, busy, cursor, load } = useGuideList(listMyGuides, () => si
   <AppPage responsive-padding>
     <view class="guide-mine-intro">
       <view class="guide-mine-intro-copy">
-        <text class="guide-workspace-title">草稿与发布</text>
+        <text class="guide-workspace-title">我的攻略</text>
         <text class="ui-meta">继续编辑攻略，查看审核结果</text>
       </view>
       <view class="guide-workspace-icon" aria-hidden="true"

@@ -492,7 +492,7 @@ useLoginRefresh(() => load())
             : '回应这份心愿'
           : applicationId
             ? '查看应愿进度'
-            : '应愿记录'
+            : '我的应愿'
       "
       description="认真回应每一份期待，按当前进度继续下一步。"
     />

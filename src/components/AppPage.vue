@@ -37,6 +37,8 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
     :class="{
       'has-tabs': tab,
       'responsive-padding': responsivePadding,
+      'profile-surface': tab === 'mine',
+      'profile-dark': tab === 'mine' && theme.mode === 'dark',
       'learning-surface': learning,
       'learning-dark': learning && theme.mode === 'dark',
     }"
@@ -48,13 +50,16 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
       @dismiss="notifications.dismiss"
     />
     <view v-if="tab && !learning" class="app-header">
-      <view class="app-header-inner">
+      <view v-if="tab === 'mine'" class="app-header-inner profile-title">
+        <text class="ui-text-reset">{{ title }}</text>
+      </view>
+      <view v-else class="app-header-inner">
         <image src="/static/illustrations/brand-koi.png" class="brand-koi" mode="aspectFit" />
         <text class="brand-title">鲤愿池</text>
       </view>
     </view>
     <view class="page-content"><slot /></view>
-    <AppTabBar v-if="tab" :active="tab" :compact="learning" @reselect="emit('tabReselect')" />
+    <AppTabBar v-if="tab" :active="tab" @reselect="emit('tabReselect')" />
     <EntryPrompts
       v-if="isPageVisible && !hideEntryPrompts"
       :hide-guide="hideEntryGuide"
@@ -104,14 +109,54 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
 .has-tabs .page-content {
   padding-top: 8rpx;
 }
+/* 个人页的导航底色与荷塘顶部衔接，其他主页面继续使用品牌栏。 */
+.page.has-tabs.profile-surface {
+  --profile-paper: #f8f7f4;
+  --profile-sky: #fff1e2;
+  --profile-surface: #fff;
+  --profile-ink: #12233e;
+  --profile-muted: #64748b;
+  --profile-line: #e6eaef;
+  --profile-glass: rgba(255, 255, 255, 0.9);
+  padding-left: 0;
+  padding-right: 0;
+  background: var(--profile-paper);
+  color: var(--profile-ink);
+}
+.page.has-tabs.profile-dark {
+  --profile-paper: #101923;
+  --profile-sky: #1b2735;
+  --profile-surface: #1b2735;
+  --profile-ink: #eff5fc;
+  --profile-muted: #adb9c9;
+  --profile-line: #303d4c;
+  --profile-glass: rgba(27, 39, 53, 0.92);
+}
+.profile-surface .app-header {
+  margin: 0;
+  padding-left: var(--navigation-right);
+  background: var(--profile-sky);
+}
+.profile-title {
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.profile-surface .page-content {
+  padding: 0;
+  max-width: 560px;
+}
 .page.learning-surface.responsive-padding {
   min-height: calc(100vh - var(--window-top, 0px));
-  padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+  padding-top: 16px;
+  padding-right: 16px;
+  padding-left: 16px;
   background: var(--learn-paper);
   color: var(--learn-ink);
 }
-.page.learning-surface.has-tabs.responsive-padding {
-  padding-bottom: calc(68px + env(safe-area-inset-bottom));
+.page.learning-surface.responsive-padding:not(.has-tabs) {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
 .learning-surface.has-tabs .page-content {
   padding-top: 0;

@@ -1,18 +1,10 @@
 <script setup lang="ts">
 import { useLogin } from '@/composables/use-login'
-const { requestLogin } = useLogin()
 import { computed, ref } from 'vue'
+import { campuses } from '@/types/wish'
 import { dictionaryLabel } from '@/features/dictionaries/catalog'
 import { openMainPage } from '@/utils/navigation'
-function openOwnWishes(state = '') {
-  if (user.isLoggedIn)
-    return openMainPage(
-      `/pages/wishes/index?own=1${state ? `&state=${encodeURIComponent(state)}` : ''}`,
-    )
-  requestLogin(() => openOwnWishes(state))
-}
-import { onPullDownRefresh } from '@dcloudio/uni-app'
-import { onShow } from '@dcloudio/uni-app'
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -23,6 +15,8 @@ import { useUnreadStore } from '@/stores/unread'
 import { config } from '@/config'
 import { clearGuideRecoveryAccount, guideLogoutWarning } from '@/utils/guide-recovery'
 import type { VerificationState } from '@/types/api'
+
+const { requestLogin } = useLogin()
 const user = useUserStore()
 const unread = useUnreadStore()
 const theme = useThemeStore()
@@ -32,10 +26,28 @@ const themeOptions: { value: ThemePreference; label: string; description: string
   { value: 'dark', label: '深色', description: '柔和暗色，适合夜间阅读' },
 ]
 const appearanceOpen = ref(false)
-const themeIndex = computed(() => themeOptions.findIndex(({ value }) => value === theme.preference))
+const appearanceLabel = computed(
+  () => themeOptions.find((item) => item.value === theme.preference)?.label,
+)
+const subtitle = computed(() => {
+  if (!user.isLoggedIn) return user.expired ? '登录过期，重新登录' : '点击微信登录'
+  if (!user.validated || user.user?.verification !== 'verified') return '个人资料与隐私'
+  const code = user.user.identity_tags?.campus
+  const campus = code && code !== 'any' ? campuses.find((item) => item.value === code)?.label : ''
+  return campus
+    ? `${user.label} · ${campus.endsWith('校区') ? campus : campus + '校区'}`
+    : user.label
+})
 function setAppearance(value: ThemePreference) {
   theme.setMode(value)
   appearanceOpen.value = false
+}
+function openOwnWishes(state = '') {
+  if (user.isLoggedIn)
+    return openMainPage(
+      `/pages/wishes/index?own=1${state ? `&state=${encodeURIComponent(state)}` : ''}`,
+    )
+  requestLogin(() => openOwnWishes(state))
 }
 function openProfile() {
   requestLogin(() => {
@@ -56,39 +68,65 @@ async function openVerification() {
 const entry = useEntryStore()
 const states: VerificationState[] = ['unverified', 'pending', 'rejected', 'verified']
 const wishStates = [
-  { icon: 'send', state: 'pending_review', label: '待审' },
+  { icon: 'clock', state: 'pending_review', label: '待审' },
   { icon: 'chat', state: 'matching', label: '配对中' },
-  { icon: 'clock', state: 'realized', label: '已实现' },
-  { icon: 'check', state: 'fulfilled', label: '已还愿' },
+  { icon: 'star', state: 'realized', label: '已实现' },
+  { icon: 'gift', state: 'fulfilled', label: '已还愿' },
 ]
 const groups = [
   [
     { label: '通知中心', icon: 'bell', url: '/pages/inbox/index' },
-    { label: '反馈建议', icon: 'chat', url: '/pages/feedback/index' },
+    { label: '我的评论', icon: 'chat', url: '/pages/comments/history' },
+    { label: '评论身份', icon: 'card', url: '/pages/whispers/settings' },
     { label: '我的收藏', icon: 'star', url: '/pages/favorites/index' },
-    { label: '聊天', icon: 'chat', url: '/pages/inbox/index?view=conversations' },
-    { label: '我的学习申请', icon: 'book', url: '/pages/resources/applications' },
-    { label: '我的攻略', icon: 'book', url: '/pages/guides/mine' },
-    { label: '我的投稿', icon: 'send', url: '/pages/events/mine' },
-    { label: '我的应愿', icon: 'send', url: '/pages/applications/index' },
-    { label: '包分配资料', icon: 'heart', url: '/pages/matchmaking/profile' },
-    { label: '包分配活动', icon: 'heart', url: '/pages/matchmaking/index' },
-    { label: '身份认证', icon: 'shield', url: '/pages/verification/index' },
   ],
   [
-    { label: '悄悄话设置', icon: 'settings', url: '/pages/whispers/settings' },
-    { label: '我的悄悄话', icon: 'chat', url: '/pages/whispers/mine' },
+    { label: '我的应愿', icon: 'send', url: '/pages/applications/index' },
+    { label: '我的攻略', icon: 'book', url: '/pages/guides/mine' },
+    { label: '我补充的课程信息', icon: 'edit', url: '/pages/resources/applications' },
+    { label: '我的资料投稿', icon: 'layers', url: '/pages/events/mine?tab=resources' },
+    { label: '包分配资料', icon: 'heart', url: '/pages/matchmaking/profile' },
     { label: '时光胶囊', icon: 'clock', url: '/pages/capsules/index' },
   ],
   [
-    { label: '个人资料与隐私', icon: 'lock', url: '/pages/settings/index' },
-    { label: '黑名单', icon: 'shield', url: '/pages/blacklist/index' },
+    { label: '个人资料与隐私', icon: 'settings', url: '/pages/settings/index' },
+    { label: '反馈建议', icon: 'chat', url: '/pages/feedback/index' },
+    { label: '黑名单', icon: 'ban', url: '/pages/blacklist/index' },
     { label: '警告与申诉', icon: 'shield', url: '/pages/safety/index' },
-    { label: '关怀与援助', icon: 'heart', url: '/pages/care/index' },
-    { label: '解忧与公共援助', icon: 'leaf', url: '/pages/whispers/help' },
-    { label: '账号注销与删除进度', icon: 'settings', url: '/pages/deletion/index' },
+    { label: '有些烦恼？来这看看', icon: 'leaf', url: '/pages/care/index' },
+    { label: '账号注销', icon: 'logout', url: '/pages/deletion/index' },
   ],
 ]
+// 认证业务状态只驱动一个入口，头像始终承接登录和个人资料。
+const verificationCard = computed(() => {
+  if (!user.isLoggedIn) return null
+  if (!user.validated)
+    return { title: '身份资格待校验', description: '点击重新核对当前状态', action: '核对' }
+  switch (user.user?.verification) {
+    case 'unverified':
+      return { title: '完成身份认证', description: '解锁课程信息与更多校园服务', action: '去认证' }
+    case 'pending':
+      return {
+        title: '身份认证审核中',
+        description: '已提交学生资料，点击查看进度',
+        action: '查看',
+      }
+    case 'rejected':
+      return { title: '身份认证未通过', description: '查看原因并修改资料', action: '去修改' }
+    default:
+      return null
+  }
+})
+function visitVerification() {
+  if (!user.validated) return refresh()
+  if (canOpenVerification.value) return openVerification()
+  if (
+    user.isLoggedIn &&
+    (user.user?.verification === 'pending' || user.user?.verification === 'rejected')
+  ) {
+    return uni.navigateTo({ url: '/pages/verification/index' })
+  }
+}
 async function refresh() {
   try {
     await user.refresh(true, true)
@@ -98,11 +136,12 @@ async function refresh() {
 }
 async function logout() {
   const owner = user.user?.id
-  if (owner && guideLogoutWarning(owner)) {
+  if (owner) {
     const choice = await uni.showModal({
       title: '退出登录？',
-      content:
-        '此账号的攻略本地副本会清除。待核实的操作可能已到达服务端，请在此账号的我的攻略核对。',
+      content: guideLogoutWarning(owner)
+        ? '此账号的攻略本地副本会清除。待核实的操作可能已到达服务端，请在此账号的我的攻略核对。'
+        : '退出后保留账号和已发布的内容，下次可重新登录。',
       confirmText: '退出登录',
     })
     if (!choice.confirm || user.user?.id !== owner) return
@@ -138,123 +177,157 @@ onPullDownRefresh(async () => {
 </script>
 <template>
   <AppPage responsive-padding tab="mine" title="我的">
-    <view class="profile-heading">
-      <button
-        class="ui-link profile-details"
-        hover-class="tap-feedback"
-        :loading="isPageActionPending('profile-open-details')"
-        @click="runPageAction(openProfile, 'profile-open-details')"
-      >
-        <!-- 横排放在原生 view 内，避免微信端公共导航样式覆盖布局。 -->
-        <view class="profile-heading-row">
-          <view class="profile-avatar">
-            <ProfileAvatar :src="user.user?.avatar_url" :size="88" />
-          </view>
-          <text class="ui-text-reset profile-name">{{
-            user.user?.nickname || (user.isLoggedIn ? '一条热心的锦鲤' : '遇见你，真好')
-          }}</text>
-        </view>
-      </button>
-      <button
-        v-if="canOpenVerification"
-        class="ui-text-reset profile-verification profile-verification-label"
-        hover-class="tap-feedback"
-        aria-label="打开身份认证"
-        :loading="isPageActionPending('profile-open-verification')"
-        @click="runPageAction(openVerification, 'profile-open-verification')"
-      >
-        {{ user.label }}
-      </button>
-      <text v-else class="ui-text-reset profile-verification-label">{{
-        user.isLoggedIn && !user.validated ? '资格待校验' : user.label
-      }}</text>
-      <button
-        class="ui-link profile-arrow"
-        hover-class="tap-feedback"
-        aria-label="打开个人资料"
-        :loading="isPageActionPending('profile-open-details-arrow')"
-        @click="runPageAction(openProfile, 'profile-open-details-arrow')"
-      >
-        <text class="ui-text-reset" aria-hidden="true">→</text>
-      </button>
-    </view>
-    <view class="profile-tools">
-      <button
-        class="ui-button"
-        :loading="isPageActionPending('src-pages-profile-index.vue-action-1')"
-        @click="runPageAction(() => entry.showGuide(true), 'src-pages-profile-index.vue-action-1')"
-      >
-        功能使用说明
-      </button>
-      <button class="ui-button theme-toggle" @click="appearanceOpen = true">
-        <AppIcon name="sun" :size="34" />{{ themeOptions[themeIndex]?.label }} ›
-      </button>
-    </view>
-    <view v-if="!user.isLoggedIn" class="profile-banner">
-      <text class="ui-section-title">记录你的心愿与回响</text>
-      <text class="ui-copy">登录后查看心愿、应愿进度和收到的回复。</text>
-      <LoginLink class="ui-link" target="/pages/settings/index">微信登录 →</LoginLink>
-    </view>
-    <view
-      v-if="
-        user.expired ||
-        (user.user && !user.validated) ||
-        user.user?.penalty_notice ||
-        user.verification
-      "
-      class="notice"
-    >
-      <text v-if="user.expired" class="ui-copy">登录已过期，请重新登录。</text>
-      <text v-if="user.user && !user.validated" class="ui-copy"
-        >当前资格尚未校验，受保护操作暂不可用。</text
-      >
-      <text v-if="user.user?.penalty_notice" class="ui-copy">{{ user.user.penalty_notice }}</text>
-      <text v-if="user.user?.verification === 'pending'" class="ui-copy"
-        >学生认证审核中，请留意状态更新。</text
-      >
-      <text v-if="user.verification?.reason" class="ui-copy"
-        >驳回原因：{{ user.verification.reason }}</text
-      >
-      <text v-if="user.verification?.revision_suggestion" class="ui-copy"
-        >修改建议：{{ user.verification.revision_suggestion }}</text
-      >
-    </view>
-    <view class="ui-section profile-menu-panel">
-      <view class="section-heading"
-        ><text class="ui-section-title">我的心愿</text
-        ><view role="button" class="small-link" @click="runPageAction(() => openOwnWishes())"
-          >查看全部 ›</view
-        ></view
-      >
-      <view class="status-grid">
-        <view
-          v-for="item in wishStates"
-          :key="item.state"
-          role="button"
+    <view class="profile-body" :class="{ night: theme.mode === 'dark' }">
+      <view class="pond-header">
+        <!-- 微信端用本地 image 加渐变蒙层，随内容滚动，不占用头像与工具按钮的点击区域。 -->
+        <image
+          class="pond-art"
+          src="/static/illustrations/pond.jpg"
+          mode="aspectFill"
+          aria-hidden="true"
+        />
+        <view class="pond-fade" aria-hidden="true" />
+        <button
+          class="profile-details"
           hover-class="tap-feedback"
-          @click="runPageAction(() => openOwnWishes(item.state))"
-          ><AppIcon :name="item.icon" :size="46" /><text class="ui-text">{{
-            dictionaryLabel('wish_state', item.state, item.label).replace(/(?:的)?心愿$/, '')
-          }}</text></view
+          :aria-label="user.isLoggedIn ? '打开个人资料与隐私' : '微信登录'"
+          :loading="isPageActionPending('profile-open-details')"
+          @click="runPageAction(openProfile, 'profile-open-details')"
         >
+          <view class="profile-avatar">
+            <ProfileAvatar :src="user.user?.avatar_url" :size="108" />
+          </view>
+          <view class="profile-identity">
+            <text class="profile-name">{{
+              user.user?.nickname || (user.isLoggedIn ? '一条热心的锦鲤' : '遇见你，真好')
+            }}</text>
+            <view class="profile-subtitle">
+              <text>{{ subtitle }}</text>
+              <image
+                class="profile-arrow"
+                src="/static/icons/chevron.svg"
+                mode="aspectFit"
+                aria-hidden="true"
+              />
+            </view>
+          </view>
+        </button>
+        <view class="profile-tools">
+          <button
+            class="profile-tool"
+            hover-class="tap-feedback"
+            :loading="isPageActionPending('src-pages-profile-index.vue-action-1')"
+            @click="
+              runPageAction(() => entry.showGuide(true), 'src-pages-profile-index.vue-action-1')
+            "
+          >
+            <image
+              class="tool-icon book-icon"
+              src="/static/icons/profile/manual.svg"
+              aria-hidden="true"
+            />
+            功能使用说明
+          </button>
+          <button
+            class="profile-tool"
+            hover-class="tap-feedback"
+            :aria-label="`选择外观，当前${appearanceLabel}`"
+            @click="appearanceOpen = true"
+          >
+            <image
+              class="tool-icon"
+              :src="
+                theme.mode === 'dark'
+                  ? '/static/icons/profile/moon.svg'
+                  : '/static/icons/profile/sun.svg'
+              "
+              aria-hidden="true"
+            />
+            {{ theme.mode === 'dark' ? '深色' : '浅色' }}
+          </button>
+        </view>
       </view>
-    </view>
-    <view v-for="(group, index) in groups" :key="index" class="ui-section profile-menu-panel">
-      <navigator v-for="item in group" :key="item.url" :url="item.url" class="ui-link menu-row"
-        ><AppIcon :name="item.icon" :size="36" /><text class="ui-text menu-label">{{
-          item.label
-        }}</text
-        ><text
-          v-if="item.url === '/pages/inbox/index' && unread.label"
-          class="ui-text-reset notification-badge"
-          :aria-label="`${unread.count}条未读通知`"
-          >{{ unread.label }}</text
-        ><AppIcon name="chevron" :size="28"
-      /></navigator>
-    </view>
-    <view v-if="user.isLoggedIn" class="ui-section">
       <button
-        class="ui-button"
+        v-if="verificationCard"
+        class="profile-verification"
+        hover-class="tap-feedback"
+        :loading="isPageActionPending('profile-open-verification')"
+        @click="runPageAction(visitVerification, 'profile-open-verification')"
+      >
+        <view class="verification-seal"
+          ><image class="seal-icon" src="/static/icons/profile/shieldcheck.svg" aria-hidden="true"
+        /></view>
+        <view class="verification-copy">
+          <text class="verification-title">{{ verificationCard.title }}</text>
+          <text class="verification-hint">{{ verificationCard.description }}</text>
+        </view>
+        <text class="verification-action">{{ verificationCard.action }}</text>
+      </button>
+      <navigator v-if="user.user?.penalty_notice" url="/pages/safety/index" class="profile-alert">{{
+        user.user.penalty_notice
+      }}</navigator>
+      <view class="profile-card profile-wishes">
+        <view class="wish-heading">
+          <text class="wish-title">我的心愿</text>
+          <button
+            class="wish-all"
+            hover-class="tap-feedback"
+            :loading="isPageActionPending('profile-wishes-all')"
+            @click="runPageAction(() => openOwnWishes(), 'profile-wishes-all')"
+          >
+            查看全部<image
+              class="profile-arrow"
+              src="/static/icons/chevron.svg"
+              aria-hidden="true"
+            />
+          </button>
+        </view>
+        <view class="wish-states">
+          <button
+            v-for="item in wishStates"
+            :key="item.state"
+            class="wish-state"
+            hover-class="tap-feedback"
+            :loading="isPageActionPending('profile-wishes-' + item.state)"
+            @click="runPageAction(() => openOwnWishes(item.state), 'profile-wishes-' + item.state)"
+          >
+            <image
+              class="wish-icon"
+              :src="`/static/icons/profile/${item.icon}.svg`"
+              aria-hidden="true"
+            />
+            <text>{{
+              dictionaryLabel('wish_state', item.state, item.label).replace(/(?:的)?心愿$/, '')
+            }}</text>
+          </button>
+        </view>
+      </view>
+      <view v-for="(group, index) in groups" :key="index" class="profile-card profile-menu-panel">
+        <navigator
+          v-for="item in group"
+          :key="item.url"
+          :url="item.url"
+          class="profile-item"
+          hover-class="tap-feedback"
+        >
+          <image
+            class="menu-icon"
+            :src="`/static/icons/profile/${item.icon}.svg`"
+            aria-hidden="true"
+          />
+          <text class="profile-item-name">{{ item.label }}</text>
+          <text
+            v-if="item.url === '/pages/inbox/index' && unread.label"
+            class="notification-badge"
+            :aria-label="`${unread.count}条未读通知`"
+            >{{ unread.label }}</text
+          >
+          <image class="menu-arrow" src="/static/icons/chevron.svg" aria-hidden="true" />
+        </navigator>
+      </view>
+      <button
+        v-if="user.isLoggedIn"
+        class="profile-logout"
         :disabled="user.busy"
         :loading="isPageActionPending('pages-profile-index-button-2')"
         @click="runPageAction(() => logout(), 'pages-profile-index-button-2')"
@@ -276,7 +349,6 @@ onPullDownRefresh(async () => {
         {{ state }}
       </button></view
     >
-    <text class="ui-text-reset page-footnote">许愿有人应，悄悄话有人听。</text>
     <view v-if="appearanceOpen" class="appearance-shade" @click="appearanceOpen = false"
       ><view class="appearance-panel" role="dialog" aria-label="选择外观" @click.stop
         ><view class="appearance-heading"
@@ -402,119 +474,313 @@ onPullDownRefresh(async () => {
   font-size: 22rpx;
 }
 
-.page .profile-details {
-  flex: 1;
-  min-width: 0;
+.profile-body {
+  padding: 0 14px;
+  line-height: 1.45;
+}
+.profile-body text {
   margin: 0;
-  text-align: left;
-  background: transparent;
-  border: 0;
+}
+.profile-body button {
+  margin: 0;
   padding: 0;
-}
-
-.profile-menu-panel {
-  padding: 8rpx 32rpx;
-}
-.profile-menu-panel .section-heading {
-  margin: 24rpx 0;
-}
-.profile-menu-panel .menu-row {
-  padding: 24rpx 0;
-  margin: 0;
-  color: var(--theme-ink);
-  font-size: 28rpx;
-}
-.profile-tools {
-  gap: 16rpx;
-}
-.profile-tools .ui-button {
-  padding: 12rpx 0;
-  min-height: 64rpx;
   border: 0;
-}
-
-.profile-heading {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-.profile-heading-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  width: 100%;
-  gap: 16rpx;
-}
-.profile-heading-row .profile-avatar {
-  flex: 0 0 88rpx;
-  width: 88rpx;
-  height: 88rpx;
-}
-
-.profile-heading-row .profile-name {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 34rpx;
-}
-.page .profile-verification-label {
-  flex-shrink: 0;
-  margin: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--theme-teal);
-  white-space: nowrap;
-  font-size: 22rpx;
-  padding: 8rpx 12rpx;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
-.page .profile-verification {
-  display: inline-flex;
+.pond-header {
+  position: relative;
+  margin: 0 -14px;
+  padding: 22px 20px 7px;
+  overflow: hidden;
+  background: var(--profile-paper);
+}
+.pond-art,
+.pond-fade {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.pond-art {
+  height: calc(100% - 1px);
+}
+.pond-fade {
+  background: linear-gradient(
+    to bottom,
+    #fff1e2,
+    rgba(255, 241, 226, 0) 28%,
+    rgba(248, 247, 244, 0) 64%,
+    var(--profile-paper) 99%
+  );
+}
+.night .pond-fade {
+  background:
+    linear-gradient(
+      to bottom,
+      #1b2735,
+      rgba(18, 34, 55, 0.48) 30%,
+      rgba(23, 38, 57, 0.7) 62%,
+      var(--profile-paper) 99%
+    ),
+    linear-gradient(90deg, rgba(16, 34, 56, 0.88), transparent);
+}
+.profile-body .profile-details {
+  position: relative;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  border: 0;
-  line-height: 1.4;
+  gap: 13px;
+  width: 100%;
+  text-align: left;
+  padding-bottom: 20px;
 }
-.profile-verification::after {
-  border: 0;
+.profile-avatar {
+  flex: none;
+  width: 120rpx;
+  height: 120rpx;
+  border: 6rpx solid white;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 2px 11px rgba(90, 41, 15, 0.11);
 }
-.page .profile-arrow {
-  flex-shrink: 0;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  font-size: 36rpx;
-  color: var(--theme-teal);
+.profile-identity {
+  min-width: 0;
+  max-width: 44%;
 }
-.notification-badge {
-  flex-shrink: 0;
-  min-width: 32rpx;
-  padding: 0 8rpx;
-  border-radius: 20rpx;
-  background: var(--theme-danger);
-  color: white;
-  font-size: 22rpx;
-  line-height: 36rpx;
-  text-align: center;
+.profile-name,
+.profile-subtitle text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.profile-name {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+.profile-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.profile-arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 .profile-tools {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 24rpx;
+  margin: 0 -4px;
 }
-.profile-tools button {
+.profile-tools .profile-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 35px;
+  padding: 7px 11px;
+  background: var(--profile-glass);
+  box-shadow: 0 1px 3px rgba(107, 85, 61, 0.04);
+  border-radius: 22px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.tool-icon {
+  width: 17px;
+  height: 17px;
+}
+.profile-body .profile-verification {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  margin: 5px 0 12px;
+  min-height: 71px;
+  padding: 14px;
+  border-radius: 18px;
+  text-align: left;
+  color: white;
+  background: linear-gradient(120deg, #086865, #147f7e 68%, #168b85);
+  box-shadow: 0 5px 14px rgba(30, 122, 112, 0.08);
+}
+.verification-seal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.13);
+}
+.seal-icon {
+  width: 24px;
+  height: 24px;
+}
+.verification-copy {
+  flex: 1;
+  min-width: 0;
+}
+.verification-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+.verification-copy .verification-hint {
+  margin-top: 3px;
+  color: #d5f9f0;
+  font-size: 11.5px;
+}
+.verification-action {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 22px;
+  color: #0a706e;
+  background: white;
+  font-size: 13px;
+  font-weight: 650;
+}
+.profile-body .profile-alert {
+  margin: 9px 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--theme-warning);
+  color: var(--theme-warning-ink);
+}
+.profile-card {
+  color: var(--profile-ink);
+  background: var(--profile-surface);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(35, 58, 71, 0.065);
+  overflow: hidden;
+}
+.profile-wishes {
+  margin-top: 9px;
+  padding: 15px 16px 13px;
+}
+.wish-heading,
+.wish-heading .wish-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wish-title {
+  font-size: 16px;
+  font-weight: 650;
+}
+.wish-heading .wish-all {
+  color: var(--profile-muted);
+  margin: -10px -6px;
+  padding: 10px 6px;
+  font-size: 12px;
+}
+.wish-states {
+  margin-top: 13px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.wish-states .wish-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  width: 100%;
+}
+.wish-icon {
+  width: 23px;
+  height: 23px;
+}
+.profile-menu-panel {
+  margin-top: 12px;
+  padding: 3px 16px;
+}
+.profile-menu-panel .profile-item {
   margin: 0;
-  background: transparent;
-  color: var(--theme-teal);
-  font-size: 26rpx;
+  color: var(--profile-ink);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 49px;
+  font-size: 14px;
+  font-weight: 550;
 }
-.profile-tools .theme-toggle,
-.profile-tools .theme-toggle::after {
-  border: 0;
-  border-radius: 0;
+.profile-item + .profile-item::before {
+  content: '';
+  position: absolute;
+  height: 1px;
+  top: 0;
+  left: 32px;
+  right: 0;
+  background: var(--profile-line);
+}
+.profile-item-name {
+  flex: 1;
+  min-width: 0;
+}
+.menu-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.menu-arrow {
+  width: 16px;
+  height: 16px;
+  opacity: 0.65;
+  flex: none;
+}
+.night .book-icon {
+  filter: brightness(0) invert(1);
+}
+.night .menu-icon,
+.night .wish-icon,
+.night .profile-arrow,
+.night .menu-arrow {
+  filter: brightness(1.7) saturate(0.75);
+}
+.notification-badge {
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 12px;
+  background: #e64c3b;
+  color: white;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.profile-body .profile-logout {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 14px;
+  color: var(--theme-teal);
+  background: var(--profile-surface);
+  font-weight: 600;
+  font-size: 15px;
+}
+@media (max-width: 360px) {
+  .profile-body .profile-verification {
+    gap: 7px;
+    padding: 12px 9px;
+  }
+  .verification-copy .verification-hint {
+    font-size: 11px;
+  }
+  .verification-action {
+    padding: 7px 9px;
+  }
+  .profile-name {
+    font-size: 19px;
+  }
 }
 </style>

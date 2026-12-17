@@ -4,7 +4,7 @@ import { useUnreadStore } from '@/stores/unread'
 const unread = useUnreadStore()
 import { mainNavigation, switchMainTab } from '@/utils/navigation'
 import type { MainTab } from '@/utils/navigation'
-const props = defineProps<{ active: MainTab; compact?: boolean }>()
+const props = defineProps<{ active: MainTab }>()
 const emit = defineEmits<{ reselect: [] }>()
 
 function activate(tab: MainTab) {
@@ -16,7 +16,7 @@ function activate(tab: MainTab) {
 }
 </script>
 <template>
-  <view class="app-tabbar" :class="{ 'learning-tabbar': compact }">
+  <view class="app-tabbar">
     <button
       v-for="item in mainNavigation"
       :key="item.key"
@@ -28,7 +28,7 @@ function activate(tab: MainTab) {
       "
     >
       <view class="tab-icon"
-        ><AppIcon :name="item.icon" :active="active === item.key" :size="compact ? 32 : 44" /><text
+        ><AppIcon :name="item.icon" :active="active === item.key" :size="44" /><text
           v-if="item.key === 'mine' && unread.label"
           class="unread-badge"
           :aria-label="`${unread.count}条未读通知`"

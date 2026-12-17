@@ -2,7 +2,6 @@
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
-import PageHeading from '@/components/PageHeading.vue'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
@@ -337,13 +336,9 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="屏蔽管理" description="管理你希望减少的联系。解除屏蔽不会恢复旧关系。" />
-
+    <LoginLink v-if="!user.isLoggedIn" class="ui-link">登录后查看黑名单</LoginLink>
     <text v-if="busy" class="ui-copy">加载中…</text>
     <view v-if="currentMe" class="ui-section">
-      <text class="ui-copy"
-        >可从他人公开主页进入拉黑。列表不展示账号或内容来源。解除拉黑不会恢复旧申请、旧消息或已取消暖评。</text
-      >
       <view v-if="targetName && blockAllowed()">
         <text class="ui-copy">当前选择：{{ targetName }}</text>
         <button
@@ -372,7 +367,7 @@ useLoginRefresh(() => load())
           解除屏蔽
         </button>
       </view>
-      <text v-if="blocksReady && !rows.length" class="ui-copy">暂无拉黑记录</text>
+      <text v-if="blocksReady && !rows.length" class="ui-copy">暂无屏蔽记录</text>
       <button
         v-if="cursor && blocksReady"
         class="ui-button"
