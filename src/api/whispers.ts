@@ -1,4 +1,4 @@
-import { request, RequestError } from '@/utils/request'
+import { request, RequestError, type RequestResponse } from '@/utils/request'
 import { session } from '@/utils/session'
 import { whisperOperations, whisperSchemas } from '@/utils/whispers-contract-extensions'
 import { matchesSchema } from '@/utils/whispers-schema'
@@ -47,9 +47,13 @@ export function listWhisperPosts(
 export function callWhisper<K extends WhisperOperation>(
   operation: K,
   input: WhisperInputs[K],
-  { anonymous = false, reconcile = false } = {},
+  {
+    anonymous = false,
+    reconcile = false,
+    onDirectoryState,
+  }: { anonymous?: boolean; reconcile?: boolean; onDirectoryState?: (state: string) => void } = {},
 ): Promise<WhisperOutputs[K]> {
-  return requestWhisper(operation, input, '', anonymous, reconcile)
+  return requestWhisper(operation, input, '', anonymous, reconcile, onDirectoryState)
 }
 
 async function requestWhisper<K extends WhisperOperation>(
@@ -58,6 +62,7 @@ async function requestWhisper<K extends WhisperOperation>(
   searchParams = '',
   anonymous = false,
   reconcile = false,
+  onDirectoryState?: (state: string) => void,
 ): Promise<WhisperOutputs[K]> {
   const spec = whisperOperations[operation]
   if (!spec || !matchesSchema(spec.input, input, whisperSchemas))
@@ -98,6 +103,17 @@ async function requestWhisper<K extends WhisperOperation>(
       ...(snapshot.key ? { 'Idempotency-Key': snapshot.key } : {}),
     },
     publicRead,
+    ...(operation === 'whisperHelpGet' && onDirectoryState
+      ? {
+          validateResponse: (res: RequestResponse) => {
+            const value = Object.entries(res.header ?? {}).find(
+              ([name]) => name.toLowerCase() === 'help-directory-state',
+            )?.[1]
+            onDirectoryState(typeof value === 'string' ? value : '')
+            return true
+          },
+        }
+      : {}),
     ...(anonymous ? { auth: false } : {}),
     silent: true,
   })

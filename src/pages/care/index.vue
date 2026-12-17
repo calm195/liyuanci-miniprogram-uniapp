@@ -2,7 +2,7 @@
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
-import PageHeading from '@/components/PageHeading.vue'
+import HelpDirectoryPanel from '@/components/HelpDirectoryPanel.vue'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { config } from '@/config'
@@ -15,6 +15,11 @@ import type { CareCard } from '@/types/care'
 import type { AppNotification } from '@/types/chat'
 
 const user = useUserStore()
+const publicFirst = ref(false),
+  directoryRevision = ref(0)
+function showPublic() {
+  uni.pageScrollTo({ selector: '#public-help', duration: 200 })
+}
 const id = ref('')
 const card = ref<CareCard | null>(null)
 const notifications = ref<AppNotification[]>([])
@@ -120,15 +125,18 @@ watch(
   { flush: 'sync' },
 )
 onLoad((query) => {
+  publicFirst.value = query?.section === 'public'
   id.value = typeof query?.id === 'string' ? query.id : ''
 })
 onShow(() => {
   visible = true
+  directoryRevision.value++
   void load()
 })
 onHide(leave)
 onUnload(leave)
 onPullDownRefresh(async () => {
+  directoryRevision.value++
   try {
     await load()
   } finally {
@@ -139,66 +147,78 @@ useLoginRefresh(() => load())
 </script>
 <template>
   <AppPage responsive-padding>
-    <PageHeading title="关怀与帮助" description="需要的时候，这里有为你准备的援助资料。" />
-    <text class="ui-copy">你可以在这里查看为你提供的援助资料。</text>
-    <view class="notice">
-      <text class="ui-copy"
-        >平台人工处理时段为 8:00–22:00，夜间由自动措施处理并保留待办，次日由危机处置人员接手。</text
-      >
-      <text class="ui-copy"
-        >援助渠道的服务时间与平台人工处理时间分别说明；平台不承诺全天人工值守或首次响应时限。</text
-      >
-    </view>
-    <LoginLink v-if="!user.isLoggedIn" class="ui-link">前往登录</LoginLink>
-    <navigator v-if="id" class="ui-link" url="/pages/care/index">查看本人关怀通知</navigator>
-    <button
-      class="ui-button"
-      :disabled="busy"
-      :loading="isPageActionPending('pages-care-index-button-1')"
-      @click="runPageAction(() => load(), 'pages-care-index-button-1')"
-    >
-      重新读取
-    </button>
-    <text v-if="busy" class="ui-copy">读取中…</text>
-    <view v-if="currentCard" class="ui-section ui-stack">
-      <text class="ui-text-reset font-bold">援助资料</text>
-      <text class="ui-copy">{{ currentCard.resources.notice }}</text>
-      <text class="ui-text-reset font-bold">24 小时援助渠道</text>
-      <text class="ui-copy" selectable>{{ currentCard.resources.hotline_24_hours }}</text>
-      <text class="ui-text-reset font-bold">校心理中心预约方式</text>
-      <text class="ui-copy" selectable>{{ currentCard.resources.appointment }}</text>
-      <text class="ui-copy" selectable>资料来源：{{ currentCard.resources.source }}</text>
-      <text class="ui-copy">资料版本：{{ currentCard.resources.version }}</text>
-      <text class="ui-copy">核验日期：{{ currentCard.resources.verified_at }}</text>
-      <text class="ui-copy"
-        >以上为该关怀卡保存的资料，请留意渠道当前说明；预约是否成功以提供方确认为准。</text
-      >
-    </view>
-    <template v-if="!id">
-      <text v-if="scoped && loaded && !rows.length" class="ui-copy"
-        >当前已读取的通知中暂无关怀卡片。</text
-      >
-      <view v-for="(item, index) in rows" :key="item.id" class="ui-section ui-stack">
-        <text class="ui-copy">关怀资料 {{ index + 1 }}</text>
-        <button
-          class="ui-button"
-          :disabled="busy"
-          :loading="isPageActionPending('pages-care-index-button-2' + ':' + item.id)"
-          @click="runPageAction(() => open(item), 'pages-care-index-button-2' + ':' + item.id)"
+    <view v-if="publicFirst || !user.isLoggedIn" id="public-help"
+      ><HelpDirectoryPanel :key="directoryRevision"
+    /></view>
+    <view class="ui-section ui-stack">
+      <text class="ui-text-reset font-bold">我的关怀卡</text>
+      <button v-if="user.isLoggedIn" class="ui-link" @click="showPublic">
+        查看当前公共援助目录
+      </button>
+      <view class="notice">
+        <text class="ui-copy"
+          >平台人工处理时段为
+          8:00–22:00，夜间由自动措施处理并保留待办，次日由危机处置人员接手。</text
         >
-          查看当前关怀卡
-        </button>
+        <text class="ui-copy"
+          >援助渠道的服务时间与平台人工处理时间分别说明；平台不承诺全天人工值守或首次响应时限。</text
+        >
       </view>
+      <LoginLink v-if="!user.isLoggedIn" class="ui-link">登录后查看本人的关怀资料</LoginLink>
+      <navigator v-if="id" class="ui-link" url="/pages/care/index">查看本人关怀通知</navigator>
       <button
-        v-if="scoped && cursor"
+        v-if="user.isLoggedIn"
         class="ui-button"
         :disabled="busy"
-        :loading="isPageActionPending('pages-care-index-button-3')"
-        @click="runPageAction(() => load(true), 'pages-care-index-button-3')"
+        :loading="isPageActionPending('pages-care-index-button-1')"
+        @click="runPageAction(() => load(), 'pages-care-index-button-1')"
       >
-        继续读取通知
+        重新读取
       </button>
-    </template>
-    <AppNotice :message="error" kind="error" />
+      <text v-if="busy" class="ui-copy">读取中…</text>
+      <view v-if="currentCard" class="ui-section ui-stack">
+        <text class="ui-text-reset font-bold">援助资料</text>
+        <text class="ui-copy">{{ currentCard.resources.notice }}</text>
+        <text class="ui-text-reset font-bold">24 小时援助渠道</text>
+        <text class="ui-copy" selectable>{{ currentCard.resources.hotline_24_hours }}</text>
+        <text class="ui-text-reset font-bold">校心理中心预约方式</text>
+        <text class="ui-copy" selectable>{{ currentCard.resources.appointment }}</text>
+        <text class="ui-copy" selectable>资料来源：{{ currentCard.resources.source }}</text>
+        <text class="ui-copy">资料版本：{{ currentCard.resources.version }}</text>
+        <text class="ui-copy">核验日期：{{ currentCard.resources.verified_at }}</text>
+        <text class="ui-copy"
+          >以上为该关怀卡保存的资料，请留意渠道当前说明；预约是否成功以提供方确认为准。</text
+        >
+      </view>
+      <template v-if="!id">
+        <text v-if="scoped && loaded && !rows.length" class="ui-copy"
+          >当前已读取的通知中暂无关怀卡片。</text
+        >
+        <view v-for="(item, index) in rows" :key="item.id" class="ui-section ui-stack">
+          <text class="ui-copy">关怀资料 {{ index + 1 }}</text>
+          <button
+            class="ui-button"
+            :disabled="busy"
+            :loading="isPageActionPending('pages-care-index-button-2' + ':' + item.id)"
+            @click="runPageAction(() => open(item), 'pages-care-index-button-2' + ':' + item.id)"
+          >
+            查看当前关怀卡
+          </button>
+        </view>
+        <button
+          v-if="scoped && cursor"
+          class="ui-button"
+          :disabled="busy"
+          :loading="isPageActionPending('pages-care-index-button-3')"
+          @click="runPageAction(() => load(true), 'pages-care-index-button-3')"
+        >
+          继续读取通知
+        </button>
+      </template>
+      <AppNotice :message="user.isLoggedIn ? error : ''" kind="error" />
+    </view>
+    <view v-if="!publicFirst && user.isLoggedIn" id="public-help"
+      ><HelpDirectoryPanel :key="directoryRevision"
+    /></view>
   </AppPage>
 </template>

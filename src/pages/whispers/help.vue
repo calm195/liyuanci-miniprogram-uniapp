@@ -19,7 +19,10 @@ async function load() {
 }
 page.onRefresh(() => load())
 onShow(() => {
-  void load()
+  // 旧分享入口优先打开公共目录。无法跳转时保留原来的游客阅读页。
+  if (uni.redirectTo)
+    uni.redirectTo({ url: '/pages/care/index?section=public', fail: () => void load() })
+  else void load()
 })
 </script>
 <template>
@@ -36,7 +39,7 @@ onShow(() => {
       ><text v-if="!directory.items.length" class="ui-copy">当前目录暂无可展示的资源。</text></view
     >
     <text v-if="directory?.status === 'unavailable'" class="ui-copy"
-      >核验后的援助目录尚未配置，当前不可用。</text
+      >暂时无法读取公共援助目录，请下拉刷新。</text
     >
     <navigator class="ui-link" url="/pages/care/index">查看本人关怀卡（需要本人登录）</navigator
     ><text class="ui-copy">公共援助目录与本人关怀卡分别授权。</text

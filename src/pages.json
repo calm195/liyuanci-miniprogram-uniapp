@@ -163,7 +163,7 @@
     {
       "path": "pages/care/index",
       "style": {
-        "navigationBarTitleText": "关怀与援助",
+        "navigationBarTitleText": "有些烦恼？来这看看",
         "enablePullDownRefresh": true
       }
     },
@@ -213,7 +213,7 @@
     {
       "path": "pages/whispers/help",
       "style": {
-        "navigationBarTitleText": "解忧与公共援助",
+        "navigationBarTitleText": "有些烦恼？来这看看",
         "enablePullDownRefresh": true
       }
     },
