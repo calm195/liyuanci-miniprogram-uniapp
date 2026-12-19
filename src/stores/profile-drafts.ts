@@ -24,7 +24,8 @@ export interface ProfileIdentityDraft {
 }
 
 export interface CommonProfileDraft {
-  values: Partial<ProfileUpdate>
+  // 仅保留用户仍要修改的字段，写入版本始终取自原命令或最新资料。
+  values: Partial<Omit<ProfileUpdate, 'expected_version'>>
   pending: { input: ProfileUpdate; key: string } | null
   identity?: ProfileIdentityDraft
 }

@@ -173,7 +173,7 @@ async function setup(
     pageScript(page) +
       (page === blacklistPage
         ? '\nexport { currentMe,rows,blocksReady,cursor,targetName,busy,writing,error,notice,load,act,retryWrite,retryReady,workspace }'
-        : '\nexport { currentMe,nickname,hidden,busy,writing,error,notice,load,act,allowed,chooseAvatar,changeAvatar,avatarDraft,avatarPending,avatarError,activity,returnToActivity,queueSave,enrollmentYear,educationLevel,gradeOverride,selectEducation,restoreAutomaticGrade,adjustGradeNumber,stageDefaultAvatar,displayedAvatar,editNickname,displayedNickname,savePersonalProfile,cancelIdentityChoice,profilePartiallySaved,randomSheetOpen,randomChoice,randomBusy,randomError,openRandomProfile,randomProfile,closeRandomProfile,acceptRandomProfile,startWechatProfile,closeWechatProfile,saveWechatProfile,wechatSheetOpen,wechatRetryLabel }'),
+        : '\nexport { currentMe,nickname,hidden,editVisibility,profilePending,busy,writing,error,notice,load,act,allowed,chooseAvatar,changeAvatar,avatarDraft,avatarPending,avatarError,activity,returnToActivity,queueSave,enrollmentYear,educationLevel,gradeOverride,selectEducation,restoreAutomaticGrade,adjustGradeNumber,stageDefaultAvatar,displayedAvatar,editNickname,displayedNickname,savePersonalProfile,cancelIdentityChoice,profilePartiallySaved,randomSheetOpen,randomChoice,randomBusy,randomError,openRandomProfile,randomProfile,closeRandomProfile,acceptRandomProfile,startWechatProfile,closeWechatProfile,saveWechatProfile,wechatSheetOpen,wechatRetryLabel }'),
     {
       config,
       session: useRealSession ? realSession : { getEpoch: () => epoch, getToken: () => token },
@@ -228,6 +228,7 @@ async function setup(
         return transport(input)
       },
       uni: {
+        stopPullDownRefresh: () => {},
         navigateBack: ({ fail }: { fail: () => void }) => fail(),
         redirectTo: ({ url }: { url: string }) => navigation.push(url),
         chooseMedia: (options: typeof choose) => {
@@ -248,6 +249,9 @@ async function setup(
       },
       onShow: (fn: () => unknown) => {
         hooks.show = fn
+      },
+      onPullDownRefresh: (fn: () => unknown) => {
+        hooks.refresh = fn
       },
       onHide: (fn: () => unknown) => {
         hooks.hide = fn
@@ -666,6 +670,133 @@ test('资料超时保留原请求，自动保存不重发，手动保存原样�
   s.transport(async (input) => ({ ...actor, ...input.data, version: 20 }))
   assert.equal(await r.act(), true)
   assert.deepEqual(s.calls[0], s.calls[1])
+})
+test('自动保存中改回最初的隐私选择，后台成功后按原键核实并按最新版本补交', async () => {
+  for (const original of [true, false]) {
+    const s = await setup()
+    const r = s.runtime
+    let saved = { ...actor, hide_identity_tags: original }
+    s.user.refresh = async () => {
+      s.user.user = { ...saved }
+    }
+    await r.load()
+    let finish!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    s.transport(async (input) => {
+      if (s.calls.length === 1) await waiting
+      if (input.data?.expected_version === saved.version)
+        saved = { ...saved, ...input.data, version: saved.version + 1 }
+      return { ...saved }
+    })
+    r.editVisibility(!original)
+    await new Promise((resolve) => setTimeout(resolve, 650))
+    assert.equal(s.calls.length, 1)
+    assert.equal(r.writing.value, true)
+    r.editVisibility(original)
+    s.hooks.hide!()
+    finish()
+    await settle()
+    assert.equal(saved.hide_identity_tags, !original)
+    s.hooks.show!()
+    await settle()
+    assert.equal(r.hidden.value, original)
+    assert.ok(r.profilePending.value)
+    assert.equal(await r.act(), true)
+    assert.equal(s.calls.length, 3)
+    assert.deepEqual(s.calls[0], s.calls[1])
+    assert.notDeepEqual(s.calls[2]!.header, s.calls[0]!.header)
+    assert.equal(s.calls[2]!.data!.expected_version, 20)
+    assert.equal(s.calls[2]!.data!.hide_identity_tags, original)
+    assert.equal(saved.hide_identity_tags, original)
+    await s.hooks.refresh!()
+    assert.equal(r.hidden.value, original)
+    assert.equal(r.profilePending.value, null)
+  }
+})
+test('资料回执隐私状态不一致时保留选择，不误报成功', async () => {
+  const s = await setup()
+  s.runtime.editVisibility(false)
+  s.transport(async () => ({ ...actor, version: 20 }))
+  assert.equal(await s.runtime.act(), false)
+  assert.equal(s.runtime.hidden.value, false)
+  assert.doesNotMatch(s.runtime.notice.value, /已保存/)
+})
+test('资料提交超时后，网关 404 和不完整错误信封不解除待核实状态，可信业务拒绝才结束', async () => {
+  const s = await setup()
+  const r = s.runtime
+  r.editVisibility(false)
+  const failures = [
+    new RequestError('提交超时', -1),
+    new RequestError('网关 HTML', 404, '', '', 404),
+    new RequestError('缺少请求标识', 409, 'VERSION_CONFLICT', '', 409),
+    new RequestError('缺少请求标识', 422, 'CONTENT_VIOLATION', '', 422),
+  ]
+  for (const error of failures) {
+    s.transport(async () => {
+      throw Object.assign(error, { businessError: false })
+    })
+    assert.equal(await r.act(), false)
+    assert.ok(r.profilePending.value, error.message)
+    assert.deepEqual(s.calls.at(-1), s.calls[0])
+    await s.hooks.refresh!()
+  }
+  s.transport(async () => {
+    throw Object.assign(new RequestError('版本冲突', 409, 'VERSION_CONFLICT', 'req', 409), {
+      businessError: true,
+    })
+  })
+  assert.equal(await r.act(), false)
+  assert.deepEqual(s.calls.at(-1), s.calls[0])
+  assert.equal(r.profilePending.value, null)
+  assert.match(r.error.value, /版本已变化/)
+})
+test('隐私保存超时后连续下拉断网，恢复时仍可核实并编辑昵称和头像，换号即清空', async () => {
+  for (const changeAccount of [false, true]) {
+    const s = await setup()
+    const r = s.runtime
+    r.editNickname('合成昵称草稿')
+    const picking = r.chooseAvatar()
+    s.chooseImage({ tempFilePath: 'synthetic-avatar', size: 4096 })
+    await picking
+    r.editVisibility(false)
+    s.transport(async () => {
+      throw new Error('提交超时')
+    })
+    assert.equal(await r.act(false), false)
+    s.user.refresh = async () => {
+      s.user.validated = false
+      throw new Error('读取断网')
+    }
+    await s.hooks.refresh!()
+    await s.hooks.refresh!()
+    assert.equal(r.currentMe.value, null)
+    assert.equal(await r.act(), false)
+    assert.doesNotMatch(r.notice.value, /已保存/)
+    if (changeAccount) s.user.user = { ...actor, id: 'another-account' }
+    s.user.refresh = async () => {
+      s.user.validated = true
+    }
+    await s.hooks.refresh!()
+    assert.equal(s.calls.length, 1)
+    if (changeAccount) {
+      assert.equal(r.displayedNickname.value, actor.nickname)
+      assert.equal(r.avatarDraft.value, '')
+      assert.equal(r.profilePending.value, null)
+      continue
+    }
+    assert.equal(r.displayedNickname.value, '合成昵称草稿')
+    assert.equal(r.avatarDraft.value, 'synthetic-avatar')
+    assert.equal(r.hidden.value, false)
+    assert.ok(r.profilePending.value)
+    s.transport(async (input) => ({ ...actor, ...input.data, version: 20 }))
+    assert.equal(await r.act(), true)
+    assert.deepEqual(s.calls[0], s.calls[1])
+    assert.equal(r.profilePending.value, null)
+    r.editNickname('核实后可继续修改')
+    assert.equal(r.displayedNickname.value, '核实后可继续修改')
+  }
 })
 test('REQ-018：账号变化及晚到响应清理旧昵称与写权限', async () => {
   const s = await setup()

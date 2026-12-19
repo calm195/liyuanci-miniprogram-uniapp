@@ -18,7 +18,7 @@ import { config } from '@/config'
 import { session } from '@/utils/session'
 import { useUserStore } from '@/stores/user'
 import { useProfileDraftStore } from '@/stores/profile-drafts'
-import type { ProfileIdentityDraft } from '@/stores/profile-drafts'
+import type { CommonProfileDraft, ProfileIdentityDraft } from '@/stores/profile-drafts'
 import { RequestError } from '@/utils/request'
 import { contentSafetyMessage } from '@/utils/content-safety'
 import { whisperKey } from '@/utils/whispers'
@@ -330,7 +330,7 @@ const hidden = ref<boolean | null>(null)
 const busy = ref(false)
 const writing = ref(false)
 const saving = ref(false)
-const profilePending = ref<{ input: ProfileUpdate; key: string } | null>(null)
+const profilePending = ref<CommonProfileDraft['pending']>(null)
 let saveTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 let saveQueued = false
 const error = ref('')
@@ -415,6 +415,8 @@ async function load() {
     error.value = config.useMock ? '个人设置需连接真实服务。' : '请登录后管理个人资料。'
     return
   }
+  // 读取失败会清空页面。与离页共用同一份会话草稿，成功合并后才消费。
+  preserveDraft()
   busy.value = true
   try {
     await user.refresh(false, true)
@@ -653,7 +655,7 @@ async function changeAvatar(remove = false, confirmed = false) {
   } finally {
     if (active()) {
       writing.value = false
-      if (reload) await refreshProfileDraft()
+      if (reload) await load()
       if (saveQueued) queueSave()
     }
   }
@@ -748,8 +750,12 @@ async function saveProfile(snapshot: UserInfo, active: () => boolean, epoch: num
     // 只用服务端值同步仍等于提交值的字段，保留请求期间的新编辑。
     if (nickname.value === command.input.nickname) nickname.value = updated.nickname ?? ''
     if (mbti.value === command.input.mbti) mbti.value = updated.mbti ?? ''
-    if (hidden.value === command.input.hide_identity_tags)
-      hidden.value = updated.hide_identity_tags ?? null
+    // 保留本人最后的选择。回执与本次提交不符时，不能把服务端值当作用户的新选择。
+    if (
+      hidden.value === command.input.hide_identity_tags &&
+      hidden.value !== updated.hide_identity_tags
+    )
+      error.value = '公开展示设置与所选状态不一致，请核对后重新保存。'
     if (identityCampus.value === command.input.identity_tags?.campus)
       identityCampus.value = updated.identity_tags?.campus || 'any'
     if (identityGender.value === command.input.identity_tags?.gender)
@@ -763,25 +769,27 @@ async function saveProfile(snapshot: UserInfo, active: () => boolean, epoch: num
       gradeOverride.value = updated.grade_override ?? ''
   } catch (failure) {
     if (!active()) return
+    // 普通网关错误和不完整的错误信封都不能据以丢弃已发送的资料命令。
+    if (
+      !(failure instanceof RequestError) ||
+      !failure.businessError ||
+      failure.statusCode < 400 ||
+      failure.statusCode >= 500 ||
+      [408, 429].includes(failure.statusCode)
+    ) {
+      error.value = '个人资料保存结果尚未确认，请点保存重试。'
+      return
+    }
     const safetyMessage = contentSafetyMessage(failure)
     if (safetyMessage) {
       profilePending.value = null
       error.value = safetyMessage
       return
     }
-    if (
-      failure instanceof RequestError &&
-      failure.statusCode === 409 &&
-      failure.error_code === 'VERSION_CONFLICT'
-    ) {
+    if (failure.statusCode === 409 && failure.error_code === 'VERSION_CONFLICT') {
       profilePending.value = null
       error.value = '个人资料版本已变化，请下拉刷新后核对，再点保存。'
-    } else if (
-      failure instanceof RequestError &&
-      failure.statusCode >= 400 &&
-      failure.statusCode < 500 &&
-      ![408, 409, 429].includes(failure.statusCode)
-    ) {
+    } else if (failure.statusCode !== 409) {
       profilePending.value = null
       error.value = '个人资料保存失败，请检查填写内容和账号权限后重试。'
     } else {
@@ -798,6 +806,7 @@ async function act(manual = true) {
   }
   cancelSave()
   const snapshot = currentMe.value
+  if (!snapshot || !allowed('putMeProfile')) return false
   const current = generation
   const epoch = session.getEpoch()
   const owner = user.user?.id
@@ -810,7 +819,6 @@ async function act(manual = true) {
   try {
     // 保存请求保留版本与幂等键，结果未知时原样重试。
     const saveCommon = async () => {
-      if (!snapshot || !allowed('putMeProfile')) return
       const retrying = !!profilePending.value
       if (retrying ? !manual : !profileDirty.value) return
       await saveProfile(snapshot, active, epoch)
@@ -902,23 +910,43 @@ async function savePersonalProfile(scope?: WechatScope) {
   return saved
 }
 function preserveDraft() {
-  const snapshot = currentMe.value
-  if (!snapshot) return
-  const values: Partial<ProfileUpdate> = {}
-  if (nickname.value !== (snapshot.nickname ?? '')) values.nickname = nickname.value
-  if (mbti.value !== (snapshot.mbti ?? '')) values.mbti = mbti.value
-  if (hidden.value !== snapshot.hide_identity_tags && hidden.value !== null)
+  const snapshot = me.value
+  if (!snapshot || snapshot.id !== user.user?.id || readEpoch.value !== session.getEpoch()) return
+  const values: CommonProfileDraft['values'] = {}
+  const sent = profilePending.value?.input
+  // 原命令可能已生效，改回原值也是一次新编辑，不能只与上次读取的快照比较。
+  function changed<T>(value: T, previous: T, submitted: T | undefined) {
+    return value !== previous || (submitted !== undefined && value !== submitted)
+  }
+  if (changed(nickname.value, snapshot.nickname ?? '', sent?.nickname))
+    values.nickname = nickname.value
+  if (changed(mbti.value, snapshot.mbti ?? '', sent?.mbti)) values.mbti = mbti.value
+  if (
+    hidden.value !== null &&
+    changed(hidden.value, snapshot.hide_identity_tags, sent?.hide_identity_tags)
+  )
     values.hide_identity_tags = hidden.value
   if (
-    identityCampus.value !== (snapshot.identity_tags?.campus || 'any') ||
-    identityGender.value !== (snapshot.identity_tags?.gender || 'undisclosed')
+    changed(
+      identityCampus.value,
+      snapshot.identity_tags?.campus || 'any',
+      sent?.identity_tags?.campus,
+    )
   )
-    values.identity_tags = { campus: identityCampus.value, gender: identityGender.value }
-  if (enrollmentYear.value !== (snapshot.enrollment_year ?? 0))
+    values.identity_tags = { campus: identityCampus.value }
+  if (
+    changed(
+      identityGender.value,
+      snapshot.identity_tags?.gender || 'undisclosed',
+      sent?.identity_tags?.gender,
+    )
+  )
+    values.identity_tags = { ...values.identity_tags, gender: identityGender.value }
+  if (changed(enrollmentYear.value, snapshot.enrollment_year ?? 0, sent?.enrollment_year))
     values.enrollment_year = enrollmentYear.value
-  if (educationLevel.value !== (snapshot.education_level ?? ''))
+  if (changed(educationLevel.value, snapshot.education_level ?? '', sent?.education_level))
     values.education_level = educationLevel.value
-  if (gradeOverride.value !== (snapshot.grade_override ?? ''))
+  if (changed(gradeOverride.value, snapshot.grade_override ?? '', sent?.grade_override))
     values.grade_override = gradeOverride.value
   const identity =
     identityDirty.value || avatarPending.value || profilePartiallySaved.value
@@ -991,35 +1019,9 @@ const hasUnsavedChanges = computed(
   () =>
     !!(profileDirty.value || profilePending.value || identityDirty.value || avatarPending.value),
 )
-async function refreshProfileDraft() {
-  if (busy.value || writing.value || selectingAvatar.value) return
-  const snapshot = currentMe.value
-  function edit<T>(field: { value: T }, saved: T) {
-    const value = field.value
-    return snapshot && value !== saved
-      ? () => {
-          field.value = value
-        }
-      : null
-  }
-  const edits = [
-    edit(nickname, snapshot?.nickname ?? ''),
-    edit(mbti, snapshot?.mbti ?? ''),
-    edit(hidden, snapshot?.hide_identity_tags ?? null),
-    edit(identityCampus, snapshot?.identity_tags?.campus || 'any'),
-    edit(identityGender, snapshot?.identity_tags?.gender || 'undisclosed'),
-    edit(enrollmentYear, snapshot?.enrollment_year ?? 0),
-    edit(educationLevel, snapshot?.education_level ?? ''),
-    edit(gradeOverride, snapshot?.grade_override ?? ''),
-  ]
-  const epoch = session.getEpoch()
-  await load()
-  if (epoch === session.getEpoch() && currentMe.value) for (const restore of edits) restore?.()
-}
 onPullDownRefresh(async () => {
   try {
-    if (writing.value || selectingAvatar.value) return
-    await refreshProfileDraft()
+    await load()
   } finally {
     uni.stopPullDownRefresh()
   }
