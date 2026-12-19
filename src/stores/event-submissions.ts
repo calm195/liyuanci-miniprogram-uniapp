@@ -76,8 +76,10 @@ export const useEventSubmissions = defineStore('event-submissions', () => {
 })
 
 export function isFinalSubmissionFailure(failure: unknown): failure is RequestError {
+  // 网关的普通 4xx 无法证明原稿未受理，两个核实入口都必须继续使用原键和原文。
   return (
     failure instanceof RequestError &&
+    failure.businessError &&
     failure.statusCode >= 400 &&
     failure.statusCode < 500 &&
     ![408, 429].includes(failure.statusCode)
