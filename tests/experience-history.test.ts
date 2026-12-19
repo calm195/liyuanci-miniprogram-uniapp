@@ -78,18 +78,26 @@ test('五源本人历史按原顺序读取同秒发言，游标不改写，拒�
 })
 async function historyPage(request: (input: { url: string }) => unknown, withdraw?: () => unknown) {
   const epoch = ref(1)
+  const session = { getEpoch: () => epoch.value, getToken: () => 'synthetic' }
+  const location = await loadRuntime(source('composables/use-comment-location.ts'), {
+    request,
+    session,
+    RequestError: Error,
+  })
   const hooks: Record<string, () => void> = {}
   const navigation: string[] = []
   const r = await loadRuntime(
     pageScript(new URL('../src/pages/comments/history.vue', import.meta.url)) +
-      '\nexport {rows,load,change,open,sourceNotes,error,filter,cursor,loading,withdraw,pending,notice}',
+      '\nexport {rows,load,change,open,sourceNotes,error,filter,cursor,loading,withdraw,pending,notice,historyStatuses}',
     {
       ...(await api(request)),
-      session: { getEpoch: () => epoch.value, getToken: () => 'synthetic' },
+      ...location,
+      session,
       RequestError: Error,
       learningLink,
       resourceCommandKey: () => 'review-key',
       withdrawWishComment: withdraw,
+      withdrawGuideComment: withdraw,
       callWhisper: withdraw,
       uni: {
         showModal: async () => ({ confirm: true }),
@@ -106,8 +114,105 @@ async function historyPage(request: (input: { url: string }) => unknown, withdra
   )
   hooks.show()
   await settle()
-  return { r, epoch, hooks, navigation }
+  return { r, session, location, epoch, hooks, navigation }
 }
+test('本人历史保留扫描中暖评的正文和待审核状态，攻略随禁言收回及恢复撤回动作', async () => {
+  const whisper = {
+    ...row(1, 'whisper'),
+    status: 'pending',
+    body: '本人扫描中的暖评',
+    allowed_actions: ['edit', 'withdraw'],
+  }
+  const guide = { ...row(2, 'guide'), status: 'pending', allowed_actions: [] as string[] }
+  let withdrawals = 0
+  const { r, navigation } = await historyPage(
+    () => page([whisper, { ...guide }, row(3, 'course'), row(4, 'offering')]),
+    () => withdrawals++,
+  )
+  const [pending, muted] = r.rows.value
+  assert.equal(r.historyStatuses[pending.status], '待审核')
+  assert.equal(pending.body, whisper.body)
+  r.open(pending, 'locate')
+  assert.equal(navigation.length, 0)
+  r.open(pending, 'edit')
+  assert.ok(navigation[0]?.includes('commentId=' + whisper.id))
+  await r.withdraw(muted)
+  assert.equal(withdrawals, 0)
+  assert.equal(r.pending.value, null)
+  guide.allowed_actions = ['withdraw']
+  await r.load()
+  await r.withdraw(muted)
+  assert.equal(withdrawals, 0)
+  await r.withdraw(r.rows.value[1])
+  assert.equal(withdrawals, 1)
+  assert.deepEqual(r.rows.value.slice(2), [row(3, 'course'), row(4, 'offering')])
+})
+test('心愿关评后本人历史仍可定位已公开评论但不能编辑或新增，下架后不再定位', async () => {
+  const wish = row(1)
+  const target = wish.target!.id
+  const root = {
+    id: wish.id,
+    wish_id: target,
+    content_version: wish.target!.content_version,
+    parent_content_version: 3,
+    body: wish.body,
+    reply_count: 0,
+  }
+  const requests: string[] = []
+  let removed = false
+  const { r, session, location, navigation } = await historyPage(({ url }) => {
+    if (url.startsWith('/me/comment-history'))
+      return page([
+        removed
+          ? { ...wish, status: 'unavailable', body: '', target: null, allowed_actions: [] }
+          : wish,
+      ])
+    requests.push(url)
+    return {
+      state: 'visible',
+      section: 'comments',
+      root_id: wish.id,
+      target_id: wish.id,
+      parent_content_version: 3,
+      root,
+      replies: [],
+    }
+  })
+  const record = r.rows.value[0]
+  r.open(record, 'edit')
+  assert.deepEqual(navigation, [])
+  r.open(record, 'locate')
+  assert.deepEqual(navigation, ['/pages/wish-detail/index?id=' + target + '&section=comments'])
+  const empty = async () => ({ items: [], next_cursor: null })
+  const comments = await loadRuntime(
+    pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
+      '\nexport {roots,highlighted,canWrite,canSubmit}',
+    {
+      ...location,
+      session,
+      defineProps: () => ({ wishId: target, contentVersion: 3, commentsOpen: false }),
+      defineEmits: () => () => {},
+      useUserStore: () => ({ isLoggedIn: true, user: { id: id(99) } }),
+      listWishComments: empty,
+      listOwnWishComments: empty,
+    },
+  )
+  await settle()
+  assert.equal(
+    requests[0],
+    '/me/comment-locations/wish/' + target + '/' + wish.id + '?expected_content_version=1',
+  )
+  assert.equal(comments.roots.value[0].body, wish.body)
+  assert.equal(comments.highlighted.value, wish.id)
+  assert.equal(comments.canWrite.value, false)
+  assert.equal(comments.canSubmit.value, false)
+  removed = true
+  await r.load()
+  assert.equal(r.rows.value[0].body, '')
+  r.open(r.rows.value[0], 'locate')
+  r.open(record, 'locate')
+  assert.equal(navigation.length, 1)
+})
 test('来源失权仅清理对应旧项，其他来源能续读，刷新后恢复，定位指定任课', async () => {
   let batch = 0
   const { r, navigation, hooks } = await historyPage(
