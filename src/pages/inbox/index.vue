@@ -28,9 +28,11 @@ const notice = ref('')
 const readEpoch = ref(-1)
 const readOwner = ref('')
 let visible = false
+let waitingForOwner = false
 let generation = 0
 let writeGeneration = 0
 const readAttempts = new Map<string, { version: number; key: string; running: boolean }>()
+const readVersions = new Map<string, number>()
 let readFeedback = ''
 const scoped = computed(
   () =>
@@ -60,32 +62,42 @@ function clear() {
   readEpoch.value = -1
   readOwner.value = ''
 }
+// 详情返回时，列表和已读请求的响应顺序不定。仅合并本次会话确认的已读状态，
+// 不缓存通知正文或跳转目标，也不覆盖列表中的更新版本。
+function mergeRead(item: AppNotification) {
+  const version = readVersions.get(item.id)
+  return version && item.version <= version ? { ...item, version, read: true } : item
+}
 async function load(more = false) {
-  if (more && (busy.value || !scoped.value || !cursor.value)) return
+  if (!visible || busy.value || (more && (!scoped.value || !cursor.value))) return
   const current = ++generation
   const epoch = session.getEpoch()
-  const owner = user.user?.id
+  let owner = user.user?.id
   const mode = tab.value
   const nextCursor = more ? cursor.value! : undefined
   const isCurrent = () =>
     visible &&
     current === generation &&
     epoch === session.getEpoch() &&
-    owner === user.user?.id &&
+    (!owner || owner === user.user?.id) &&
     mode === tab.value
   if (!more) {
     cursor.value = null
     usedCursors.clear()
   }
   error.value = ''
-  if (config.useMock || !owner || !session.getToken()) {
+  if (config.useMock || !session.getToken()) {
     error.value = config.useMock ? '聊天与通知需连接真实服务。' : '请登录后查看聊天与通知。'
     return
   }
+  waitingForOwner = !owner
   busy.value = true
   try {
     await user.refresh(false, true)
     if (!isCurrent()) return
+    owner = user.user?.id
+    if (!owner || !user.validated) throw new Error('本人身份尚未确认')
+    waitingForOwner = false
     if (mode === 'conversations') {
       const page = await listConversations(nextCursor)
       if (!isCurrent()) return
@@ -103,9 +115,9 @@ async function load(more = false) {
       checkCursor(page.next_cursor)
       notifications.value = [
         ...(more ? notifications.value : []),
-        ...page.items.filter(
-          (item) => !more || !notifications.value.some((old) => old.id === item.id),
-        ),
+        ...page.items
+          .filter((item) => !more || !notifications.value.some((old) => old.id === item.id))
+          .map(mergeRead),
       ]
       cursor.value = page.next_cursor
     }
@@ -158,7 +170,7 @@ async function completeRead(
       input.key,
       true,
     )
-    if (!sameSession()) return
+    if (!sameSession() || readAttempts.get(notification.id) !== input) return
     if (
       result.id !== notification.id ||
       result.read !== true ||
@@ -167,15 +179,19 @@ async function completeRead(
     )
       throw new Error('通知回执不匹配')
     readAttempts.delete(notification.id)
+    readVersions.set(result.id, result.version)
     void useUnreadStore().refresh()
     readFeedback = ''
-    if (!isCurrent()) return
-    notifications.value = notifications.value.map((item) =>
-      item.id === result.id && item.version <= result.version ? result : item,
-    )
-    notice.value = '通知已标记为已读。'
+    if (isCurrent()) {
+      notifications.value = notifications.value.map((item) =>
+        item.id === result.id && item.version <= result.version ? result : item,
+      )
+      notice.value = '通知已标记为已读。'
+    } else if (visible && scoped.value) {
+      notifications.value = notifications.value.map(mergeRead)
+    }
   } catch (failure) {
-    if (!sameSession()) return
+    if (!sameSession() || readAttempts.get(notification.id) !== input) return
     const conflict = failure instanceof RequestError && failure.statusCode === 409
     if (
       failure instanceof RequestError &&
@@ -243,6 +259,7 @@ async function openNotification(notification: AppNotification) {
 }
 function leave() {
   visible = false
+  waitingForOwner = false
   generation++
   writeGeneration++
   clear()
@@ -253,8 +270,15 @@ function leave() {
 }
 watch(
   [() => user.user?.id, () => session.getEpoch()],
-  () => {
+  ([next, epoch], [previous, previousEpoch]) => {
+    // 首次恢复身份属于原会话。应用刷新若晚于页面刷新，只在页面空闲时补读一次。
+    if (epoch === previousEpoch && !previous && next) {
+      if (waitingForOwner && visible && !busy.value) void load()
+      return
+    }
+    waitingForOwner = false
     readAttempts.clear()
+    readVersions.clear()
     readFeedback = ''
     opening.value = false
     generation++
@@ -284,7 +308,9 @@ onPullDownRefresh(async () => {
     uni.stopPullDownRefresh()
   }
 })
-useLoginRefresh(() => load())
+useLoginRefresh(() => {
+  if (!scoped.value) return load()
+})
 </script>
 <template>
   <AppPage responsive-padding>

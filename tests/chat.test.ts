@@ -485,14 +485,23 @@ test('通知按服务端目标类型跳转，不能把目标引用作为任意�
     { url: '/pages/applications/index?applicationId=application', label: '查看申请结果' },
   )
 })
-async function setupInbox() {
+function pauseInboxResponse() {
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { wait, release }
+}
+async function setupInbox(cold = false) {
   const state = reactive({ epoch: 1 })
+  const session = { getEpoch: () => state.epoch, getToken: () => 'synthetic-token' }
   const user = reactive({
-    user: { ...actor, verification: 'rejected' },
-    isLoggedIn: true,
-    validated: true,
+    user: cold ? null : { ...actor, verification: 'rejected' },
+    validated: !cold,
     refresh: async () => {},
   })
+  let unread = { refresh: async () => {} }
+  let pendingList: Promise<void> | undefined
   const hooks: Record<string, () => void> = {}
   const calls: Transport[] = []
   let rows: AppNotification[] = [
@@ -520,9 +529,11 @@ async function setupInbox() {
       request: async (input: Transport) => {
         calls.push(structuredClone(input))
         if (input.method) return command(input)
+        const items = structuredClone(rows)
+        await pendingList
         return input.url.startsWith('/me/notifications')
           ? {
-              items: structuredClone(rows),
+              items,
               next_cursor: input.url.includes('cursor=')
                 ? 'notification.next'
                 : 'notification.cursor',
@@ -537,8 +548,12 @@ async function setupInbox() {
     {
       ...api,
       useUserStore: () => user,
+      useUnreadStore: () => unread,
+      useLoginRefresh: (fn: () => void) => {
+        hooks.login = fn
+      },
       config: { useMock: false },
-      session: { getEpoch: () => state.epoch, getToken: () => 'synthetic-token' },
+      session,
       RequestError,
       notificationDestination,
       onShow: (fn: () => void) => {
@@ -552,14 +567,25 @@ async function setupInbox() {
       },
     },
   )
-  hooks.show!()
-  await settle()
+  if (!cold) {
+    hooks.show!()
+    await settle()
+  }
   return {
     page,
     calls,
     hooks,
     user,
     RequestError,
+    session,
+    setUnread: (store: typeof unread) => {
+      unread = store
+    },
+    pauseList: () => {
+      const gate = pauseInboxResponse()
+      pendingList = gate.wait
+      return gate.release
+    },
     changeSession: () => {
       state.epoch++
     },
@@ -571,6 +597,137 @@ async function setupInbox() {
     },
   }
 }
+test('通知中心冷启动：本人身份与页面任一先就绪都只读取一次，隐藏后不补读', async () => {
+  for (const order of ['页面先到', '身份先到', '刷新中恢复', '中途隐藏']) {
+    const s = await setupInbox(true)
+    const restore = () => {
+      s.user.user = { ...actor }
+      s.user.validated = true
+    }
+    if (order === '身份先到') restore()
+    if (order === '刷新中恢复') s.user.refresh = async () => restore()
+    s.hooks.show!()
+    await settle()
+    if (!s.user.user) {
+      assert.equal(s.calls.length, 0)
+      if (order === '中途隐藏') s.hooks.hide!()
+      restore()
+      await settle()
+    }
+    if (order === '中途隐藏') {
+      assert.equal(s.calls.length, 0)
+      s.hooks.show!()
+      await settle()
+    }
+    assert.equal(s.calls.length, 1, order)
+    s.hooks.login!()
+    await settle()
+    assert.equal(s.calls.length, 1, order)
+    assert.equal(s.page.error.value, '')
+    assert.equal(s.page.notificationRows.value.length, 1)
+    s.user.refresh = async () => {}
+    s.user.user!.id = 'synthetic-other'
+    assert.equal(s.page.notificationRows.value.length, 0)
+    s.hooks.login!()
+    await settle()
+    assert.equal(s.calls.length, 2)
+    s.changeSession()
+    assert.equal(s.page.notificationRows.value.length, 0)
+    s.hooks.unload!()
+  }
+})
+test('通知跳转立即返回：旧列表和已读回执无论谁先到，列表与底栏均收敛到已读', async () => {
+  for (const receiptFirst of [false, true]) {
+    const s = await setupInbox()
+    const row: AppNotification = { ...s.page.notificationRows.value[0] }
+    let server = row
+    const runtime = await loadRuntime(
+      readFileSync(new URL('../src/stores/unread.ts', import.meta.url), 'utf8'),
+      {
+        defineStore,
+        useUserStore: () => s.user,
+        session: s.session,
+        config: { useMock: false },
+        createVisiblePoller: (task: () => Promise<void>) => ({ start: task, stop: () => {} }),
+        notificationSummary: async () => ({ unread_count: server.read ? 0 : 1 }),
+        uni: { $on: () => {} },
+      },
+    )
+    const unread = runtime.useUnreadStore(createPinia())
+    s.setUnread(unread)
+    unread.start()
+    await settle()
+    assert.equal(unread.count, 1)
+    const read = pauseInboxResponse()
+    const finishList = s.pauseList()
+    s.setCommand(async () => {
+      await read.wait
+      server = { ...row, read: true, version: 7 }
+      return server
+    })
+    Object.assign(globalThis, {
+      uni: {
+        navigateTo(input: { success: () => void }) {
+          s.hooks.hide!()
+          input.success()
+        },
+      },
+    })
+    const opening = s.page.openNotification(s.page.notificationRows.value[0])
+    await settle()
+    s.setRows([{ ...row, target_ref: undefined }])
+    s.hooks.show!()
+    await settle()
+    assert.equal(s.calls.length, 3)
+    if (receiptFirst) {
+      read.release()
+      await opening
+      finishList()
+    } else {
+      finishList()
+      await settle()
+      read.release()
+      await opening
+    }
+    await settle()
+    const latest = s.page.notificationRows.value[0]
+    assert.equal(latest.read, server.read)
+    assert.equal(latest.version, server.version)
+    assert.equal(latest.target_ref, undefined)
+    assert.equal(s.page.unreadCount.value, 0)
+    assert.equal(unread.count, 0)
+    assert.equal(writes(s.calls).length, 1)
+    s.setRows([{ ...row, version: 8 }])
+    await s.page.load()
+    assert.equal(s.page.unreadCount.value, 1)
+    assert.equal(s.page.notificationRows.value[0].version, 8)
+    s.changeSession()
+    s.setRows([row])
+    await s.page.load()
+    assert.equal(s.page.unreadCount.value, 1)
+    unread.stop()
+    s.hooks.unload!()
+  }
+})
+test('之前账号或令牌的迟到已读回执不能影响同编号的新通知', async () => {
+  for (const account of [true, false]) {
+    const s = await setupInbox()
+    const read = pauseInboxResponse()
+    const row = s.page.notificationRows.value[0]
+    s.setCommand(async () => {
+      await read.wait
+      return { ...row, read: true, version: 7 }
+    })
+    const pending = s.page.markRead(row)
+    if (account) s.user.user!.id = 'another'
+    else s.changeSession()
+    await s.page.load()
+    read.release()
+    await pending
+    assert.equal(s.page.unreadCount.value, 1)
+    assert.equal(s.page.notificationRows.value[0].version, 6)
+  }
+})
 test('心愿发布、驳回和评论通知经列表及已读回执后均可打开对应心愿，失效目标不跳转', async () => {
   const s = await setupInbox()
   for (const kind of ['wish_published', 'wish_rejected', 'wish_comment']) {
@@ -632,7 +789,7 @@ test('REQ-006：通知分页只传本人游标，409重读不重发，离开或�
   assert.equal(writes(s.calls).length, 1)
   assert.match(s.page.notice.value, /手动确认/)
   const old = s.page.notificationRows.value[0]
-  s.user.user.id = 'synthetic-other'
+  s.user.user!.id = 'synthetic-other'
   await s.page.markRead(old)
   assert.equal(writes(s.calls).length, 1)
   assert.equal(s.page.notificationRows.value.length, 0)
