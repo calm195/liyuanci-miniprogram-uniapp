@@ -38,17 +38,19 @@ export const useUserStore = defineStore('user', () => {
       if (!active()) return
       user.value = me
       validated.value = true
-      if (
-        includeVerification &&
-        (me.verification === 'pending' || me.verification === 'rejected')
-      ) {
-        const result = await auth.getVerification()
-        if (active()) verification.value = result
-      }
     } catch (failure) {
-      if (active()) {
-        validated.value = false
-        throw failure
+      if (!active()) return
+      validated.value = false
+      throw failure
+    }
+    // 审核详情仅用于展示。读取失败时保留已复核的普通会话，401 仍由请求层统一清除。
+    const status = user.value.verification
+    if (includeVerification && (status === 'pending' || status === 'rejected')) {
+      try {
+        const result = await auth.getVerification(silent)
+        if (active()) verification.value = result
+      } catch (failure) {
+        if (active()) throw failure
       }
     }
   }
@@ -64,7 +66,7 @@ export const useUserStore = defineStore('user', () => {
     return me
   }
 
-  async function login() {
+  async function login(includeVerification = true) {
     if (busy.value) return
     busy.value = true
     const current = generation
@@ -82,7 +84,7 @@ export const useUserStore = defineStore('user', () => {
       attempt.sessionEpoch = session.getEpoch()
       user.value = result.me
       expired.value = false
-      await refresh()
+      await refresh(includeVerification)
     } finally {
       pendingLogin = null
       busy.value = false

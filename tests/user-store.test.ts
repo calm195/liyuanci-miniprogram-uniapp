@@ -152,6 +152,25 @@ test('T009 / REQ-002：驳回展示建议，刷新失败关闭资格', async () 
   assert.equal(store.validated, false)
   assert.equal(store.verification, null)
 })
+test('普通登录续接分享不读取学生审核详情，详情暂不可用不撤销会话', async (t) => {
+  const review = t.mock.method(auth, 'getVerification', async () => {
+    throw new Error('审核详情读取失败')
+  })
+  for (const verification of ['unverified', 'pending', 'rejected', 'verified'] as const) {
+    const store = setup()
+    loadMe = async () => ({ ...me, verification })
+    const before = review.mock.callCount()
+    await store.login(false)
+    assert.equal(review.mock.callCount(), before)
+    assert.equal(store.user.verification, verification)
+    if (verification === 'pending' || verification === 'rejected')
+      await assert.rejects(store.refresh(true, true), /审核详情读取失败/)
+    assert.equal(store.validated, true)
+    assert.equal(store.verification, null)
+    assert.ok(session.getToken())
+  }
+})
+
 test('T009 / REQ-018：撤销失败仍清理本地，迟到刷新不恢复身份', async () => {
   const store = setup()
   await store.login()
