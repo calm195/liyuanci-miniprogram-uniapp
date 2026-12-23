@@ -1,3 +1,4 @@
+import type { BoxWish } from './task-box'
 import type { ContentSearch } from './content'
 export const categories = [
   { value: 'help', label: '求助' },
@@ -48,7 +49,8 @@ export interface WishImage {
   url: string
   scan_state?: string
 }
-export interface WishInput {
+export interface WishInput extends BoxWish {
+  expected_task_box_event_version?: number
   topics?: string[]
   title_topics?: string[]
   image_ids?: string[]
@@ -58,7 +60,7 @@ export interface WishInput {
   identity_tags?: IdentityTags
   identity_tags_from_profile?: boolean
   identity_dictionary_version?: number
-  category: (typeof categories)[number]['value']
+  category: (typeof categories)[number]['value'] | 'task_box'
   body: string
   campus: (typeof campuses)[number]['value']
   reward_method: (typeof rewards)[number]['value']
@@ -68,7 +70,15 @@ export interface WishSupport {
   support_count: number
   supported: boolean
 }
-export interface WishResult {
+export type WishWriteReceipt = {
+  id: string
+  version: number
+  content_version: number
+  current_state: WishState
+  task_box_event_id?: string
+}
+export interface WishResult extends BoxWish {
+  review_stage?: string
   public_visible?: boolean
   hidden?: boolean
   limited_revision?: boolean
@@ -113,7 +123,7 @@ export interface WishResult {
     revision_suggestion?: string
   }
 }
-export interface WishPublicContent extends Partial<WishSupport> {
+export interface WishPublicContent extends Partial<WishSupport>, BoxWish {
   author_unverified?: boolean
   topics?: string[]
   title_topics?: string[]
@@ -156,6 +166,8 @@ export interface WishPage {
   next_cursor: string | null
 }
 export interface WishFilters extends ContentSearch {
+  task_box_category?: string
+  task_box_event_id?: string
   category?: WishInput['category']
   campus?: WishInput['campus']
   state?: WishState
