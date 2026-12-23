@@ -124,3 +124,29 @@ test('COS 文件写入持久目录，后续可定位，保存失败不返回临�
   assert.equal(savedPath, `wxfile://usr/resource-${file.id}.pdf`)
   assert.equal(await api.findSavedResourceFile(file), savedPath)
 })
+
+test('已保存的资料文件直接调微信转发，不依赖认证、下载凭据或网络请求', async () => {
+  const path = 'wxfile://usr/resource-' + file.id + '.pdf'
+  let forwarded: { filePath: string; fileName: string } | undefined
+  const api = await loadRuntime(
+    readFileSync(new URL('../src/api/resource-file.ts', import.meta.url), 'utf8'),
+    {
+      uni: {
+        shareFileMessage({
+          filePath,
+          fileName,
+          success,
+        }: {
+          filePath: string
+          fileName: string
+          success: () => void
+        }) {
+          forwarded = { filePath, fileName }
+          success()
+        },
+      },
+    },
+  )
+  await api.shareResourceFile(path, file.name)
+  assert.deepEqual(forwarded, { filePath: path, fileName: file.name })
+})

@@ -105,6 +105,7 @@ async function setup(
   }
   let command = async () => structuredClone(row)
   let scopedFailure: Error | undefined
+  let publicFailure: Error | undefined
   const config = { useMock: false, wishWritesReady: true, apiBaseUrl: 'https://example.invalid' }
   const storage = new Map<string, unknown>()
   Object.assign(globalThis, {
@@ -124,6 +125,7 @@ async function setup(
     __detailRequest: async (options: (typeof calls)[number]) => {
       calls.push(options)
       if (!options.method && options.auth !== false && scopedFailure) throw scopedFailure
+      if (!options.method && options.auth === false && publicFailure) throw publicFailure
       return options.method
         ? command()
         : options.auth === false
@@ -162,8 +164,7 @@ async function setup(
       }),
       useContentView: () => async () => {},
       useContentShare: (_kind: string, content: () => WishPublicContent | null) => {
-        const target = () =>
-          user.validated && user.user.verification === 'verified' ? content() : null
+        const target = () => (user.validated && user.user ? content() : null)
         return {
           friendShare: target,
           timelineShare: target,
@@ -261,6 +262,9 @@ async function setup(
     loginPending: () => !!continueLogin,
     user,
     session,
+    setPublicFailure: (status: number) => {
+      publicFailure = Object.assign(new RequestError('合成公开读取失败'), { statusCode: status })
+    },
     setScopedFailure: (status: number) => {
       scopedFailure = Object.assign(new RequestError('合成读取失败'), { statusCode: status })
     },
@@ -458,7 +462,7 @@ const actionableWish: WishResult = {
 }
 
 test('分享心愿二次读取被拒绝时收起已展示的正文、应愿和原生分享', async () => {
-  for (const status of [401, 403, 404]) {
+  for (const status of [401, 403, 404, 410]) {
     const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
     await s.page.openSharedAction('share')
     assert.equal(s.page.shareOpen.value, true)
@@ -1013,4 +1017,87 @@ test('任务盒正文操作与评论统计按开盒阶段切换，预告卡不�
   await s.page.load()
   assert.equal(s.page.stats.value.comments, 4)
   assert.equal(s.page.commentsAvailable.value, true)
+})
+
+test('四种认证状态都能直接打开分享面板，不触发认证或登录', async () => {
+  for (const state of ['unverified', 'pending', 'rejected', 'verified'] as const) {
+    const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
+    s.user.user.verification = state
+    await s.page.openSharedAction('share')
+    assert.equal(s.page.shareOpen.value, true)
+    assert.equal(s.gates.length, 0)
+    assert.equal(s.loginPending(), false)
+    assert.equal(s.shareHooks.friend!()?.id, sample.id)
+  }
+})
+
+test('游客登录只续接原版本心愿分享，账号受限立即收起且不引导认证', async () => {
+  for (const changed of [true, false]) {
+    const s = await setup({ id: sample.id, shared: '1' }, actionableWish)
+    s.user.validated = false
+    s.setToken('')
+    await s.page.openSharedAction('share')
+    assert.ok(s.loginPending())
+    if (changed)
+      s.setRow({
+        ...actionableWish,
+        content_version: 2,
+        public: { ...publicWish, content_version: 2 },
+      })
+    s.setToken('synthetic-login')
+    s.changeSession()
+    s.user.user.verification = 'pending'
+    s.user.validated = true
+    await s.resumeLogin()
+    assert.equal(s.page.shareOpen.value, !changed)
+    s.user.user.penalty_notice = '受限'
+    assert.equal(s.page.shareOpen.value, false)
+    await s.page.openSharedAction('share')
+    assert.equal(s.page.shareOpen.value, false)
+    assert.deepEqual(s.gates, [])
+  }
+})
+
+test('审核中可以分享任务盒，开盒阶段变化时要求重新核对', async () => {
+  const box: WishPublicContent = {
+    ...publicWish,
+    category: 'task_box',
+    task_box_event_id: 'winter',
+    task_box_phase: 'collecting',
+  }
+  const s = await setup({ id: sample.id }, { ...actionableWish, public: box })
+  s.user.user.verification = 'pending'
+  await s.page.openSharedAction('share')
+  assert.equal(s.page.shareOpen.value, true)
+  await s.page.openSharedAction('share')
+  s.setRow({ ...actionableWish, public: { ...box, task_box_phase: 'paused' } })
+  await s.page.openSharedAction('share')
+  assert.equal(s.page.shareOpen.value, false)
+  assert.match(s.page.actionError.value, /变化/)
+  assert.deepEqual(s.gates, [])
+})
+
+test('心愿分享复核明确撤权或下架后，普通入口与分享入口均撤销原生分享选项', async () => {
+  for (const shared of ['0', '1'])
+    for (const status of [403, 404, 410]) {
+      const s = await setup({ id: sample.id, shared }, actionableWish)
+      assert.equal(s.shareHooks.friend!()?.id, sample.id)
+      s.setPublicFailure(status)
+      await s.page.openSharedAction('share')
+      assert.equal(s.page.shareOpen.value, false)
+      assert.equal(s.shareHooks.friend!(), null)
+      assert.equal(s.shareHooks.timeline!(), null)
+      assert.match(s.page.error.value, /内容暂时不可见/)
+    }
+})
+
+test('撤回海报时重查公开正文，不用登录态旧详情重新激活分享', async () => {
+  const s = await setup({ id: sample.id }, actionableWish)
+  await s.page.openSharedAction('share')
+  assert(s.page.shareOpen.value)
+  s.setPublicFailure(410)
+  await s.page.load(true, true)
+  assert.equal(s.page.shareOpen.value, false)
+  assert.equal(s.shareHooks.friend!(), null)
+  assert.equal(s.shareHooks.timeline!(), null)
 })

@@ -28,7 +28,8 @@ async function setup() {
     cancelPendingLogin() {
       cancellations++
     },
-    async login() {
+    async login(includeVerification = true) {
+      assert.equal(includeVerification, false)
       if (user.busy) return
       calls++
       user.busy = true

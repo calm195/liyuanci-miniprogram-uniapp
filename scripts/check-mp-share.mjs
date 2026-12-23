@@ -48,7 +48,7 @@ assert.deepEqual(
   registeredRoutes(sourcePages, (page) => page.path),
   '微信构建产物必须包含所有注册页面',
 )
-const card = { title: '鲤愿池 · 心愿与还愿故事', imageUrl: '/static/share-cover.png' }
+const card = { title: '鲤愿池 · 在校园里，遇见同路人', imageUrl: '/static/share-cover.png' }
 const cover = readFileSync(build.resolve(`.${card.imageUrl}`))
 assert.equal(cover.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', '分享封面必须是 PNG 图片')
 assert.equal(cover.subarray(12, 16).toString(), 'IHDR')
@@ -195,13 +195,65 @@ function mountPage(route) {
 
 function verifyWxml(route) {
   const template = readFileSync(build.resolve(`./${route}.wxml`), 'utf8')
+  if (
+    [
+      'pages/wish-detail/index',
+      'pages/stories/index',
+      'pages/whispers/detail',
+      'pages/guides/detail',
+    ].includes(route)
+  ) {
+    assert.doesNotMatch(template, /shared-content-navigation|查看评论/, '详情不再提供重复跳转')
+  }
+  const component = (name) => readFileSync(build.resolve('./components/' + name + '.wxml'), 'utf8')
+  if (route === 'pages/wish-detail/index') {
+    assert.match(template, /<button\b[^>]*\bshare-action\b[^>]*\bbindtap=/, '普通心愿保留分享工具')
+    assert.match(template, /<task-box-article\b[^>]*\bbindshare=/, '任务盒接入心愿分享')
+    const article = component('TaskBoxArticle')
+    assert.match(article, /<task-box-summary\b[^>]*\bbindshare=/, '空盒引导连接分享')
+    assert.match(
+      component('TaskBoxSummary'),
+      /role="button"[^>]*\bbindtap=[^>]*>[^<]*<view[^>]*>分享/,
+    )
+    assert.match(article, /<button\b[^>]*\btool share\b[^>]*\bbindtap=/, '任务盒保留分享工具')
+    assert.match(template, /<share-actions\b/)
+  }
+  if (route === 'pages/stories/index') {
+    assert.match(template, /<story-wall\b[^>]*\bbindshare=/)
+    assert.match(template, /<story-wall\b[^>]*\bbindmore=/)
+    assert.match(component('StoryWall'), /story-more[\s\S]*story-share/)
+    assert.match(template, /举报此内容[\s\S]*屏蔽发布者/)
+    assert.match(
+      component('StoryWall'),
+      /<button\b[^>]*\bstory-share\b[^>]*\bbindtap=[^>]*>\s*<app-icon\b[^>]*\/>\s*分享故事/,
+    )
+    assert.match(template, /<share-actions\b/)
+  }
+  if (route === 'pages/whispers/index') {
+    assert.match(component('WhisperFeedCard'), /<button\b[^>]*open-type="share"[^>]*data-post-id=/)
+  }
   if (route === 'pages/whispers/detail') {
-    assert.match(template, /<button[^>]+open-type="share"/, '悄悄话必须保留微信原生会话转发按钮')
-    assert.match(template, /分享带码卡片/, '悄悄话应保留图片分享入口')
+    assert.match(template, /<share-panel\b/, '悄悄话应接入分享面板')
     assert.doesNotMatch(template, /朋友圈卡片|share-preview-image/, '悄悄话已移除独立朋友圈卡片')
   }
   if (route === 'pages/guides/detail') {
-    assert.match(template, /<button[^>]+open-type="share"/, '攻略应展示原生分享按钮')
+    assert.match(template, /<guide-share\b/, '攻略应接入分享组件')
+    assert.match(
+      readFileSync(build.resolve('./components/GuideShare.wxml'), 'utf8'),
+      /<share-panel\b/,
+    )
+  }
+  if (
+    route === 'pages/share/index' ||
+    route === 'pages/whispers/detail' ||
+    route === 'pages/guides/detail'
+  ) {
+    const panel = readFileSync(build.resolve('./components/SharePanel.wxml'), 'utf8')
+    assert.match(panel, /<button[^>]+open-type="share"/, '保留原生分享按钮')
+    assert.match(panel, /生成分享海报/)
+    assert.match(panel, /转发图片/)
+  }
+  if (route === 'pages/guides/detail') {
     assert.doesNotMatch(template, /热度|total_heat/, '攻略详情不应展示热度')
   }
   const views = baseParse(template).children
@@ -237,8 +289,14 @@ function verifyBrandCard(methods, route) {
 
 async function verifyStoryShare(route) {
   const user = build('./stores/user.js').useUserStore()
-  const story = { id: '01234567-89ab-cdef-0123-456789abcdef', title: '已经公开的还愿故事' }
-  user.$patch({ validated: true, user: { verification: 'verified' } })
+  const story = {
+    id: '01234567-89ab-cdef-0123-456789abcdef',
+    title: '已经公开的还愿故事',
+    content_version: 3,
+  }
+  const { session } = build('./utils/session.js')
+  session.setToken('local-share-fixture')
+  user.$patch({ validated: true, user: { id: 'reader', verification: 'unverified' } })
   mountPage(route)
   const { methods, lifetimes } = registration
   try {
@@ -252,19 +310,25 @@ async function verifyStoryShare(route) {
     notify({ type: 'shareContent', detail: { __args__: [story] } })
     const query = `id=${story.id}&shared=1`
     const contentCard = { title: story.title, imageUrl: card.imageUrl }
-    assert.deepEqual(
-      methods.onShareAppMessage.call(currentPage, { from: 'button' }),
-      {
-        ...contentCard,
-        path: `/${route}?${query}`,
-      },
-      '公开故事应覆盖默认好友卡片',
-    )
-    assert.deepEqual(
-      methods.onShareTimeline.call(currentPage),
-      { ...contentCard, query },
-      '公开故事应覆盖默认朋友圈卡片',
-    )
+    for (const verification of ['unverified', 'pending', 'rejected', 'verified']) {
+      user.$patch({ user: { verification } })
+      assert.deepEqual(
+        methods.onShareAppMessage.call(currentPage, { from: 'button' }),
+        {
+          ...contentCard,
+          path: `/${route}?${query}`,
+        },
+        '公开故事应覆盖默认好友卡片',
+      )
+      assert.deepEqual(
+        methods.onShareTimeline.call(currentPage),
+        { ...contentCard, query },
+        '公开故事应覆盖默认朋友圈卡片',
+      )
+    }
+    user.$patch({ user: { penalty_notice: '账号受限' } })
+    verifyBrandCard(methods, route)
+    user.$patch({ user: { penalty_notice: '' } })
     notify({ type: 'shareContent', detail: { __args__: [null] } })
     assert.equal(
       methods.onShareTimeline.call(currentPage).query,
@@ -274,11 +338,13 @@ async function verifyStoryShare(route) {
   } finally {
     lifetimes.detached.call(currentPage)
     currentPage = undefined
+    session.clear()
     user.$patch({ validated: false, user: null })
   }
 }
 
 async function verifyGuideShare(route) {
+  const user = build('./stores/user.js').useUserStore()
   const { session } = build('./utils/session.js')
   guideDetail = {
     id: '01234567-89ab-cdef-0123-456789abcdef',
@@ -296,7 +362,6 @@ async function verifyGuideShare(route) {
     total_heat: 88,
   }
   const { methods, lifetimes } = registration
-  session.setToken('local-share-fixture')
   try {
     mountPage(route)
     methods.onLoad.call(currentPage, { id: guideDetail.id })
@@ -310,6 +375,19 @@ async function verifyGuideShare(route) {
       '攻略改稿审核中应继续分享已公开版本',
     )
     assert.deepEqual(methods.onShareTimeline.call(currentPage), { ...contentCard, query })
+    session.setToken('local-share-fixture')
+    await setImmediate()
+    for (const verification of ['unverified', 'pending', 'rejected', 'verified']) {
+      user.$patch({ validated: true, user: { id: 'reader', verification } })
+      assert.deepEqual(methods.onShareAppMessage.call(currentPage, { from: 'menu' }), {
+        ...contentCard,
+        path: '/' + route + '?' + query,
+      })
+      assert.deepEqual(methods.onShareTimeline.call(currentPage), { ...contentCard, query })
+    }
+    user.$patch({ user: { penalty_notice: '账号受限' } })
+    verifyBrandCard(methods, route)
+    user.$patch({ user: { penalty_notice: '' } })
     methods.onHide.call(currentPage)
     verifyBrandCard(methods, route)
     lifetimes.detached.call(currentPage)
@@ -331,6 +409,7 @@ async function verifyGuideShare(route) {
     currentPage = undefined
     delete globalThis.wx.getApiCategory
     session.clear()
+    user.$patch({ validated: false, user: null })
     guideDetail = guideReadHeaders = undefined
   }
 }
@@ -348,6 +427,13 @@ async function verifyWhisperTopics() {
     unicodeProperty,
     '微信制品必须展开话题字符的 Unicode 属性转义',
   )
+  const { shareGlyphs } = build('./utils/share-characters.js')
+  assert.doesNotMatch(
+    shareGlyphs.source,
+    unicodeProperty,
+    '微信制品必须展开分享文案的 Unicode 属性转义',
+  )
+  assert.deepEqual('👩🏽‍🎓🇨🇳'.match(shareGlyphs), ['👩🏽‍🎓', '🇨🇳'])
   const { listWhisperPosts } = build('./api/whispers.js')
   const originalRegExp = globalThis.RegExp
   globalThis.RegExp = new Proxy(originalRegExp, {

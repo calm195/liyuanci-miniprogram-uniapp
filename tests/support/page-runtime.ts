@@ -59,6 +59,9 @@ export async function loadRuntime(source: string, context: Record<string, unknow
     context = { useCommentRecovery: () => store, ...context }
   }
   context = {
+    ...(source.includes("from '@/api/share'")
+      ? { restoreBrand: () => {}, pauseShareRefresh: () => {}, refreshShareConfig: async () => {} }
+      : {}),
     ...(source.includes("from '@/utils/operation-feedback'") ? operationFeedback : {}),
     ...(source.includes("from '@/utils/feed-round'") ? feedRound : {}),
     ...(source.includes("from '@/utils/comment-order'")

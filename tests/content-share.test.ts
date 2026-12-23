@@ -6,12 +6,14 @@ import {
   brandFriendShare,
   brandTimelineShare,
   nativeShareQuery,
-  shareCover,
+  ShareSourceChanged,
   sharePage,
   sharePath,
   shareReference,
   shareTitle,
 } from '../src/utils/share.ts'
+import { defaultShare, validShareConfig, shareDirectory } from '../src/utils/share-config.ts'
+import { contentDrawing } from '../src/utils/share-content.ts'
 import { isPublicContent, shareCard } from '../src/utils/story.ts'
 import { loadRuntime, pageScript } from './support/page-runtime.ts'
 
@@ -29,7 +31,11 @@ test('小程序码 scene 限制为 32 位十六进制，分享路由只接受对
 })
 
 test('好友和朋友圈分享只使用当前公开投影，失去公开内容或账号资格时立即回退品牌卡片', async () => {
-  const account = reactive({ validated: true, user: { verification: 'verified' } })
+  const account = reactive({
+    validated: true,
+    user: { id: 'reader', verification: 'verified', penalty_notice: '' },
+  })
+  const identity = reactive({ epoch: 1, token: 'synthetic' })
   const config = reactive({ useMock: false })
   const state = reactive({ target: { id: ref, title: '公开标题' } as object | null })
   const runtime = await loadRuntime(
@@ -40,7 +46,7 @@ test('好友和朋友圈分享只使用当前公开投影，失去公开内容�
       brandFriendShare,
       brandTimelineShare,
       nativeShareQuery,
-      shareCover,
+      session: { getEpoch: () => identity.epoch, getToken: () => identity.token },
       sharePage,
       shareTitle,
     },
@@ -57,7 +63,7 @@ test('好友和朋友圈分享只使用当前公开投影，失去公开内容�
     imageUrl,
     query: `id=${ref}&shared=1`,
   })
-  const brandTitle = '鲤愿池 · 心愿与还愿故事'
+  const brandTitle = '鲤愿池 · 在校园里，遇见同路人'
   function expectBrandCard() {
     assert.equal(share.target.value, null)
     assert.deepEqual(share.friendShare(), {
@@ -73,87 +79,72 @@ test('好友和朋友圈分享只使用当前公开投影，失去公开内容�
   account.validated = false
   expectBrandCard()
   account.validated = true
-  account.user.verification = 'pending'
+  for (const state of ['unverified', 'pending', 'rejected', 'verified']) {
+    account.user.verification = state
+    assert.equal(share.friendShare().path, '/pages/wish-detail/index?id=' + ref + '&shared=1')
+    assert.equal(share.timelineShare().query, nativeShareQuery(ref))
+  }
+  account.user.penalty_notice = '受限'
   expectBrandCard()
+  account.user.penalty_notice = ''
+  share.cover.value = '/first.png'
+  identity.epoch++
+  assert.equal(share.friendShare().imageUrl, imageUrl)
+  identity.token = ''
+  identity.epoch++
+  expectBrandCard()
+  identity.token = 'synthetic'
+  identity.epoch++
   account.user.verification = 'verified'
   config.useMock = true
   expectBrandCard()
 })
 
-test('带码卡片使用当前公开投影绘制并打开原生图片菜单，重复操作复用引用', async () => {
-  const calls: string[] = []
-  const path = `/pages/stories/index?ref=${ref}`
+test('未认证会话复用引用，转发前复核原文、级别和配置', async () => {
   const content = {
     id: ref,
     title: '公开标题',
     body: '公开正文',
-    content_version: 2,
     school_related: false,
+    content_version: 2,
   }
-  const canvas = {
-    setFillStyle: () => {},
-    fillRect: () => {},
-    setFontSize: () => {},
-    fillText: (text: string) => calls.push(text),
-    measureText: (text: string) => ({ width: text.length * 20 }),
-    drawImage: (file: string) => assert.match(file, /share-poster-1-\d+\.png$/),
-    draw: (_reserve: boolean, callback: () => void) => callback(),
-  }
+  let n = 0
   const page = await loadRuntime(
     pageScript(new URL('../src/components/ShareActions.vue', import.meta.url)) +
-      '\nexport { sharePoster, notice, error };',
+      '\nexport {getCode,validate,item,path}',
     {
-      defineProps: () => ({ kind: 'story', content }),
-      getCurrentInstance: () => ({
-        uid: 1,
-        proxy: { isPageVisible: true, pageActionGeneration: 1 },
-      }),
-      useUserStore: () => ({ validated: true, user: { verification: 'verified' } }),
-      session: { getEpoch: () => 1 },
+      defineProps: () => ({ kind: 'story', content, open: true }),
+      defineEmits: () => () => {},
+      useUserStore: () => ({ validated: true, user: { verification: 'unverified' } }),
+      session: { getToken: () => 'session', getEpoch: () => 1 },
       createShare: async () => {
-        calls.push('create')
-        return { ref, miniapp_route: path }
+        n++
+        return { ref, miniapp_route: '/pages/stories/index?ref=' + ref }
       },
-      resolveShare: async () => ({ target_kind: 'story', target: content }),
-      getShareCode: async (reference: string, version: string) => {
-        assert.equal(reference, ref)
-        assert.equal(version, 'trial')
-        return { image_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' }
-      },
+      resolveShare: async () => ({
+        target_kind: 'story',
+        target: { ...content, body: '公开正文' },
+      }),
+      checkSettings: async () => {},
+      brandArt: { value: {} },
+      shareSettings: { value: { revision: 6, excerpts: { story: true } } },
+      ShareSourceChanged,
       sharePath,
-      shareTitle,
-      shareCard,
+      contentDrawing,
       isPublicContent,
-      RequestError: class extends Error {},
-      wx: {
-        env: { USER_DATA_PATH: '/tmp' },
-        getAccountInfoSync: () => ({ miniProgram: { envVersion: 'trial' } }),
-        showShareImageMenu(options: { path: string; entrancePath: string; success: () => void }) {
-          assert.equal(options.path, '/tmp/poster.png')
-          assert.equal(options.entrancePath, path)
-          calls.push('open')
-          options.success()
-        },
-      },
-      uni: {
-        getFileSystemManager: () => ({
-          writeFile: (options: { success: () => void }) => options.success(),
-          unlink: () => calls.push('unlink'),
-        }),
-        createCanvasContext: () => canvas,
-        canvasToTempFilePath: (options: { success: (result: { tempFilePath: string }) => void }) =>
-          options.success({ tempFilePath: '/tmp/poster.png' }),
+      fetchPosterCode: async (url: string, v: number, c: number) => {
+        assert.deepEqual([url, v, c], ['/share-links/' + ref + '/code', 6, 2])
+        return 'code'
       },
     },
   )
-  await page.sharePoster()
-  await page.sharePoster()
-  assert.equal(page.error.value, '')
-  assert.match(page.notice.value, /已生成/)
-  assert.equal(calls.filter((value) => value === 'create').length, 1)
-  assert.equal(calls.filter((value) => value === '公开标题').length, 2)
-  assert.equal(calls.filter((value) => value === 'open').length, 2)
-  assert.equal(calls.filter((value) => value === 'unlink').length, 2)
+  assert.equal(await page.getCode(), 'code')
+  assert.equal(await page.getCode(), 'code')
+  assert.equal(n, 1)
+  assert.equal(page.path.value, '/pages/stories/index?ref=' + ref)
+  assert.equal(page.item.value.excerpt, '公开正文')
+  content.body = '过期投影'
+  await assert.rejects(page.validate(), ShareSourceChanged)
 })
 
 test('任务盒分享只带公开题目和开盒时间，不带卡面、任务正文或本人定位', () => {
@@ -168,7 +159,7 @@ test('任务盒分享只带公开题目和开盒时间，不带卡面、任务�
     author: { nickname: '测试昵称' },
   }
   const title = shareTitle('wish', projection as never)
-  assert.equal(title, '秋日计划 · 2027-01-01 00:00 开盒 · 来挂一张任务卡')
+  assert.equal(title, '来挂一张任务卡 · 秋日计划')
   assert.deepEqual(
     shareCard({ target_kind: 'wish', target: projection as never, grade_label: '年级' }).tags,
     ['任务盒'],
@@ -178,4 +169,62 @@ test('任务盒分享只带公开题目和开盒时间，不带卡面、任务�
     '秋季运动会',
   ])
   assert.equal(nativeShareQuery(ref), 'id=' + ref + '&shared=1')
+})
+
+test('公开配置严格限制栏目、图片标识和开关，隐藏栏目不展示', () => {
+  assert.ok(validShareConfig(defaultShare))
+  const copy = structuredClone(defaultShare)
+  copy.sections.reverse()
+  copy.sections[1]!.enabled = false
+  delete copy.sections[1]!.description
+  assert.ok(validShareConfig(copy))
+  assert.equal(shareDirectory(copy).length, 3)
+  assert.equal(shareDirectory(copy)[0]?.key, 'story')
+  for (const id of ['koi', 'pavilion', 'home-hero-original', ref])
+    assert.ok(validShareConfig({ ...copy, hero: { image_asset_id: id } }))
+  for (const broken of [
+    { hero: { image_asset_id: 'https://example.com/evil.png' } },
+    { schema: 2 },
+    { posters: { brand: true } },
+    { sections: [...copy.sections, copy.sections[0]] },
+    { native_title: '字'.repeat(33) },
+  ])
+    assert.equal(validShareConfig({ ...copy, ...broken }), false)
+})
+test('海报仅在允许的场景显示摘录，任务卡与作者资料永不入画', () => {
+  const item = {
+    id: ref,
+    title: '试一试',
+    content_version: 1,
+    body: '公开正文',
+    school_related: false,
+    notice_codes: [],
+    notice_text: '',
+    reward_method: 'sincere_thanks' as const,
+  }
+  assert.equal(contentDrawing('wish', item, false).reward, '一句真诚感谢')
+  assert.equal(contentDrawing('story', item, true).excerpt, item.body)
+  assert.equal(contentDrawing('wish', item, false).excerpt, '')
+  for (const task_box_phase of ['collecting', 'paused', 'open', 'closed'] as const) {
+    const box = contentDrawing(
+      'wish',
+      {
+        ...item,
+        task_box_event_id: ref,
+        task_box_phase,
+        task_box_opens_at: '2026-12-31T16:00:00Z',
+      },
+      true,
+    )
+    assert.equal(box.kind, 'box')
+    assert.equal(JSON.stringify(box).includes(item.body), false)
+    assert.equal(
+      box.invite,
+      task_box_phase === 'collecting'
+        ? '来挂一张任务卡'
+        : task_box_phase === 'paused'
+          ? '一起等开盒'
+          : '来看看任务卡',
+    )
+  }
 })

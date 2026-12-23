@@ -10,7 +10,13 @@ import { matchesSchema } from '../../src/utils/whispers-schema.ts'
 import { whisperSchemas } from '../../src/utils/whispers-contract-extensions.ts'
 import { loadRuntime, pageScript, settle } from './page-runtime.ts'
 import { whispersRuntime, WhisperTestError as RequestError } from './whispers-runtime.ts'
-import { shareReference } from '../../src/utils/share.ts'
+import { whisperExcerpt } from '../../src/utils/whisper-card.ts'
+import {
+  brandFriendShare,
+  nativeShareQuery,
+  shareReference,
+  ShareSourceChanged,
+} from '../../src/utils/share.ts'
 const fixture = JSON.parse(
   readFileSync(new URL('../fixtures/whispers.json', import.meta.url), 'utf8'),
 ) as { fixtures: { schema: string; valid: boolean; body: unknown }[] }
@@ -38,7 +44,7 @@ export async function setup(
   if (guest) session.clear()
   else session.setToken('synthetic-whisper-pages')
   const user = reactive<{
-    user: { id: string; verification?: string } | null
+    user: { id: string; verification?: string; penalty_notice?: string } | null
     validated: boolean
     refresh: () => Promise<void>
   }>({
@@ -287,8 +293,11 @@ export async function setup(
     load: [],
     refresh: [],
   }
+  let friend: ((event: unknown) => ReturnType<typeof brandFriendShare>) | undefined
   const platform = {
-    onShareAppMessage: () => {},
+    onShareAppMessage: (callback: NonNullable<typeof friend>) => {
+      friend = callback
+    },
     onShow: (fn: () => unknown) => hooks.show!.push(fn),
     onHide: (fn: () => unknown) => hooks.hide!.push(fn),
     onUnload: (fn: () => unknown) => hooks.unload!.push(fn),
@@ -419,7 +428,7 @@ export async function setup(
     settings:
       'tab,state,label,canSave,comments,cursor,ready,load,switchTab,withdraw,openComment,save,page,identities',
     detail:
-      'post,ownerPost,comments,cursor,commentsError,load,block,hug,hugCelebrating,edit,cancelEdit,editing,editor,page,openComment,commentEditor,unavailable',
+      'requestShare,share,post,ownerPost,comments,cursor,commentsError,load,block,hug,hugCelebrating,edit,cancelEdit,editing,editor,page,openComment,commentEditor,unavailable',
     'comment-editor':
       'id,postId,record,post,body,mode,tags,nickname,canSubmit,load,submit,saveIdentity,page',
     notifications: 'items,cursor,ready,capsule,capsuleNotice,unread,load,markRead,open,page',
@@ -466,10 +475,32 @@ const lastAccepted = ref(); const editor = useWhisperCommentEditor(undefined, (r
       }),
     },
   )
+  const sharing =
+    name === 'detail'
+      ? await loadRuntime(
+          readFileSync(
+            new URL('../../src/composables/use-whisper-share.ts', import.meta.url),
+            'utf8',
+          ),
+          {
+            ...platform,
+            ...api,
+            useUserStore: () => user,
+            session,
+            brandArt: { value: {} },
+            uni: eventBus,
+            whisperExcerpt,
+            nativeShareQuery,
+            brandFriendShare,
+            ShareSourceChanged,
+          },
+        )
+      : undefined
   const runtime = await loadRuntime(source, {
     ...(name === 'settings' ? { useCommentIdentity: () => auth.useCommentIdentity(pinia) } : {}),
     ...platform,
     uni: {
+      $emit: eventBus.$emit,
       showModal: async () => ({ confirm: true }),
       navigateTo: ({ url }: { url: string }) => routes.push(url),
     },
@@ -493,9 +524,10 @@ const lastAccepted = ref(); const editor = useWhisperCommentEditor(undefined, (r
     isShareBrowseOnly: () => browseOnly,
     prepareSharedContentBackStack: async () => false,
     sharedContentPath: () => '/pages/whispers/detail',
-    onShareAppMessage: () => {},
     onShareTimeline: () => {},
-    useWhisperShare: () => ({ friendShare: () => ({}), timelineShare: () => ({}) }),
+    useWhisperShare: sharing?.useWhisperShare,
+    nativeShareQuery,
+    brandFriendShare,
     shareReference,
   })
   for (const fn of hooks.load!) fn(query)
@@ -503,6 +535,7 @@ const lastAccepted = ref(); const editor = useWhisperCommentEditor(undefined, (r
   await settle()
   return {
     runtime,
+    friendShare: (id: string) => friend?.({ from: 'button', target: { dataset: { postId: id } } }),
     preference,
     preferenceStorage,
     entry,

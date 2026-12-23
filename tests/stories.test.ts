@@ -437,11 +437,22 @@ test('故事扫码拒绝非法引用和跨类型返回，丢弃换会话后的�
 test('故事页注册原生分享，扫码打开时忽略额外目标参数并在隐藏时清除公开投影', async () => {
   const hooks: Record<string, (...args: never[]) => unknown> = {}
   let contentForShare!: () => WishPublicContent | null
+  const user = reactive({ user: { id: 'reader', penalty_notice: '' } })
+  const identity = reactive({ epoch: 1 })
+  let resume: (() => void) | undefined
   const page = await loadRuntime(
     pageScript(new URL('../src/pages/stories/index.vue', import.meta.url)) +
-      '\nexport { storyId, shareRef, sharedEntry, publicStory, storyWall }',
+      '\nexport { storyId, shareRef, sharedEntry, browseOnly, publicStory, storyWall, shareStory, setPublicStory, sharingVersion }',
     {
       shareReference,
+      useUserStore: () => user,
+      session: { getEpoch: () => identity.epoch },
+      useLogin: () => ({
+        requestLogin: (done: () => void) => {
+          resume = done
+        },
+      }),
+      uni: { $emit: () => {} },
       isShareBrowseOnly: () => false,
       prepareSharedContentBackStack: async () => false,
       sharedContentPath: () => '/pages/stories/index',
@@ -478,12 +489,43 @@ test('故事页注册原生分享，扫码打开时忽略额外目标参数并�
   assert.equal(page.sharedEntry.value, true)
   await show()
   page.publicStory.value = publicStory
+  page.browseOnly.value = true
   assert.equal(contentForShare(), null)
+  page.shareStory()
+  assert.ok(!resume)
+  page.browseOnly.value = false
+  assert.equal(contentForShare()?.id, publicStory.id)
+  assert.equal(hooks.friend!(), contentForShare())
+  page.shareStory()
+  continueLogin()
+  assert.equal(page.sharingVersion.value, publicStory.content_version)
+  page.setPublicStory({ ...publicStory, id: 'another-story' })
+  assert.equal(page.sharingVersion.value, undefined)
+  page.setPublicStory(publicStory)
   page.sharedEntry.value = false
   assert.equal(hooks.friend!(), null)
   page.storyId.value = wish.id
   assert.equal(contentForShare()?.id, wish.id)
   assert.equal(hooks.timeline!(), contentForShare())
+  function continueLogin() {
+    resume?.()
+  }
+  page.shareStory()
+  page.setPublicStory(null)
+  continueLogin()
+  page.setPublicStory(publicStory)
+  assert.equal(page.sharingVersion.value, publicStory.content_version)
+  identity.epoch++
+  assert.equal(page.sharingVersion.value, undefined)
+  page.shareStory()
+  page.setPublicStory(null)
+  continueLogin()
+  page.setPublicStory({ ...publicStory, content_version: 4 })
+  assert.equal(page.sharingVersion.value, undefined)
+  user.user.penalty_notice = '受限'
+  page.shareStory()
+  continueLogin()
+  assert.equal(page.sharingVersion.value, undefined)
   hide()
   assert.equal(contentForShare(), null)
   assert.deepEqual(calls, ['show', 'hide'])

@@ -104,7 +104,7 @@ test('攻略登录后读失败、换号、离页和换目标均不续接点赞',
 test('好友攻略链接仅隐藏引导，登录后使用重挂的收藏控件', async () => {
   for (const favorited of [true, false]) {
     const app = await setup()
-    assert.match(app.template, /:hide-entry-prompts="browseOnly" :hide-entry-guide="sharedEntry"/)
+    assert.match(app.template, /:hide-entry-prompts="browseOnly"\s+:hide-entry-guide="sharedEntry"/)
     const previous: boolean[] = []
     const current: boolean[] = []
     app.view.favorite.value = { toggle: async (chosen: boolean) => previous.push(chosen) }

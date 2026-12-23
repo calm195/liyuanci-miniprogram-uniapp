@@ -173,6 +173,8 @@ test('品牌预览仅在完整小程序内重开干净首页，失败可重试',
       pageScript(new URL('../src/components/BrandSharePreview.vue', import.meta.url)) +
         '\nexport { openHome, error };',
       {
+        defineProps: () => ({}),
+        defineEmits: () => () => {},
         onMounted: (callback: () => void) => callback(),
         useThemeStore: () => ({}),
         isShareBrowseOnly: () => browseOnly,
