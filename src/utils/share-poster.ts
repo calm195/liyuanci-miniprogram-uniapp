@@ -104,16 +104,32 @@ function openAlbumSettings(systemDenied: boolean, active: () => boolean) {
   )
 }
 
-async function saveSharePoster(
-  image: string,
-  active: () => boolean,
-): Promise<'saved' | 'cancelled'> {
+async function attemptSave(image: string, active: () => boolean) {
   if (!active()) return 'cancelled'
-  // 首次保存由微信申请授权。只有保存被拒绝后才引导用户进入设置。
   const failure = await writePosterToAlbum(image)
   if (failure === null) return 'saved'
   if (!active() || failure.includes('cancel')) return 'cancelled'
   if (failure.includes('privacy') || !albumPermissionDenied(failure)) throw posterSaveError(failure)
+  return { failure }
+}
+
+// 独立保存入口允许面板在被拒绝后继续转发，不会自行打开系统设置。
+export async function savePosterToAlbum(
+  image: string,
+  active: () => boolean,
+): Promise<'saved' | 'cancelled' | 'denied'> {
+  const result = await attemptSave(image, active)
+  return typeof result === 'string' ? result : 'denied'
+}
+
+async function saveSharePoster(
+  image: string,
+  active: () => boolean,
+): Promise<'saved' | 'cancelled'> {
+  // 微信原生菜单中的下载仍沿用旧版保存与设置流程。
+  const result = await attemptSave(image, active)
+  if (typeof result === 'string') return result
+  const { failure } = result
   const systemDenied =
     /system (?:auth|permission)/i.test(failure) ||
     uni.getAppAuthorizeSetting?.()?.albumAuthorized === 'denied'
@@ -128,8 +144,11 @@ export async function openSharePosterMenu(
   image: string,
   entrancePath: string,
   active: () => boolean,
+  allowSaveFallback = true,
 ): Promise<'shared' | 'saved' | 'cancelled'> {
+  if (!active()) return 'cancelled'
   const menu = wx.showShareImageMenu
+  if (!menu && !allowSaveFallback) throw new Error('当前微信版本不支持图片转发，可先保存图片。')
   if (!menu) return saveSharePoster(image, active)
   // 发送给好友、朋友圈和收藏不需要写入相册，先直接打开微信菜单。
   const failure = await new Promise<string | null>((resolve) =>
@@ -143,6 +162,9 @@ export async function openSharePosterMenu(
   )
   if (failure === null) return 'shared'
   if (failure.includes('cancel')) return 'cancelled'
-  if (albumPermissionDenied(failure)) return saveSharePoster(image, active)
+  if (albumPermissionDenied(failure)) {
+    if (!allowSaveFallback) throw posterSaveError(failure)
+    return saveSharePoster(image, active)
+  }
   throw new Error('分享菜单未打开，请重试。')
 }

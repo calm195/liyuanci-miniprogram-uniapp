@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refreshShareConfig, restoreBrand, pauseShareRefresh } from '@/api/share'
 import { watch } from 'vue'
 import { useCommentIdentity } from '@/stores/comment-identity'
 import { refreshDictionaries } from '@/features/dictionaries/load'
@@ -13,6 +14,7 @@ import { useThemeStore } from '@/stores/theme'
 import { useUnreadStore } from '@/stores/unread'
 import { isShareBrowseOnly } from '@/utils/shared-content-navigation'
 import type { SharePageVisit } from '@/utils/weixin-page-share'
+restoreBrand()
 const theme = useThemeStore()
 const unread = useUnreadStore()
 let foreground: 'background' | 'waiting' | 'preview' | 'normal' = 'background'
@@ -23,6 +25,7 @@ function stopValidation() {
   globalThis.clearTimeout(validationTimer)
 }
 onAppHide(() => {
+  pauseShareRefresh()
   stopValidation()
   foreground = 'background'
   unread.stop()
@@ -95,6 +98,7 @@ onAppShow(() => {
   foreground = 'waiting'
   // #ifndef MP-WEIXIN
   foreground = 'normal'
+  void refreshShareConfig()
   refreshPublicDictionaries()
   resumeSession()
   // #endif
@@ -103,6 +107,7 @@ onAppShow(() => {
 uni.$on('app:share-page-visible', ({ brandPreview, shareHome, firstShow }: SharePageVisit) => {
   if (foreground === 'background') return
   if (brandPreview || isShareBrowseOnly()) {
+    pauseShareRefresh()
     if (foreground !== 'preview') {
       stopValidation()
       unread.stop()
@@ -116,6 +121,7 @@ uni.$on('app:share-page-visible', ({ brandPreview, shareHome, firstShow }: Share
     useEntryStore().cancelLogin()
   if (foreground === 'normal') return
   foreground = 'normal'
+  void refreshShareConfig()
   refreshPublicDictionaries()
   resumeSession()
 })

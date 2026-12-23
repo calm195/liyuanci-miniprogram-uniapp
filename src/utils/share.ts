@@ -1,17 +1,24 @@
-import { displayTime } from './time.ts'
 import type { ShareKind, ShareLink, ShareTarget } from '../types/story.ts'
+
+// 服务端已明确原文失效或换版。对应页面需要同步撤下原生分享目标。
+export class ShareSourceChanged extends Error {}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const shareCover = '/static/share-cover.png'
-const brandTitle = '鲤愿池 · 心愿与还愿故事'
+let brandImage = shareCover
+let brandTitle = '鲤愿池 · 在校园里，遇见同路人'
 
+export function setBrandCard(title: string, cover: string) {
+  brandTitle = title
+  brandImage = cover || shareCover
+}
 export function brandFriendShare() {
-  return { title: brandTitle, imageUrl: shareCover, path: '/pages/index/index?fromShare=1' }
+  return { title: brandTitle, imageUrl: brandImage, path: '/pages/index/index?fromShare=1' }
 }
 
 export function brandTimelineShare() {
   // 朋友圈固定打开当前页，仅用这个标记进入公开品牌预览。
-  return { title: brandTitle, imageUrl: shareCover, query: 'brandShare=1' }
+  return { title: brandTitle, imageUrl: brandImage, query: 'brandShare=1' }
 }
 
 export function sharePage(kind: ShareKind) {
@@ -50,5 +57,5 @@ export function shareTitle(kind: ShareKind, target: ShareTarget['target']) {
       : target.task_box_phase === 'paused'
         ? '一起等开盒'
         : '来看看任务卡'
-  return [title, displayTime(target.task_box_opens_at) + ' 开盒', invitation].join(' · ')
+  return invitation + ' · ' + title
 }

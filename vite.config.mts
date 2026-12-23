@@ -12,9 +12,11 @@ const uni = require('@dcloudio/vite-plugin-uni')
   .default as typeof import('@dcloudio/vite-plugin-uni').default
 const projectRoot = dirname(fileURLToPath(import.meta.url))
 const unicodeModules = new Set(
-  ['src/utils/topic-characters.ts', 'src/utils/guide-characters.ts'].map((path) =>
-    normalizePath(resolve(projectRoot, path)),
-  ),
+  [
+    'src/utils/topic-characters.ts',
+    'src/utils/guide-characters.ts',
+    'src/utils/share-characters.ts',
+  ].map((path) => normalizePath(resolve(projectRoot, path))),
 )
 const { transformSync } = require('@babel/core')
 const unicodePropertyRegex = require('@babel/plugin-transform-unicode-property-regex')

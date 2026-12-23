@@ -28,7 +28,7 @@ export function withPageShare(page: WeixinPage) {
           view.value = 'brand'
           return
         }
-        if (query?.fromShare === '1') {
+        if (query?.fromShare === '1' || query?.scene === '77000000000040008000000000000002') {
           const pages = getCurrentPages()
           shareHome = pages[pages.length - 1]?.route === 'pages/index/index'
         }
