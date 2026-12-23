@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { campuses, genders } from '@/types/wish'
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import {
   semiReady,
-  whisperIdentityPreview,
+  publicTagName,
   whisperTagLabels,
   whisperTagsDraft,
 } from '@/utils/whisper-content'
-import IdentityDisplayPreview from '@/components/IdentityDisplayPreview.vue'
+import IdentityLabel from '@/components/IdentityLabel.vue'
 import WhisperNicknameSetup from '@/components/WhisperNicknameSetup.vue'
 import type { IdentityInput, ModuleConfig, NicknameState } from '@/types/whispers'
 import { useUserStore } from '@/stores/user'
@@ -23,19 +24,21 @@ const props = defineProps<{
   profileDefaults?: boolean
   comment?: boolean
   originalNicknameUnavailable?: boolean
-  wish?: { locked?: boolean; namedPreview: string }
+  wish?: { locked?: boolean; namedPreview: string; alias?: string }
 }>()
 const user = useUserStore()
 const whispers = useWhispersStore()
 const identityCampuses = campuses.filter((item) => item.value !== 'any')
 const emit = defineEmits<{
+  choosing: [value: boolean]
   'update:mode': [value: IdentityInput['mode']]
   'update:tags': [value: WhisperTagsDraft]
   'update:nickname': [value: NicknameState]
 }>()
 const semi = computed(() => semiReady(props.config))
 const nicknameOpen = ref(false)
-const displayedMode = computed(() => (nicknameOpen.value ? 'named' : props.mode))
+const displayedMode = computed(() => props.mode)
+watch(nicknameOpen, (v) => emit('choosing', v))
 const profileTags = computed<WhisperTagsDraft | null>(() => {
   if (!props.profileDefaults || !user.validated || user.user?.verification !== 'verified')
     return null
@@ -75,25 +78,30 @@ const availableModes = computed(() =>
     : modes,
 )
 const noTags = computed(() => !props.tags.campus && !props.tags.gender && !props.tags.grade)
-const preview = computed(() =>
-  props.wish && props.mode === 'named'
-    ? props.wish.namedPreview
-    : whisperIdentityPreview(
-        props.mode,
-        props.tags,
-        props.config,
-        props.originalNicknameUnavailable ? undefined : props.nickname?.active?.label,
-        user.user?.hide_identity_tags,
-        props.comment ? user.user?.nickname : undefined,
-        props.wish ? '心愿匿名编号' : undefined,
-        whispers.anonymousName,
-      ),
+function candidate(mode: IdentityInput['mode']) {
+  if (props.wish)
+    return mode === 'named' ? props.wish.namedPreview : props.wish.alias || '发布后生成'
+  if (mode === 'anonymous')
+    return whispers.anonymousName || (whispers.anonymousError ? '读取失败' : '读取中')
+  if (mode === 'named') {
+    if (props.nickname?.active) return props.nickname.active.label
+    if (!props.nickname) return '查看进度'
+    if (['scanning', 'review_pending'].includes(props.nickname.candidate?.status || ''))
+      return '审核中'
+    return '去设置'
+  }
+  if (!semi.value) return '暂不可用'
+  if (noTags.value) return '请选择标签'
+  if (user.user?.hide_identity_tags) return '小鲤鱼'
+  return publicTagName(props.tags, props.config) || '请核对标签'
+}
+const options = computed(() =>
+  availableModes.value.map((item) => ({ ...item, name: candidate(item.value) })),
 )
 watch(
   [displayedMode, () => session.getEpoch(), () => props.config?.enabled],
   () => {
-    if (!props.wish && displayedMode.value === 'anonymous' && props.config?.enabled)
-      void whispers.loadAnonymousName()
+    if (!props.wish && props.config?.enabled) void whispers.loadAnonymousName()
   },
   { immediate: true },
 )
@@ -139,8 +147,9 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
     <view class="identity-title" role="heading"><text>身份展示</text></view>
     <view class="identity-choices">
       <button
-        v-for="item in availableModes"
+        v-for="item in options"
         :key="item.value"
+        :aria-label="item.label + '，' + item.name"
         class="identity-option"
         :class="{ 'identity-selected': displayedMode === item.value }"
         :aria-pressed="displayedMode === item.value"
@@ -150,17 +159,16 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
         :disabled="disabled || unavailable(item.value)"
         @click="choose(item.value)"
       >
-        {{ item.label }}
+        <text>{{ item.label }}</text
+        ><IdentityLabel :value="item.name" /><text
+          v-if="displayedMode === item.value"
+          class="selected-check"
+          >✓</text
+        >
       </button>
     </view>
     <text v-if="wish?.locked" class="identity-hint">首次公开后身份模式固定。</text>
     <text v-if="!semi && !wish" class="identity-hint">身份标签暂不可用，仍可选择其他身份。</text>
-    <text
-      v-if="!wish && !nickname?.active && !nicknameOpen && !(comment && mode === 'semi')"
-      class="identity-hint"
-    >
-      点击悄悄话昵称可配置或查看审核进度。
-    </text>
     <template v-if="nicknameOpen">
       <WhisperNicknameSetup
         :initial-state="nickname"
@@ -235,25 +243,47 @@ function pick(field: keyof WhisperTagsDraft, event: { detail: { value: string | 
       {{ wish ? '请至少选择一项身份标签。' : '保留至少一项，或选择完全匿名。' }}
     </text>
     <template v-if="!wish && displayedMode === 'anonymous'">
-      <text class="identity-hint">使用固定匿名署名，其他读者可在不同帖子中辨认同一署名。</text>
-      <text v-if="whispers.anonymousLoading" class="identity-hint">正在读取匿名署名…</text>
       <button
         v-if="whispers.anonymousError"
         class="ui-button"
-        :loading="isPageActionPending('whisper-anonymous-name')"
-        @click="runPageAction(whispers.loadAnonymousName, 'whisper-anonymous-name')"
+        @click="whispers.loadAnonymousName()"
       >
-        重试读取匿名署名
+        匿名署名读取失败，重试
       </button>
+      <AutomaticRead
+        scope="WhisperIdentity"
+        :enabled="!!whispers.anonymousError"
+        :busy="whispers.anonymousLoading"
+        @read="whispers.loadAnonymousName()"
+      />
     </template>
     <slot />
-    <IdentityDisplayPreview v-if="!nicknameOpen && preview" :value="preview" />
   </view>
 </template>
 
 <style scoped lang="scss">
 @use '../styles/identity-editor';
 
+.identity-choices .identity-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6rpx;
+  padding: 20rpx 10rpx;
+  overflow: hidden;
+}
+.identity-option .selected-check {
+  position: absolute;
+  top: 4rpx;
+  right: 6rpx;
+  font-size: 20rpx;
+}
+@media (max-width: 340px) {
+  .identity-choices {
+    flex-direction: column;
+  }
+}
 .tag-settings {
   display: flex;
   flex-direction: column;

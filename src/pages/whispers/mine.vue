@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
@@ -110,15 +111,12 @@ useLoginRefresh(() => load())
         加载下一页
       </button>
       <AppNotice :message="error" kind="error" />
-      <button
-        v-if="error"
-        class="ui-button"
-        :disabled="busy"
-        :loading="isPageActionPending('whisper-mine-reload')"
-        @click="runPageAction(() => load(), 'whisper-mine-reload')"
-      >
-        重新读取
-      </button>
+      <AutomaticRead
+        scope="whispers/mine"
+        :enabled="!!error"
+        :busy="busy || writing || retryReady"
+        @read="load()"
+      />
       <navigator url="/pages/whispers/editor" class="ui-button ui-button-primary">
         ＋ 写悄悄话
       </navigator>

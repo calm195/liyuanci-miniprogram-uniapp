@@ -182,7 +182,7 @@ async function withdraw(comment: OwnerComment) {
       key: whisperKey(),
     },
     (result) => {
-      if (result.id !== comment.id) throw new Error('返回的评论目标不匹配，请下拉重试。')
+      if (result.id !== comment.id) throw new Error('返回的评论目标不匹配。')
       comments.value = comments.value.map((item) => (item.id === result.id ? result : item))
       notice.value = '评论已撤回。'
     },

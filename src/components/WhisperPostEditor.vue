@@ -47,10 +47,12 @@ const {
 } = props.editor
 const topicEditor = ref<{ finish: () => boolean } | null>(null)
 const editingTopic = ref(false)
+const choosing = ref(false)
 const imageScanStates = computed(() =>
   Object.fromEntries(record.value?.images?.map(({ id, scan_state }) => [id, scan_state]) ?? []),
 )
 async function saveDraft(submit = false) {
+  if (choosing.value) return
   if (topicEditor.value?.finish() === false) return
   if (locked.value || imagesBusy.value || (!submit && !changed.value)) return
   if (changed.value && record.value?.status === 'published' && !identityNeedsConfirmation.value) {
@@ -120,6 +122,7 @@ async function saveDraft(submit = false) {
       :disabled="locked"
       :original-nickname-unavailable="identityNeedsConfirmation && mode === 'named'"
       profile-defaults
+      @choosing="choosing = $event"
     />
     <text v-if="identityNotice" class="editor-status">{{ identityNotice }}</text>
     <view v-if="canSave && identityNeedsConfirmation" class="editor-fields">
@@ -136,7 +139,7 @@ async function saveDraft(submit = false) {
     <button
       v-if="canSave || allowed('whisperPostSubmit')"
       class="ui-button ui-button-primary"
-      :disabled="locked || imagesBusy || identityNeedsConfirmation"
+      :disabled="choosing || locked || imagesBusy || identityNeedsConfirmation"
       :loading="isPageActionPending('pages-whispers-editor-button-3')"
       @click="runPageAction(() => saveDraft(true), 'pages-whispers-editor-button-3')"
     >
@@ -145,7 +148,9 @@ async function saveDraft(submit = false) {
     <button
       v-if="canSave"
       class="ui-button"
-      :disabled="locked || imagesBusy || (!changed && !editingTopic) || identityNeedsConfirmation"
+      :disabled="
+        choosing || locked || imagesBusy || (!changed && !editingTopic) || identityNeedsConfirmation
+      "
       :loading="isPageActionPending('whisper-save-draft')"
       @click="runPageAction(() => saveDraft(), 'whisper-save-draft')"
     >

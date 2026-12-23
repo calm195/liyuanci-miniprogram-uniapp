@@ -169,7 +169,7 @@ export function useWhisperCommentEditor(
   }
   async function accept(result: OwnerComment) {
     if ((id.value && result.id !== id.value) || result.post_id !== post.value?.id)
-      throw new Error('返回的暖评目标不匹配，请刷新。')
+      throw new Error('返回的暖评目标不匹配。')
     const message = '暖评已发送'
     expanded.value = false
     id.value = ''
@@ -266,8 +266,8 @@ export function useWhisperCommentEditor(
     try {
       const original = record.value ? record.value.identity_input : identitySnapshot.value
       // 修改旧评论继续使用原身份，昵称换版不能悄悄改为另一个名字。
-      if (record.value && !original) throw new Error('原评论身份暂不可用，请刷新后重试。')
-      if (!original) throw new Error('评论身份尚未读取，请刷新后重试。')
+      if (record.value && !original) throw new Error('原评论身份暂不可用。')
+      if (!original) throw new Error('评论身份尚未读取。')
       if (
         original?.mode === 'named' &&
         original.nickname_version !== nickname.value?.active?.nickname_version
@@ -275,7 +275,7 @@ export function useWhisperCommentEditor(
         throw new Error(
           record.value
             ? '原评论昵称已变化，暂不能修改；可以撤回后重新评论。'
-            : '评论身份已变化，请重新读取后再发送。',
+            : '评论身份已变化，请核对后再发送。',
         )
       if (
         original?.mode === 'semi' &&
@@ -284,7 +284,7 @@ export function useWhisperCommentEditor(
         throw new Error(
           record.value
             ? '原评论身份标签已变化，暂不能修改；可以撤回后重新评论。'
-            : '评论身份已变化，请重新读取后再发送。',
+            : '评论身份已变化，请核对后再发送。',
         )
       const identity = original
         ? identityFor(original.mode, whisperTagsDraft(original), module.config, nickname.value)

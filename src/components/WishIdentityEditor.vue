@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, onMounted, ref } from 'vue'
 import { callWhisper } from '@/api/whispers'
 import WhisperIdentity from '@/components/WhisperIdentity.vue'
@@ -7,12 +8,13 @@ import { semiIdentityFor, semiReady } from '@/utils/whisper-content'
 import type { WhisperTagsDraft } from '@/utils/whisper-content'
 import type { ModuleConfig } from '@/types/whispers'
 import { useUserStore } from '@/stores/user'
-import { campuses, genders } from '@/types/wish'
+
 import type { IdentityTags } from '@/types/wish'
 
 const props = defineProps<{
   mode: 'named' | 'semi'
   tags: IdentityTags
+  alias?: string
   locked?: boolean
   disabled?: boolean
 }>()
@@ -65,21 +67,7 @@ function updateMode(mode: 'anonymous' | 'semi' | 'named') {
 }
 defineExpose({ prepare, refresh })
 
-const namedPreview = computed(() => {
-  const profile = user.validated ? user.user : null
-  const tags = profile?.identity_tags
-  const campus = tags?.campus
-  const grade = tags?.grade
-  const gender = tags?.gender
-  const labels = profile?.hide_identity_tags
-    ? ['身份标签已全局隐藏']
-    : [
-        campus !== 'any' ? campuses.find((item) => item.value === campus)?.label : '',
-        profile?.grade_options?.find((item) => item.code === grade)?.label ?? grade,
-        gender !== 'undisclosed' ? genders.find((item) => item.value === gender)?.label : '',
-      ]
-  return ['可公开头像 · 昵称 · 展示编号 · 公开主页', ...labels].filter(Boolean).join(' · ')
-})
+const namedPreview = computed(() => (user.validated && user.user?.nickname) || '暂不可用')
 </script>
 
 <template>
@@ -89,21 +77,16 @@ const namedPreview = computed(() => {
     :config="config"
     :nickname="null"
     :disabled="!!disabled"
-    :wish="{ locked, namedPreview }"
+    :wish="{ locked, namedPreview, alias }"
     profile-defaults
     @update:mode="updateMode"
     @update:tags="emit('update:tags', selectedSemiTags($event))"
   >
     <view v-if="!semiReady(config)" class="tag-pickers">
       <text class="ui-copy">{{ loading ? '正在读取身份标签…' : '半匿名标签暂不可用。' }}</text>
-      <button v-if="!loading" class="ui-button" :disabled="disabled" @click="refresh">
-        重新读取标签
-      </button>
     </view>
-    <text v-if="mode === 'named'" class="ui-copy">
-      自动展示个人资料中的校区、年级和性别，全局隐藏设置优先。
-    </text>
   </WhisperIdentity>
+  <AutomaticRead :enabled="!semiReady(config)" :busy="loading" @read="refresh()" />
 </template>
 
 <style scoped lang="scss">

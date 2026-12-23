@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import WhisperCommentEditor from '@/components/WhisperCommentEditor.vue'
 import WhisperReplies from '@/components/WhisperReplies.vue'
@@ -116,15 +117,12 @@ const emit = defineEmits<{ revealed: [id: string] }>()
       加载更多暖评
     </button>
     <AppNotice :message="error" kind="error" floating-only />
-    <button
-      v-if="error"
-      class="ce-link"
-      :disabled="disabled"
-      :loading="isPageActionPending('whisper-comment-refresh')"
-      @click="runPageAction(reload, 'whisper-comment-refresh')"
-    >
-      {{ hasMore ? '重试加载更多暖评' : '重新读取暖评' }}
-    </button>
+    <AutomaticRead
+      scope="WhisperCommentPanel"
+      :enabled="!!error"
+      :busy="!!disabled"
+      @read="reload()"
+    />
   </view>
 </template>
 <style scoped lang="scss">

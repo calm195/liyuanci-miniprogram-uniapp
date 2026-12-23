@@ -121,7 +121,7 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
     return !!module.config?.enabled && canWhisperAction('OwnerPost', record.value, action)
   }
   function applyRecord(result: OwnerPost) {
-    if (id.value && result.id !== id.value) throw new Error('返回的帖子目标不匹配，请刷新。')
+    if (id.value && result.id !== id.value) throw new Error('返回的帖子目标不匹配。')
     localDraft.pause()
     id.value = result.id
     record.value = result
@@ -268,12 +268,18 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
       error.value = failure instanceof Error ? failure.message : '请核对输入。'
     }
   }
+  function signatureValid() {
+    if (mode.value !== 'anonymous' || module.anonymousName) return true
+    error.value = '请先读取固定匿名署名，或改选其他身份。'
+    return false
+  }
   async function submit() {
     if (!record.value || !allowed('whisperPostSubmit') || locked.value || imagesBusy.value) return
     if (changed.value) {
       error.value = '请先保存当前修改，再单独提交审核。'
       return
     }
+    if (!signatureValid()) return
     await page.write(
       'whisperPostSubmit',
       {
@@ -286,6 +292,23 @@ export function useWhisperPostEditor(openingVerification?: () => boolean) {
     )
   }
   async function submitDraft() {
+    if (!signatureValid()) return
+    if (mode.value === 'anonymous') {
+      const epoch = session.getEpoch()
+      const name = module.anonymousName
+      const { confirm } = await uni.showModal({
+        title: '确认公开署名',
+        content: '将使用固定署名「' + name + '」，不展示个人头像。别人可能在不同帖子中认出你。',
+        confirmText: '继续送审',
+      })
+      if (
+        !confirm ||
+        epoch !== session.getEpoch() ||
+        name !== module.anonymousName ||
+        mode.value !== 'anonymous'
+      )
+        return
+    }
     if (locked.value || imagesBusy.value) return
     if (changed.value && canSave.value) {
       await save()

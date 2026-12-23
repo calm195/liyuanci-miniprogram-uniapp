@@ -300,6 +300,7 @@ export async function setup(
     { defineStore, session, useUserStore: () => user, callWhisper: api.callWhisper },
   )
   const module = storeRuntime.useWhispersStore(pinia)
+  module.anonymousName = '小鲤鱼aB1234'
   const controller = await loadRuntime(
     readFileSync(new URL('../../src/composables/use-whisper-page.ts', import.meta.url), 'utf8'),
     {
@@ -323,6 +324,7 @@ export async function setup(
       ...api,
       ...content,
       editableArticle,
+      uni: { showModal: async () => ({ confirm: true }) },
       config,
       session,
       useUserStore: () => user,

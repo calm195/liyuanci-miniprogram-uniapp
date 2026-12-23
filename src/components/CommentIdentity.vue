@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import ProfileAvatar from './ProfileAvatar.vue'
+import IdentityLabel from './IdentityLabel.vue'
 import { useCommentIdentity } from '@/stores/comment-identity'
 
 import { campuses, genders } from '@/types/wish'
@@ -10,6 +10,7 @@ const props = defineProps<{
   caption: string
   disabled?: boolean
   fixed?: boolean
+  task?: boolean
   settings?: boolean
   reopen?: boolean
   invalid?: string
@@ -22,7 +23,7 @@ const emit = defineEmits<{
 const store = useCommentIdentity()
 
 const profile = computed(() => store.candidates)
-const expanded = ref(!!props.settings || !!props.reopen)
+const expanded = ref(!!props.settings || !!props.reopen || !!props.task)
 const picking = ref(false)
 const error = ref('')
 watch(picking, (v) => emit('choosing', v))
@@ -57,28 +58,24 @@ const labels = computed(() =>
     return { key, name, label }
   }),
 )
-const nick = computed(() =>
-  props.identity.mode === 'named' &&
-  props.identity.nickname_version === profile.value?.named?.active?.nickname_version
-    ? profile.value.named.active.label
-    : '',
+const preview = computed(() =>
+  props.invalid ? '请核对署名' : store.label(props.identity) || '请核对署名',
 )
-const shownTags = computed(() =>
-  profile.value?.hide_identity_tags
-    ? ''
-    : labels.value
-        .map((t) => t.label)
-        .filter(Boolean)
-        .join(' · '),
+const modes = computed(() =>
+  options.map((opt) => {
+    const c = profile.value
+    let name = '读取中'
+    if (!c) name = store.loading ? '读取中' : '暂不可用'
+    else if (opt.key === 'anonymous') name = c.anonymous?.label || '暂不可用'
+    else if (opt.key === 'named')
+      name =
+        c.named?.active?.label || (c.named?.state === 'unavailable' ? '暂不可用' : '设置或查进度')
+    else if (noTags.value || c.semi?.state !== 'ready') name = '暂无可用标签'
+    else if (props.identity.mode === 'semi') name = preview.value
+    else name = c.hide_identity_tags ? '小鲤鱼' : c.profile_nickname || '请选择标签'
+    return { ...opt, name }
+  }),
 )
-const preview = computed(() => {
-  if (props.invalid || store.issue(props.identity)) return '请核对署名'
-  if (props.identity.mode === 'anonymous') return profile.value?.anonymous?.label
-  if (props.identity.mode === 'named') return nick.value
-  return profile.value?.hide_identity_tags
-    ? '小鲤鱼'
-    : profile.value?.profile_nickname || shownTags.value
-})
 function save(id: IdentityInput) {
   if (props.disabled || props.fixed) return
   try {
@@ -142,39 +139,33 @@ function toggle(key: keyof Tags) {
 <template>
   <view class="comment-choice">
     <button
+      v-if="!settings"
       class="summary"
       :class="{ profile: settings }"
       :disabled="disabled || fixed || settings"
       @click="expanded = !expanded"
     >
       <text v-if="!settings" class="caption">{{ caption }}</text>
-      <ProfileAvatar
-        :key="profile?.avatar_url"
-        :src="profile?.avatar_url"
-        :size="settings ? 96 : 54"
-      />
-      <view class="preview"
-        ><text class="clip">{{ preview }}</text
-        ><text v-if="settings" class="sub clip">发言预览</text
-        ><text
-          v-if="identity.mode === 'semi' && shownTags && profile?.profile_nickname"
-          class="clip sub"
-          >{{ shownTags }}</text
+      <view v-if="!expanded || fixed" class="preview">
+        <text class="clip"
+          >{{ options.find((o) => o.key === identity.mode)?.label }} · {{ preview }}</text
         ></view
       >
-      <text v-if="!settings && !fixed" class="arrow">{{ expanded ? '⌃' : '⌄' }}</text>
+      <text v-if="!settings && !fixed" class="arrow">{{ expanded ? '收起' : '切换' }}</text>
     </button>
     <view v-if="expanded && !fixed" class="modes">
       <button
-        v-for="opt in options"
+        v-for="opt in modes"
         :key="opt.key"
+        :aria-label="opt.label + '，' + opt.name"
         class="mode"
         :class="{ chosen: !invalid && identity.mode === opt.key }"
         :disabled="disabled || (opt.key === 'semi' && noTags)"
         :aria-pressed="!invalid && identity.mode === opt.key"
         @click="choose(opt.key)"
       >
-        <text class="clip">{{ opt.key === 'named' && nick ? nick : opt.label }}</text>
+        <text class="clip">{{ opt.label }}</text>
+        <IdentityLabel :value="opt.name" />
         <text v-if="!invalid && identity.mode === opt.key" class="tick">✓</text>
       </button>
     </view>
@@ -276,7 +267,7 @@ function toggle(key: keyof Tags) {
   flex: 1 1 0;
   min-height: 44px;
   position: relative;
-  padding: 6rpx;
+  padding: 20rpx 8rpx;
 }
 .comment-choice .chosen,
 .comment-choice .on {
@@ -285,7 +276,6 @@ function toggle(key: keyof Tags) {
   border-color: var(--theme-teal);
 }
 .comment-choice .chosen {
-  padding: 10rpx 18rpx;
   font-weight: 600;
 }
 .tick {
@@ -395,5 +385,18 @@ function toggle(key: keyof Tags) {
   line-height: 1.4;
   margin: 0;
   padding: 0;
+}
+.comment-choice .mode {
+  flex-direction: column;
+  gap: 6rpx;
+  min-width: 0;
+}
+.comment-choice .mode .clip {
+  flex: none;
+}
+@media (max-width: 340px) {
+  .modes {
+    flex-direction: column;
+  }
 }
 </style>

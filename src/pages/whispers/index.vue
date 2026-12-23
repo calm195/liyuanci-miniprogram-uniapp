@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { onShareAppMessage } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import FeedPageHero from '@/components/FeedPageHero.vue'
@@ -98,15 +99,12 @@ onShareAppMessage((event) => {
       <text v-if="ready && !items.length && !busy && !error" class="ui-state">{{
         keyword ? '暂时没有符合条件的悄悄话' : '这里静静的，等一个轻轻的声音。'
       }}</text>
-      <button
-        v-if="recheckFailed"
-        class="ui-button"
-        :disabled="busy || writing || retryReady"
-        :loading="isPageActionPending('whisper-feed-recheck')"
-        @click="runPageAction(retryRecheck, 'whisper-feed-recheck')"
-      >
-        重试核对当前内容
-      </button>
+      <AutomaticRead
+        scope="whispers/index"
+        :enabled="!!recheckFailed"
+        :busy="!!(busy || writing || retryReady)"
+        @read="retryRecheck()"
+      />
       <button
         v-if="cursor && !cursorInvalid"
         class="ui-button"

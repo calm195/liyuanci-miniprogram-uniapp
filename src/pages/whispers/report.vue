@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
@@ -58,7 +59,7 @@ async function resolve(active: () => boolean) {
     }
     if (list.next_cursor === null) break
     if (list.next_cursor === cursor || seen.has(list.next_cursor))
-      throw new Error('举报来源分页异常，请刷新。')
+      throw new Error('举报来源分页异常，请稍后查看。')
     seen.add(list.next_cursor)
     cursor = list.next_cursor
   }
@@ -119,14 +120,12 @@ useLoginRefresh(() => load())
     <PageHeading
       title="举报悄悄话内容"
       description="先核对公开来源，再选择合适的反馈类型。"
-    /><button
-      class="ui-button"
-      :disabled="busy || writing || retryReady"
-      :loading="isPageActionPending('pages-whispers-report-button-1')"
-      @click="runPageAction(load, 'pages-whispers-report-button-1')"
-    >
-      重新核对来源
-    </button>
+    /><AutomaticRead
+      scope="whispers/report"
+      :enabled="!!error && !target"
+      :busy="!!(busy || writing || retryReady)"
+      @read="load()"
+    />
     <view v-if="target" class="ui-section ce-group"
       ><text class="ui-copy">已读取当前公开来源。举报仅提交内容引用与版本。</text
       ><button

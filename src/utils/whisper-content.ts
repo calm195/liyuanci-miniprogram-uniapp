@@ -31,6 +31,19 @@ export function whisperTagLabels(
   }
 }
 
+// 服务端主帖与评论的标签称呼依次拼接校区、在用年级与性别。
+export function publicTagName(
+  tags: Partial<WhisperTagsDraft>,
+  config: Parameters<typeof whisperTagLabels>[1],
+) {
+  const { campus, grade } = whisperTagLabels({ campus: '', grade: '', gender: '', ...tags }, config)
+  return [
+    campus,
+    grade,
+    tags.gender === 'male' ? '男生' : tags.gender === 'female' ? '女生' : '',
+  ].join('')
+}
+
 export function whisperIdentityPreview(
   mode: IdentityInput['mode'],
   tags: WhisperTagsDraft,
@@ -60,7 +73,7 @@ export const whisperStates: Record<OwnerPost['status'] | OwnerComment['status'],
   restricted: '当前内容受限',
   isolated: '内容已安全隔离',
   privacy_hold: '隐私处理中，正文不可读取',
-  context_changed: '原帖上下文已变化，请重新读取原帖',
+  context_changed: '原帖上下文已变化',
 }
 export function whisperText(value: string, min = 1, max = 500) {
   const points = Array.from(value)
@@ -125,8 +138,7 @@ export function mergeWhisperPage<T extends { id: string }>(
   seen: Set<string>,
 ) {
   const next = page.next_cursor
-  if (next !== null && (next === previous || seen.has(next)))
-    throw new Error('分页游标重复，请刷新重新读取。')
+  if (next !== null && (next === previous || seen.has(next))) throw new Error('分页游标重复。')
   if (previous) seen.add(previous)
   const merged = new Map(old.map((item) => [item.id, item]))
   for (const item of page.items) merged.set(item.id, item)

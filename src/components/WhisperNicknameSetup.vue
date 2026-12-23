@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, onMounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { callWhisper } from '@/api/whispers'
@@ -120,15 +121,13 @@ onShow(load)
       >
         保存昵称
       </button>
-      <button
-        v-if="!retryReady && (reviewing || error || (!state && !busy))"
-        class="ui-button"
-        :disabled="locked"
-        :loading="isPageActionPending('whisper-nickname-inline-refresh')"
-        @click="runPageAction(load, 'whisper-nickname-inline-refresh')"
-      >
-        刷新昵称状态
-      </button>
+      <AutomaticRead
+        scope="WhisperNicknameSetup"
+        :enabled="!!(!retryReady && (reviewing || error || !state))"
+        :busy="!!locked"
+        :interval="reviewing ? 30000 : undefined"
+        @read="load()"
+      />
       <button
         v-if="retryReady"
         class="ui-button ui-button-primary"

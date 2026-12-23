@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLogin, useLoginRefresh } from '@/composables/use-login'
 import CommentFeedback from '@/components/CommentFeedback.vue'
 import { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
@@ -278,7 +279,7 @@ async function load(more = false) {
         context.comments_epoch !== result.comments_epoch ||
         context.content_version !== result.content_version)
     )
-      throw new Error('原帖上下文已变化，请刷新重新读取评论。')
+      throw new Error('原帖上下文已变化，请稍后查看。')
     post.value = result
     if (!more && !browseOnly.value) {
       commentEditor.restoreForPost(result)
@@ -301,7 +302,9 @@ async function load(more = false) {
             item.post_id !== result.id || item.parent_content_version !== result.content_version,
         )
       )
-        throw Object.assign(new Error('评论与原帖正文版本不匹配，请刷新。'), { statusCode: 409 })
+        throw Object.assign(new Error('评论与原帖正文版本不匹配，请稍后查看。'), {
+          statusCode: 409,
+        })
       if (!more) seen.clear()
       const merged = mergeWhisperPage(more ? comments.value : [], list, previous, seen)
       comments.value = mergePublicComments([], merged.items, (item) => item.published_at)
@@ -325,7 +328,7 @@ async function load(more = false) {
         comments.value = []
         cursor.value = null
       }
-      commentsError.value = '评论暂不可读取，请刷新后重试。'
+      commentsError.value = '评论暂不可读取，请稍后查看。'
     }
   }, more)
 }
@@ -537,16 +540,13 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
               分享带码卡片
             </button>
             <text v-if="share.preparing.value" class="ui-meta">正在准备分享卡片…</text>
-            <template v-if="share.error.value">
-              <text class="ui-copy">{{ share.error.value }}</text>
-              <button
-                class="ui-button"
-                :loading="isPageActionPending('whisper-share-retry')"
-                @click="runPageAction(share.prepare, 'whisper-share-retry')"
-              >
-                重试
-              </button>
-            </template>
+            <text v-if="share.error.value" class="ui-copy">{{ share.error.value }}</text>
+            <AutomaticRead
+              scope="whisper-share"
+              :enabled="!!share.error.value && !share.landscape.value"
+              :busy="actionsLocked || share.preparing.value"
+              @read="share.prepare()"
+            />
           </view>
         </view>
         <text v-if="browseOnly" class="ui-copy">点击微信的「前往小程序」可继续浏览。</text>
@@ -635,14 +635,12 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
         <view class="whisper-detail-card">
           <text class="whisper-status-title" role="heading">暂时无法打开这条悄悄话</text>
         </view>
-        <button
-          v-if="error && !retryReady"
-          class="ui-button"
-          :loading="isPageActionPending('whisper-detail-reload')"
-          @click="runPageAction(() => load(), 'whisper-detail-reload')"
-        >
-          重新读取
-        </button>
+        <AutomaticRead
+          scope="whispers/detail"
+          :enabled="!!error"
+          :busy="!!(busy || writing || retryReady)"
+          @read="load()"
+        />
         <navigator
           v-if="!browseOnly && !sharedEntry"
           url="/pages/whispers/index"

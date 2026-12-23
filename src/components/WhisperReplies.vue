@@ -156,7 +156,7 @@ watch(
       !items.value.some((item) => item.id === target)
     ) {
       if (cursor.value && seen.has(cursor.value)) {
-        error.value = '回复列表已变化，请重新读取。'
+        error.value = '回复列表已变化。'
         break
       }
       if (cursor.value) seen.add(cursor.value)
@@ -227,7 +227,7 @@ async function load() {
         cursor.value = null
         loaded.value = false
       }
-      error.value = '楼内回复暂不可读取，请重试。'
+      error.value = '楼内回复暂不可读取。'
     }
   } finally {
     if (current === generation) busy.value = false

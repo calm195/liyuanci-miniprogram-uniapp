@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import type { useWhisperCommentEditor } from '@/composables/use-whisper-comment-editor'
 
 import CommentComposer from '@/components/CommentComposer.vue'
@@ -88,15 +89,20 @@ const {
         <text v-else-if="post && !post.comments_open" class="ui-copy">评论已关闭。</text>
       </template>
       <template v-if="error || retryReady || notice" #feedback>
-        <button
-          v-if="error && !retryReady"
-          class="ui-button"
-          :disabled="locked"
-          :loading="isPageActionPending('whisper-comment-reload')"
-          @click="runPageAction(() => editor.load(true), 'whisper-comment-reload')"
-        >
-          重新读取
-        </button>
+        <AutomaticRead
+          scope="WhisperCommentEditor"
+          :enabled="
+            !!(
+              expanded &&
+              !post &&
+              error &&
+              !retryReady &&
+              (!page.readStatus.value || page.readStatus.value >= 500)
+            )
+          "
+          :busy="!!locked"
+          @read="editor.load(true)"
+        />
         <button
           v-if="retryReady"
           class="ui-button ui-button-primary"

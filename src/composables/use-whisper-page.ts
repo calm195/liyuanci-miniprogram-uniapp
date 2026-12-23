@@ -22,11 +22,11 @@ export function whisperFailure(failure: unknown): string {
   if (failure.statusCode === 404) return '内容暂时不可见。'
   if (failure.error_code === 'CLIENT_UPGRADE_REQUIRED') return '请更新小程序后再操作。'
   if (['DICTIONARY_CHANGED', 'NICKNAME_NOT_READY', 'MODE_UNAVAILABLE'].includes(failure.error_code))
-    return '匿名资料已变化，请刷新并重新选择展示方式。'
+    return '匿名资料已变化，请重新选择展示方式。'
   if (failure.error_code === 'CAPSULE_LIMIT') return '当前20个活动胶囊额度已满，请先管理已有胶囊。'
-  if (failure.statusCode === 409) return '内容版本或状态已变化，请刷新后核对。'
+  if (failure.statusCode === 409) return '内容版本或状态已变化，请核对当前内容。'
   if (failure.statusCode === 429) return '操作较频繁，请稍后重试。'
-  if (failure.statusCode === 503) return '服务或所需资料尚不可用，请稍后刷新。'
+  if (failure.statusCode === 503) return '服务或所需资料尚不可用。'
   if (failure.code === -2 || failure.code === -3) return '接口资料不符合约定，已停止本次操作。'
   return '暂时无法取得有效回复，请稍后再试。'
 }

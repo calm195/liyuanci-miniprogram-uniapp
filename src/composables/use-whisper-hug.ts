@@ -36,7 +36,7 @@ export function useWhisperHug(
       },
       (result) => {
         const current = find(id)
-        if (result.post_id !== id || !current) throw new Error('抱抱回执目标不匹配，请刷新。')
+        if (result.post_id !== id || !current) throw new Error('抱抱回执目标不匹配。')
         // 列表和详情均以服务端回执为准，返回列表时重新读取，避免两个页面自行累加。
         update({ ...current, hug_count: result.hug_count, my_hug: result.my_hug }, hug.active)
         page.notice.value = result.my_hug.active ? '已送出抱抱。' : '已取消抱抱。'

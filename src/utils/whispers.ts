@@ -40,7 +40,7 @@ export function whisperVersionFields(
     }
   if (action === 'whisperCommentUpdate') {
     if (!canWhisperAction('PublicPost', parent, 'whisperCommentCreate'))
-      throw new Error('请重新读取可评论的父帖')
+      throw new Error('原帖目前不可评论')
     const post = parent as { id: string; version: number; comments_epoch: number }
     if (value.post_id !== post.id) throw new Error('评论与父帖上下文不匹配')
     return {
@@ -51,7 +51,7 @@ export function whisperVersionFields(
   }
   if (action === 'whisperHugSet') {
     const hug = value.my_hug as { version: number } | null
-    if (!hug) throw new Error('请登录后重新读取抱抱状态')
+    if (!hug) throw new Error('请登录后查看抱抱状态')
     return { expected_post_version: value.version as number, expected_hug_version: hug.version }
   }
   return typeof value.version === 'number' &&

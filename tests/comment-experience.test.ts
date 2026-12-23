@@ -338,3 +338,89 @@ test('本人记录只刷新屏内待审项，已跟踪的同版本不重复读�
   await settle()
   assert.deepEqual(reads, ['first', 'third'])
 })
+
+test('评论与任务共用称呼，按可见性和授权生成全称，头像告知只适用普通评论', async () => {
+  const { createPinia, defineStore } = await import('pinia')
+  const { publicTagName } = await import('../src/utils/whisper-content.ts')
+  const cap = { read: 1, write: 1, min_write: 1, reconcile: 1 }
+  const dialogs: string[] = []
+  const candidates = {
+    profile_version: 9,
+    profile_nickname: '小鲤鱼00370126',
+    hide_identity_tags: false,
+    anonymous: { state: 'ready', label: '小鲤鱼aB1234' },
+    semi: { state: 'ready' },
+    named: { state: 'ready', active: { nickname_version: 2, label: '已过审昵称' } },
+    profile_tags: { campus: 'wushan', grade: 'first', gender: 'female' },
+    grade_dictionary: { version: 1, items: [{ code: 'first', label: '大一' }] },
+  }
+  const store = await loadRuntime(
+    readFileSync(new URL('../src/stores/comment-identity.ts', import.meta.url), 'utf8'),
+    {
+      defineStore,
+      publicTagName,
+      session: { getToken: () => true, getEpoch: () => 1 },
+      config: { apiBaseUrl: 'test' },
+      useUserStore: () => ({ user: { id: 'owner' } }),
+      commentCapabilities: async () => ({ wish: cap, whisper: cap, guide: cap }),
+      commentIdentities: async () => ({ ...candidates }),
+      readCommentIdentityPreference: () => ({ identity: { mode: 'anonymous' } }),
+      uni: {
+        getStorageSync: () => 0,
+        setStorageSync: () => {},
+        showModal: async (o: { content: string; success?: (r: { confirm: boolean }) => void }) => {
+          dialogs.push(o.content)
+          o.success?.({ confirm: true })
+          return { confirm: true }
+        },
+      },
+    },
+  )
+  const signer = store.useCommentIdentity(createPinia())
+  const id = { mode: 'semi', tags: candidates.profile_tags, dictionary_version: 1 }
+  await signer.ready('wish', 9, true, 'task')
+  assert.equal(dialogs.length, 0)
+  assert.equal(signer.label(id), '小鲤鱼00370126')
+  candidates.profile_nickname = ''
+  await signer.ready('wish', 9, true, 'taskReply')
+  assert.match(dialogs[0]!, /不展示个人头像/)
+  assert.equal(signer.label(id), '五山大一女生')
+  candidates.hide_identity_tags = true
+  await signer.ready('wish', 9)
+  assert.equal(signer.label(id), '小鲤鱼')
+  assert.match(dialogs[1]!, /展示个人头像/)
+  assert.equal(signer.label({ mode: 'anonymous' }), '小鲤鱼aB1234')
+  assert.equal(signer.label({ mode: 'named', nickname_version: 1 }), '')
+  assert.equal(signer.label({ mode: 'named', nickname_version: 2 }), '已过审昵称')
+  await assert.rejects(signer.ready('wish', 8, true, 'task'), /资料已变化/)
+})
+test('长称呼根据实测宽度仅在溢出时省略，保留字素和原始值', async () => {
+  const { pageScript } = await import('./support/page-runtime.ts')
+  const profile = { value: '海👩‍🎓鲤愿池' }
+  let capacity = 4
+  const view = await loadRuntime(
+    pageScript(new URL('../src/components/IdentityLabel.vue', import.meta.url)) +
+      '\nexport{measure,clipped,probe,segments}',
+    {
+      defineProps: () => profile,
+      getCurrentInstance: () => ({ proxy: {} }),
+      onMounted: () => {},
+      uni: {
+        createSelectorQuery: () => ({
+          in() {
+            return this
+          },
+          select: () => ({ boundingClientRect() {} }),
+          exec: (cb: (items: { width: number }[]) => void) =>
+            cb([{ width: view.segments(view.probe.value).length }, { width: capacity }]),
+        }),
+      },
+    },
+  )
+  await view.measure()
+  assert.equal(view.clipped.value, '海👩‍🎓……')
+  assert.equal(profile.value, '海👩‍🎓鲤愿池')
+  capacity = 5
+  await view.measure()
+  assert.equal(view.clipped.value, '')
+})

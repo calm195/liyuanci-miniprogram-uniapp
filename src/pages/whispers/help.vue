@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import { ref } from 'vue'
@@ -27,6 +28,11 @@ onShow(() => {
 </script>
 <template>
   <AppPage responsive-padding>
+    <AutomaticRead
+      :enabled="!!error || directory?.status === 'unavailable'"
+      :busy="page.busy.value"
+      @read="load()"
+    />
     <PageHeading title="解忧与公共援助" description="无需登录即可查看已核验的公共援助目录。" />
 
     <view v-if="directory?.status === 'ready'"
@@ -39,7 +45,7 @@ onShow(() => {
       ><text v-if="!directory.items.length" class="ui-copy">当前目录暂无可展示的资源。</text></view
     >
     <text v-if="directory?.status === 'unavailable'" class="ui-copy"
-      >暂时无法读取公共援助目录，请下拉刷新。</text
+      >暂时无法读取公共援助目录。</text
     >
     <navigator class="ui-link" url="/pages/care/index">查看本人关怀卡（需要本人登录）</navigator
     ><text class="ui-copy">公共援助目录与本人关怀卡分别授权。</text

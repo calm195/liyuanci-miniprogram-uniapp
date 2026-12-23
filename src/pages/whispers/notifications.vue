@@ -78,7 +78,7 @@ async function markRead(item: Notification) {
         result.comment_id !== item.comment_id ||
         result.kind !== item.kind
       )
-        throw new Error('通知回执目标不匹配，请刷新。')
+        throw new Error('通知回执目标不匹配。')
       items.value = items.value.map((old) => (old.id === result.id ? result : old))
       void useUnreadStore().refresh()
       notice.value = '通知已标记为已读。'
@@ -120,11 +120,11 @@ async function open(reference: Notification) {
         }
         if (list.next_cursor === null) break
         if (list.next_cursor === next || visited.has(list.next_cursor))
-          throw new Error('通知来源分页异常，请刷新。')
+          throw new Error('通知来源分页异常。')
         visited.add(list.next_cursor)
         next = list.next_cursor
       }
-      throw new Error('通知中的暖评当前不可访问，请刷新查看最新进展。')
+      throw new Error('通知中的暖评当前不可访问。')
     }
     if (
       item.kind === 'whisper_capsule_unlocked' &&
@@ -213,7 +213,7 @@ useLoginRefresh(() => load())
         class="ui-copy whitespace-pre-wrap"
         >{{ capsule.body }}</text
       >
-      <text v-else class="ui-copy">当前不能读取正文，以重新读取的服务端状态为准。</text>
+      <text v-else class="ui-copy">当前不能读取正文，请以服务端状态为准。</text>
     </view>
     <button
       v-if="retryReady"

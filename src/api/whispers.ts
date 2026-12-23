@@ -124,6 +124,6 @@ async function requestWhisper<K extends WhisperOperation>(
     throw new RequestError('原请求未受理，正文已保留，可重新选择回复对象。', -4, 'NOT_ACCEPTED')
   const result = operation === 'whisperCapsuleGet' ? normalizeCapsuleDetail(response) : response
   if (spec.output ? !matchesSchema(spec.output, result, whisperSchemas) : result !== undefined)
-    throw new RequestError('接口返回格式不符合约定，请刷新后重试', -3)
+    throw new RequestError('接口返回格式不符合约定', -3)
   return result as WhisperOutputs[K]
 }

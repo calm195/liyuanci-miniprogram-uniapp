@@ -14,7 +14,7 @@ import {
   readCommentIdentityPreference,
   saveCommentIdentityPreference,
 } from '@/utils/whisper-comment-preference'
-import { whisperTagsDraft } from '@/utils/whisper-content'
+import { publicTagName, whisperTagsDraft } from '@/utils/whisper-content'
 import type { IdentityInput } from '@/types/whispers'
 
 export const useCommentIdentity = defineStore('comment-identity', () => {
@@ -72,6 +72,14 @@ export const useCommentIdentity = defineStore('comment-identity', () => {
       return '资料已变化，请重新确认'
     if (id.tags.gender === 'undisclosed') return '请选择可公开的标签'
     return ''
+  }
+  function label(id: IdentityInput) {
+    const c = candidates.value
+    if (!c || issue(id)) return ''
+    if (id.mode === 'anonymous') return c.anonymous?.label || ''
+    if (id.mode === 'named') return c.named.active?.label || ''
+    if (c.hide_identity_tags) return '小鲤鱼'
+    return c.profile_nickname?.trim() || publicTagName(id.tags, module.value)
   }
   function choose(id: IdentityInput) {
     const reason = issue(id)
@@ -163,12 +171,11 @@ export const useCommentIdentity = defineStore('comment-identity', () => {
       record.compared_profile_version !== preview ||
       typeof record.profile_nickname_changed !== 'boolean'
     )
-      throw new Error('资料已变化，请重新读取本人记录后核对。')
+      throw new Error('资料已变化，请核对本人记录。')
     if (!record.profile_nickname_changed) return
     const c = candidates.value
-    if (!c || c.profile_version !== preview) throw new Error('请重新读取本人记录后核对。')
-    const nick = Array.from(c.profile_nickname || '')
-    const label = nick.length > 10 ? nick.slice(0, 10).join('') + '…' : nick.join('')
+    if (!c || c.profile_version !== preview) throw new Error('请核对本人记录。')
+    const label = c.profile_nickname || ''
     const decision = await uni.showModal({
       title: '请确认本次送审署名',
       content:
@@ -180,7 +187,12 @@ export const useCommentIdentity = defineStore('comment-identity', () => {
     if (!decision.confirm || candidates.value?.profile_version !== preview)
       throw new Error('已保留草稿，请核对署名。')
   }
-  async function ready(domain: Domain, preview?: number, requiresIdentity = true) {
+  async function ready(
+    domain: Domain,
+    preview?: number,
+    requiresIdentity = true,
+    scene: 'comment' | 'task' | 'taskReply' = 'comment',
+  ) {
     const ticket = session.getEpoch()
     await refresh()
     const cap = caps.value?.[domain]
@@ -197,7 +209,16 @@ export const useCommentIdentity = defineStore('comment-identity', () => {
       (!candidates.value || preview !== candidates.value.profile_version)
     )
       throw new Error('资料已变化，请核对当前署名后再提交。')
-    if (domain !== 'guide' && !acknowledged) {
+    if (scene === 'taskReply') {
+      const answer = await uni.showModal({
+        title: '确认回复署名',
+        content:
+          '仅展示公开称呼，不展示个人头像。使用固定匿名署名时，其他读者可能会在不同帖子中认出你。',
+        confirmText: '继续回复',
+      })
+      if (!answer.confirm || ticket !== session.getEpoch()) throw new Error('已保留草稿')
+    }
+    if (domain !== 'guide' && scene === 'comment' && !acknowledged) {
       const key = 'comment-avatar-disclosure:' + config.apiBaseUrl + ':' + user.user?.id
       try {
         acknowledged = uni.getStorageSync(key) === 1
@@ -234,6 +255,7 @@ export const useCommentIdentity = defineStore('comment-identity', () => {
     warning,
     loading,
     issue,
+    label,
     choose,
     refresh,
     ready,

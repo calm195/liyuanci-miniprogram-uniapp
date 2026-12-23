@@ -126,7 +126,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
         throw new Error('请先完成学生认证再分享。')
       const latest = await callWhisper('whisperPostGet', { path: { post_id: target.id } })
       if (!active()) return
-      if (!sameVersion(latest)) throw new Error('帖子已变化，请刷新后再分享。')
+      if (!sameVersion(latest)) throw new Error('帖子已变化，暂时无法分享。')
       const friend = await draw(latest, 320)
       if (!active()) {
         remove(friend)
@@ -135,8 +135,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
       landscape.value = friend
       card = latest
     } catch (failure) {
-      if (active())
-        error.value = failure instanceof Error ? failure.message : '分享卡片暂未生成，请重试。'
+      if (active()) error.value = failure instanceof Error ? failure.message : '分享卡片暂未生成。'
     } finally {
       if (current === generation) preparing.value = false
     }
@@ -178,7 +177,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
       })
       if (!active()) return
       if (code.content_version !== target.content_version)
-        throw new Error('帖子已变化，请刷新后再分享。')
+        throw new Error('帖子已变化，暂时无法分享。')
       const image = await withShareCodeImage(code.image_base64, canvasId, (path) =>
         draw(target, 400, path),
       )
@@ -198,7 +197,7 @@ export function useWhisperShare(currentPost: () => PublicPost | null) {
         uni.$emit('app:notice', {
           message:
             failure instanceof RequestError && [404, 409].includes(failure.statusCode)
-              ? '帖子已变化或暂不可查看，请刷新后再分享。'
+              ? '帖子已变化或暂不可查看，暂时无法分享。'
               : failure instanceof RequestError && failure.statusCode === 503
                 ? '小程序码服务暂不可用，请稍后重试。'
                 : failure instanceof Error

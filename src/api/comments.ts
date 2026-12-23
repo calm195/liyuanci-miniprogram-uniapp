@@ -57,6 +57,7 @@ export type HistoryRow = {
   target: {
     id: string
     title: string
+    task_box_entry_id?: string
     root_id?: string
     reply_to_id?: string
     offering_id?: string
@@ -96,6 +97,20 @@ function validHistoryItem(row: HistoryRow, page: HistoryPage, filter: HistoryFil
   )
     return false
   const t = row.target
+  if (t?.task_box_entry_id !== undefined) {
+    return (
+      row.source === 'wish' &&
+      row.status === 'published' &&
+      ['comment', 'reply'].includes(row.kind) &&
+      validId(t.task_box_entry_id) &&
+      validId(t.id) &&
+      typeof t.title === 'string' &&
+      !!t.title.trim() &&
+      !!row.body.trim() &&
+      row.allowed_actions.length === 1 &&
+      row.allowed_actions[0] === 'locate'
+    )
+  }
   return (
     t === null ||
     (!!t &&
@@ -142,7 +157,7 @@ export async function getCommentHistory(
     page.items.length > limit ||
     !page.items.every((row) => validHistoryItem(row, page, source))
   )
-    throw new RequestError('评论记录不完整，请刷新重试。', -3)
+    throw new RequestError('评论记录不完整。', -3)
   return page
 }
 
@@ -178,7 +193,7 @@ export async function rejectedLearningComment(
       }
     }
     cursor = page.next_cursor || undefined
-    if (cursor && seen.has(cursor)) throw new RequestError('评论历史位置已变化，请刷新。', -3)
+    if (cursor && seen.has(cursor)) throw new RequestError('评论历史位置已变化。', -3)
     if (cursor) seen.add(cursor)
   } while (cursor && active())
   return null

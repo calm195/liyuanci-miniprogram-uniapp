@@ -641,7 +641,7 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
   const events: unknown[][] = []
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WhisperIdentity.vue', import.meta.url)) +
-      '\nexport { choose,pick,preview,semi,identityCampuses,nicknameOpen,displayedMode }',
+      '\nexport { choose,pick,candidate,semi,identityCampuses,nicknameOpen,displayedMode }',
     {
       useUserStore: () => ({ validated: false }),
       campuses,
@@ -674,7 +674,7 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
     ),
     { mode: 'semi', tags: { grade: 'first' }, dictionary_version: 1 },
   )
-  assert.equal(runtime.preview.value, '')
+  assert.equal(runtime.candidate('anonymous'), '读取中')
   assert.equal(
     content.whisperIdentityPreview(
       'anonymous',
@@ -712,7 +712,7 @@ test('REQ-009：身份选择组件关闭未就绪档位，半匿名校区不包�
   props.mode = 'semi'
   props.tags = { campus: 'wushan', gender: '', grade: 'first' }
   runtime.choose('named')
-  assert.equal(runtime.displayedMode.value, 'named')
+  assert.equal(runtime.displayedMode.value, 'semi')
   assert.equal(props.mode, 'semi')
   assert.equal(events.length, 3)
   runtime.nicknameOpen.value = false
@@ -939,4 +939,20 @@ test('悄悄话设置对原帖关闭和不可访问给提示，昵称审核与�
   await s.runtime.openComment(s.runtime.comments.value[0])
   assert.match(s.runtime.page.notice.value, /关闭、违规或当前不可查看/)
   assert.equal(s.routes.length, 1)
+})
+
+test('固定署名读取失败，保留匿名稿且不送审，重读后才可主动提交', async () => {
+  const s = await setup('editor')
+  const r = s.runtime
+  await s.show()
+  r.title.value = '匿名草稿'
+  r.body.value = '保留我的内容'
+  s.module.anonymousName = ''
+  await r.submitDraft()
+  assert.match(r.page.error.value, /固定匿名署名/)
+  assert.equal(r.body.value, '保留我的内容')
+  assert.equal(s.calls.filter((c) => c.method === 'POST').length, 0)
+  s.module.anonymousName = '小鲤鱼aB1234'
+  await r.submitDraft()
+  assert.equal(s.calls.filter((c) => c.method === 'POST').length, 2)
 })
