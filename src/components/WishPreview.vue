@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskBoxProgress from '@/components/TaskBoxProgress.vue'
 import HashtagText from '@/components/HashtagText.vue'
 import HashtagChips from '@/components/HashtagChips.vue'
 import { articleTopics } from '@/utils/hashtags'
@@ -14,13 +15,14 @@ import WishImages from '@/components/WishImages.vue'
 import { displayTime } from '@/utils/time'
 import { categories, campuses, rewards } from '@/types/wish'
 import type { WishResult } from '@/types/wish'
-import { publicWishBody, ownWishBody, wishStateLabels, wishContentNotice } from '@/utils/wish'
+import { boxTag, publicWishBody, ownWishBody, reviewLabel, wishContentNotice } from '@/utils/wish'
 const props = defineProps<{
   wish: WishResult
   own?: boolean
   compact?: boolean
   readOnly?: boolean
   topicFeed?: boolean
+  taskBoxList?: boolean
   range?: number
 }>()
 function openWish() {
@@ -33,6 +35,19 @@ const body = computed(() => (props.own ? ownWishBody(props.wish) : publicWishBod
 const content = computed(() =>
   body.value ? (props.own ? props.wish.own_content || props.wish.public : props.wish.public) : null,
 )
+const box = computed(
+  () =>
+    content.value?.category === 'task_box' ||
+    !!content.value?.task_box_event_id ||
+    !!props.wish.task_box_event_id,
+)
+const phase = computed(() => content.value?.task_box_phase ?? props.wish.task_box_phase)
+const opened = computed(() => phase.value === 'open' || phase.value === 'closed')
+const boxStatus = computed(() => {
+  if (opened.value) return '已开盒'
+  if (props.taskBoxList) return '封存中'
+  return phase.value === 'collecting' ? '收集中' : '已停收'
+})
 const publicFeed = computed(() => !!props.topicFeed && !props.own && !!content.value)
 const article = computed(() =>
   articleTopics(content.value?.title || '', body.value, content.value?.topics),
@@ -80,7 +95,7 @@ const author = computed(() =>
                 ? wish.public_visible === false
                   ? '暂不可见'
                   : '状态待确认'
-                : wishStateLabels[wish.current_state]
+                : reviewLabel(wish.current_state, wish.review_stage, phase)
           }}</text>
         </view>
         <text
@@ -88,7 +103,11 @@ const author = computed(() =>
           class="category-pill"
           :class="{ mint: content.category === 'help' }"
         >
-          {{ categories.find((item) => item.value === content?.category)?.label }}
+          {{
+            box
+              ? content.task_box_category || wish.task_box_category || '任务盒'
+              : categories.find((item) => item.value === content?.category)?.label
+          }}
         </text>
       </view>
       <view v-if="content" class="preview-title"
@@ -126,18 +145,33 @@ const author = computed(() =>
         :wish-id="wish.id"
         compact
       />
-      <text v-if="wish.expires_at || wish.public?.expires_at" class="expiry-date"
+      <text v-if="box && content" class="expiry-date"
+        >{{ boxTag(content.task_box_tag || wish.task_box_tag) }} · {{ boxStatus
+        }}{{ taskBoxList ? '' : ' · 永久有效' }}</text
+      >
+      <text
+        v-else-if="!taskBoxList && (wish.expires_at || wish.public?.expires_at)"
+        class="expiry-date"
         >到期 {{ displayTime(wish.expires_at || wish.public?.expires_at || '') }}</text
+      >
+      <TaskBoxProgress
+        v-if="box && content && (!own || wish.current_state === 'published')"
+        :data="wish.public || content"
+        :opened="opened"
+        compact
+      />
+      <text v-if="box && content?.task_box_opens_at && !opened" class="expiry-date"
+        >{{ displayTime(content.task_box_opens_at) }} 开盒</text
       >
       <text v-if="contentNotice" class="notice">{{ contentNotice }}</text>
       <view v-if="content || !compact" class="card-meta">
-        <view v-if="content?.campus" class="meta-item">
+        <view v-if="!taskBoxList && content?.campus" class="meta-item">
           <AppIcon name="pin" :size="28" />
           <text class="ui-text">{{
             campuses.find((item) => item.value === content?.campus)?.label
           }}</text>
         </view>
-        <view v-if="content?.reward_method" class="meta-item">
+        <view v-if="!box && content?.reward_method" class="meta-item">
           <AppIcon name="gift" :size="28" />
           <text class="ui-text">{{
             content.reward_text ||
@@ -164,15 +198,29 @@ const author = computed(() =>
         <text class="preview-action-text">赞 {{ wish.public.support_count }}</text>
       </view>
       <navigator
-        v-if="wish.current_state === 'published' && content"
+        v-if="wish.current_state === 'published' && content && (!box || opened)"
         class="content-action"
         :url="`/pages/wish-detail/index?id=${encodeURIComponent(wish.id)}&section=comments`"
         ><AppIcon name="chat" :size="28" /><text class="preview-action-text"
           >评论 {{ wish.public?.comment_count ?? wish.comment_count ?? 0 }}</text
         ></navigator
       >
+      <navigator
+        v-if="
+          box &&
+          phase === 'collecting' &&
+          !own &&
+          !wish.own_content &&
+          !wish.is_owner &&
+          !wish.public?.is_owner &&
+          !readOnly
+        "
+        class="ui-link"
+        :url="'/pages/wish-detail/index?id=' + encodeURIComponent(wish.id) + '&submitTask=1'"
+        >投个任务 ›</navigator
+      >
       <ContentStats
-        :applications="wish.public?.application_count ?? wish.application_count"
+        :applications="box ? undefined : (wish.public?.application_count ?? wish.application_count)"
         :views="wish.public?.view_count ?? wish.view_count"
       />
     </ContentToolbar>

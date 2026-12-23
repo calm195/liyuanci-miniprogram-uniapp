@@ -51,6 +51,29 @@ export function canWishAction(
   action: string,
   wishRequiresVerification = true,
 ): boolean {
+  const box =
+    wish?.task_box_event_id ||
+    wish?.own_content?.task_box_event_id ||
+    wish?.public?.task_box_event_id ||
+    wish?.own_content?.category === 'task_box' ||
+    wish?.public?.category === 'task_box'
+  if (box && action !== 'postWishesIdWithdraw') {
+    if (wish?.first_published_at || wish?.current_state === 'published') return false
+    if (
+      ![
+        'deleteWishesIdDraft',
+        'putWishesIdContent',
+        'postWishesIdSubmitReview',
+        'postWishesIdPublish',
+      ].includes(action)
+    )
+      return false
+    if (
+      action !== 'deleteWishesIdDraft' &&
+      (wish?.task_box_phase ?? wish?.own_content?.task_box_phase) !== 'collecting'
+    )
+      return false
+  }
   const publishing = [
     'putWishesIdContent',
     'postWishesIdSubmitReview',
@@ -111,8 +134,8 @@ export function verificationInput(
       review.record.status !== 'rejected' ||
       !validVersion(review.record.version)
     )
-      throw new Error('当前审核记录不可重提，请重新读取')
+      throw new Error('当前审核记录不可重提')
     input.expected_version = review.record.version
-  } else if (review.record !== null) throw new Error('审核记录状态不一致，请重新读取')
+  } else if (review.record !== null) throw new Error('审核记录状态不一致')
   return input
 }

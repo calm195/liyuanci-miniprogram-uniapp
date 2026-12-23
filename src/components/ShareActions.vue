@@ -110,7 +110,7 @@ async function sharePoster() {
       target.target.id !== content.id ||
       !isPublicContent(target.target)
     )
-      throw new Error('分享内容已失效，请刷新详情。')
+      throw new Error('分享内容已失效。')
     const { image_base64 } = await getShareCode(link.ref, sharePosterEnvironment())
     if (!active()) return
     const image = await drawPoster(target, image_base64)

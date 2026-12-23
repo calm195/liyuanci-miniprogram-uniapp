@@ -2,6 +2,25 @@ import { dictionaryLabel } from '../features/dictionaries/catalog.ts'
 import { categories, campuses, rewards, genders } from '../types/wish.ts'
 import type { WishInput, WishPublicContent, WishResult, WishState } from '../types/wish.ts'
 
+export function reviewLabel(state: WishState, stage?: string, phase?: string) {
+  if (state === 'ready' && phase && phase !== 'collecting')
+    return '审核已通过，活动已停收，尚未发布'
+  if (state === 'pending_review') {
+    switch (stage) {
+      case 'media_pending':
+        return '图片检测中'
+      case 'processing':
+        return '系统检测中'
+      case 'human_required':
+        return '待人工复核'
+      case 'delayed':
+        return '处理延迟，请勿重复提交'
+      default:
+        return '审核中'
+    }
+  }
+  return wishStateLabels[state]
+}
 export function emptyWish(): WishInput {
   return {
     title: '',
@@ -14,6 +33,9 @@ export function emptyWish(): WishInput {
     duration_days: 7,
   }
 }
+export function boxTag(tag?: string) {
+  return '#' + (tag || '任务盒').trim().replace(/^[#＃]+/, '')
+}
 export function validateWish(input: WishInput): string {
   if (
     input.image_ids &&
@@ -24,16 +46,30 @@ export function validateWish(input: WishInput): string {
     return '请选择有效的身份展示方式'
   if (!input.title.trim()) return '请填写心愿标题'
   if (Array.from(input.title).length > 40) return '心愿标题不能超过 40 个字'
-  if (input.reward_method === 'custom' && !input.reward_text?.trim()) return '请填写报答方式'
-  if (input.reward_method !== 'custom' && input.reward_text) return '请选择自己填写后输入报答方式'
-  if (Array.from(input.reward_text || '').length > 100) return '报答方式不能超过 100 个字'
+  const box = input.category === 'task_box'
+  if (!box) {
+    if (input.reward_method === 'custom' && !input.reward_text?.trim()) return '请填写报答方式'
+    if (input.reward_method !== 'custom' && input.reward_text) return '请选择自己填写后输入报答方式'
+    if (Array.from(input.reward_text || '').length > 100) return '报答方式不能超过 100 个字'
+  }
   if (!input.body.trim()) return '请填写心愿正文'
   if (Array.from(input.body).length > 500) return '心愿正文不能超过 500 个字'
-  if (!Number.isInteger(input.duration_days) || input.duration_days < 1 || input.duration_days > 90)
+  if (
+    box &&
+    (!input.task_box_event_id ||
+      !Number.isSafeInteger(input.expected_task_box_event_version) ||
+      Number(input.expected_task_box_event_version) < 1)
+  )
+    return '请重新选择正在收集的活动。'
+  if (
+    !box &&
+    (!Number.isInteger(input.duration_days) || input.duration_days < 1 || input.duration_days > 90)
+  )
     return '有效期须为 1 至 90 天的整数'
-  if (!categories.some((item) => item.value === input.category)) return '请选择有效分类'
+  if (!box && !categories.some((item) => item.value === input.category)) return '请选择有效分类'
   if (!campuses.some((item) => item.value === input.campus)) return '请选择有效校区'
-  if (!rewards.some((item) => item.value === input.reward_method)) return '请选择有效报答方式'
+  if (!box && !rewards.some((item) => item.value === input.reward_method))
+    return '请选择有效报答方式'
   const tags = input.identity_tags
   if (tags) {
     if (tags.gender !== undefined && !genders.some((item) => item.value === tags.gender))

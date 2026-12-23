@@ -1,6 +1,8 @@
+import { wishPayload } from '@/utils/task-box'
 import { request } from '@/utils/request'
 import type {
   WishFilters,
+  WishWriteReceipt,
   WishInput,
   WishPage,
   WishPublicContent,
@@ -9,6 +11,7 @@ import type {
 } from '@/types/wish'
 export const getWish = (id: string, trackView = false, silent = false) =>
   request<WishResult>({
+    boxRead: 'compatible',
     url: `/wishes/${encodeURIComponent(id)}${trackView ? '?view=1' : ''}`,
     publicRead: true,
     silent,
@@ -27,6 +30,7 @@ export function publicWishCard(content: WishPublicContent): WishResult {
 // 广场复核要求与列表同一公开投影。会话失效后由广场恢复游客首批。
 export async function recheckPublicWishCard(id: string) {
   const card = await request<(WishResult & { projection?: string }) | null>({
+    boxRead: 'compatible',
     url: `/wishes/${encodeURIComponent(id)}?projection=plaza`,
     silent: true,
   })
@@ -47,6 +51,7 @@ export async function recheckPublicWishCard(id: string) {
 
 export const getOwnWish = (id: string) =>
   request<WishResult>({
+    boxRead: 'compatible',
     url: `/me/wishes/${encodeURIComponent(id)}`,
     silent: true,
   })
@@ -54,6 +59,7 @@ export const getOwnWish = (id: string) =>
 // 分享只读取公开投影，避免作者或参与者会话返回自己的私有内容。
 export const getPublicWish = (id: string, trackView = false) =>
   request<WishResult>({
+    boxRead: 'compatible',
     url: `/wishes/${encodeURIComponent(id)}${trackView ? '?view=1' : ''}`,
     auth: false,
   })
@@ -89,11 +95,19 @@ function query(filters: WishFilters) {
     .join('&')
 }
 export async function listWishes(own: boolean, filters: WishFilters, retryAsGuest = true) {
+  if (
+    !own &&
+    ((filters.task_box_event_id && (filters.task_box_category || filters.category)) ||
+      (filters.task_box_category && filters.category !== 'task_box'))
+  )
+    throw new Error('请重新选择任务盒范围。')
   const search = query(
     own
       ? { state: filters.state, cursor: filters.cursor, limit: filters.limit }
       : {
           category: filters.category,
+          task_box_event_id: filters.task_box_event_id,
+          task_box_category: filters.task_box_category,
           keyword: filters.keyword?.trim(),
           sort: filters.sort,
           campus: filters.campus,
@@ -101,9 +115,15 @@ export async function listWishes(own: boolean, filters: WishFilters, retryAsGues
           limit: filters.limit,
         },
   )
-  if (own) return request<WishPage>({ url: `/me/wishes${search ? '?' + search : ''}` })
+  if (own)
+    return request<WishPage>({
+      boxRead: 'compatible',
+      url: `/me/wishes${search ? '?' + search : ''}`,
+    })
   const page = await request<{ items: WishPublicContent[]; next_cursor: string | null }>({
     url: `/wishes${search ? '?' + search : ''}`,
+    boxRead:
+      filters.task_box_event_id || filters.category === 'task_box' ? 'required' : 'compatible',
     publicRead: retryAsGuest,
     ...(retryAsGuest ? {} : { silent: true }),
   })
@@ -114,10 +134,10 @@ export async function listWishes(own: boolean, filters: WishFilters, retryAsGues
   }
 }
 export function createWish(input: WishInput, key: string) {
-  return request<WishResult>({
+  return request<WishWriteReceipt>({
     url: '/wishes',
     method: 'POST',
-    data: input,
+    data: wishPayload(input),
     header: { 'Idempotency-Key': key },
   })
 }
@@ -127,15 +147,18 @@ export function updateWish(
   refreshExpiry: boolean,
   key: string,
 ) {
-  return request<WishResult>({
+  return request<WishWriteReceipt>({
     url: `/wishes/${encodeURIComponent(wish.id)}/content`,
     method: 'PUT',
-    data: { ...input, refresh_expiry: refreshExpiry, expected_version: wish.version },
+    data:
+      input.category === 'task_box'
+        ? { ...wishPayload(input), expected_version: wish.version }
+        : { ...wishPayload(input), refresh_expiry: refreshExpiry, expected_version: wish.version },
     header: { 'Idempotency-Key': key },
   })
 }
-export function submitWishReview(wish: WishResult, key: string) {
-  return request<WishResult>({
+export function submitWishReview(wish: WishResult | WishWriteReceipt, key: string) {
+  return request<WishWriteReceipt>({
     url: `/wishes/${encodeURIComponent(wish.id)}/submit-review`,
     method: 'POST',
     data: {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
 import { articleTopics } from '@/utils/hashtags'
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
@@ -96,9 +97,7 @@ async function load(more = false) {
   } catch {
     if (!active()) return
     clear()
-    error.value = detail.value
-      ? '故事不存在或当前不可公开查看，请刷新后重试。'
-      : '还愿墙暂不可读取，请刷新后重试。'
+    error.value = detail.value ? '故事不存在或当前不可公开查看。' : '还愿墙暂不可读取。'
   } finally {
     if (current === generation) busy.value = false
   }
@@ -226,6 +225,7 @@ defineExpose({ refresh: load, show, hide: leave })
     <text v-if="readOnly && error" class="wall-state">分享的故事暂不可查看。</text>
     <AppNotice :message="error" kind="error" />
   </view>
+  <AutomaticRead :enabled="!!error" :busy="busy" @read="load()" />
 </template>
 
 <style scoped>

@@ -11,6 +11,9 @@ export function applicationMessageError(message: string): string {
 export function canApplyToWish(me: UserInfo | null, validated: boolean, wish: WishResult | null) {
   return (
     !!wish &&
+    wish.public?.category !== 'task_box' &&
+    !wish.public?.task_box_event_id &&
+    !wish.task_box_event_id &&
     wish.current_state === 'published' &&
     !wish.own_content &&
     !wish.is_owner &&
@@ -35,6 +38,9 @@ export function canManageApplications(
     validated &&
     me.verification === 'verified' &&
     !!wish?.own_content &&
+    wish.own_content.category !== 'task_box' &&
+    !wish.own_content.task_box_event_id &&
+    !wish.task_box_event_id &&
     wish.current_state === 'published' &&
     !wish.privacy_review_required &&
     validVersion(wish.version)

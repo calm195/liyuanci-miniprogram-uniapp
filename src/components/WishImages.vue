@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import ImageViewer from '@/components/ImageViewer.vue'
@@ -56,11 +57,13 @@ function clear() {
   previewFiles.clear()
 }
 
+const reading = ref(false)
 function load() {
   clear()
   if (!active || !visible) return
   const current = generation
   const selected = props.compact ? props.images.slice(0, 1) : props.images
+  reading.value = !!selected.length
   paths.value = selected.map((item) => ({ id: item.id, path: '' }))
   for (const item of selected) {
     const task = download(item.id, 'thumbnail')
@@ -69,6 +72,7 @@ function load() {
       (path) => {
         downloads.delete(task)
         if (current !== generation) return
+        if (!downloads.size) reading.value = false
         paths.value = paths.value.map((entry) =>
           entry.id === item.id ? { ...entry, path } : entry,
         )
@@ -77,6 +81,7 @@ function load() {
         if (current !== generation) return
         // 任一来源失效都清除同组预览，避免先完成的图片在撤权后继续展示。
         clear()
+        reading.value = false
         failed.value = true
       },
     )
@@ -275,7 +280,7 @@ async function viewOriginal() {
         mode="aspectFill"
         @click.stop="preview(item.id)"
         @error="failed = true" /></view
-    ><button v-if="failed" class="image-retry" @click.stop="load">图片加载失败，重试</button></view
+    ><text v-if="failed" class="image-retry">图片暂不可用</text></view
   >
   <ImageViewer
     v-if="gallery.length"
@@ -292,6 +297,7 @@ async function viewOriginal() {
     @return-from-original="returnFromOriginal"
     @original-error="originalFailed"
   />
+  <AutomaticRead :enabled="failed" :busy="reading" @read="load()" />
 </template>
 <style scoped>
 :host {

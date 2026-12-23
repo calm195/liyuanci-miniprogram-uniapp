@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { openMainPage } from '@/utils/navigation'
 import { ref, watch } from 'vue'
 import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import HotContentList from '@/components/HotContentList.vue'
+import TaskBoxEntries from '@/components/TaskBoxEntries.vue'
 import HomeBanners from '@/components/HomeBanners.vue'
 import GuidePreview from '@/components/GuidePreview.vue'
 import { recommendedGuides, type GuideCard } from '@/api/guides'
@@ -13,9 +15,11 @@ import { useHotContent } from '@/composables/use-hot-content'
 import { useUserStore } from '@/stores/user'
 import { config } from '@/config'
 const user = useUserStore()
+const boxes = ref<InstanceType<typeof TaskBoxEntries> | null>(null)
 const banners = ref<InstanceType<typeof HomeBanners> | null>(null)
 const recommendations = ref<GuideCard[]>([])
 const recommendationError = ref(false)
+const readingGuides = ref(false)
 const recommendationReady = ref(false)
 let recommendationGeneration = 0
 let visible = false
@@ -24,6 +28,7 @@ async function refreshGuides() {
   const run = ++recommendationGeneration
   const account = session.getEpoch()
   const active = () => visible && run === recommendationGeneration && account === session.getEpoch()
+  readingGuides.value = true
   recommendationError.value = false
   try {
     const result = await recommendedGuides()
@@ -36,6 +41,8 @@ async function refreshGuides() {
       recommendations.value = []
       recommendationError.value = true
     }
+  } finally {
+    if (active()) readingGuides.value = false
   }
 }
 const {
@@ -55,6 +62,7 @@ onShow(() => {
 function leave() {
   visible = false
   recommendationGeneration++
+  readingGuides.value = false
   banners.value?.hide()
 }
 onHide(leave)
@@ -91,7 +99,12 @@ function openShortcut(url: string) {
 }
 onPullDownRefresh(async () => {
   try {
-    await Promise.all([refreshHot(), refreshGuides(), banners.value?.refresh()])
+    await Promise.all([
+      refreshHot(),
+      refreshGuides(),
+      banners.value?.refresh(),
+      boxes.value?.refresh(),
+    ])
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -122,11 +135,12 @@ onPullDownRefresh(async () => {
         hover-class="tap-feedback"
         @click="runPageAction(() => openShortcut(entry.url))"
       >
-        <image :src="`/static/illustrations/${entry.art}.png`" class="entry-art" mode="aspectFit" />
+        <AppIcon :name="entry.art" :size="108" />
         <text class="ui-text">{{ entry.label }}</text
         ><text class="ui-text-reset entry-caption">{{ entry.caption }}</text>
       </view>
     </view>
+    <TaskBoxEntries v-if="!config.useMock" ref="boxes" />
     <navigator url="/pages/matchmaking/index" class="ui-link matchmaking-entry">
       <AppIcon name="heart" :size="48" />
       <view
@@ -147,14 +161,12 @@ onPullDownRefresh(async () => {
       >
         暂无可推荐攻略。
       </text>
-      <button
-        v-if="recommendationError"
-        class="ui-button"
-        :loading="isPageActionPending('home-guides-refresh')"
-        @click="runPageAction(refreshGuides, 'home-guides-refresh')"
-      >
-        重新读取推荐
-      </button>
+      <AutomaticRead
+        scope="index/index"
+        :enabled="recommendationError"
+        :busy="readingGuides"
+        @read="refreshGuides()"
+      />
     </view>
     <view
       role="button"
@@ -197,9 +209,18 @@ onPullDownRefresh(async () => {
   padding: 8rpx 0 12rpx;
   gap: 16rpx;
 }
-.page .quick-entry {
+.page .quick-grid .quick-entry {
+  color: #1c1714;
+  font-size: 28rpx;
   border-radius: 24rpx;
   padding: 12rpx;
+}
+.quick-grid .ui-text {
+  margin-top: 8rpx;
+}
+.quick-grid .entry-caption {
+  font-size: 22rpx;
+  color: #929fa9;
 }
 .section-heading {
   margin: 0;

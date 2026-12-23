@@ -37,10 +37,9 @@ export async function listHashtags(tag: string, cursor?: string) {
     publicRead: true,
     silent: true,
   })
-  if (!matchesResourceSchema(pageSchema, data, {}))
-    throw new RequestError('话题列表格式异常，请重新读取。', -3)
+  if (!matchesResourceSchema(pageSchema, data, {})) throw new RequestError('话题列表格式异常。', -3)
   const page = data as { items: HashtagItem[]; next_cursor: string | null }
   if (page.items.some((item) => !Number.isFinite(Date.parse(item.published_at))))
-    throw new RequestError('话题公开时间异常，请重新读取。', -3)
+    throw new RequestError('话题公开时间异常。', -3)
   return page
 }

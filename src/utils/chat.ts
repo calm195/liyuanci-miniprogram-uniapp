@@ -36,12 +36,12 @@ export function mergeMessages(previous: DeliveredMessage[], page: MessagesPage, 
       !Number.isSafeInteger(item.delivery_seq) ||
       item.delivery_seq <= last
     )
-      throw new Error('消息送达顺序异常，请重新读取')
+      throw new Error('消息送达顺序异常')
     ids.add(item.message_id)
     last = item.delivery_seq
   }
   // 空页保持原位置；只接受本页实际末条序号，绝不用提交时间或审核状态推进。
-  if (page.next_after_seq !== last) throw new Error('消息增量位置异常，请重新读取')
+  if (page.next_after_seq !== last) throw new Error('消息增量位置异常')
   return { items: page.items.length ? [...previous, ...page.items] : previous, afterSeq: last }
 }
 export function isMessageStatus(value: MessageStatus, id: string): boolean {
@@ -122,6 +122,14 @@ export function notificationDestination(notification: AppNotification) {
   }
   if (notification.kind === 'appeal_result') {
     return { url: `/pages/safety/index?tab=appeals&appealId=${ref}`, label: '查看申诉结果' }
+  }
+  if (notification.kind === 'task_box_opened') {
+    const target = notification.task_box_entry_id
+    if (notification.target_kind !== 'wish' || !ref || !target) return null
+    return {
+      url: '/pages/wish-detail/index?id=' + ref + '&task=' + encodeURIComponent(target),
+      label: '查看开盒结果',
+    }
   }
   switch (notification.target_kind) {
     case 'wish':

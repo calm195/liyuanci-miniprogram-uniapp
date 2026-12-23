@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { ref, watch } from 'vue'
 import { onShow, onHide, onUnload, onPullDownRefresh } from '@dcloudio/uni-app'
@@ -42,7 +43,10 @@ async function load(more = false) {
   try {
     const result = await listFavorites(kind.value, more ? (cursor.value ?? undefined) : undefined)
     if (!visible || current !== generation || epoch !== session.getEpoch()) return
-    if (result.next_cursor && seen.has(result.next_cursor)) throw new Error('分页已变化，请刷新')
+    if (result.next_cursor && seen.has(result.next_cursor)) {
+      cursor.value = null
+      throw new Error('分页已变化，请稍后查看')
+    }
     if (result.next_cursor) seen.add(result.next_cursor)
     items.value = [
       ...(more ? items.value : []),
@@ -54,7 +58,7 @@ async function load(more = false) {
     ]
     cursor.value = result.next_cursor
   } catch {
-    if (visible && current === generation) error.value = '收藏暂不可读取，请刷新后重试。'
+    if (visible && current === generation) error.value = '收藏暂不可读取，请稍后查看。'
   } finally {
     if (current === generation) busy.value = false
   }
@@ -151,8 +155,12 @@ useLoginRefresh(() => load())
         " /></view
     ><text v-if="loggedIn && !busy && !error && !items.length" class="ui-copy">暂时没有收藏</text
     ><button v-if="cursor" class="ui-button" :disabled="busy" @click="load(true)">加载更多</button
-    ><button v-if="error" class="ui-button" :disabled="busy" @click="load()">重新加载</button
-    ><AppNotice :message="error" kind="error"
+    ><AutomaticRead
+      scope="favorites/index"
+      :enabled="!!error"
+      :busy="busy"
+      @read="load(!!cursor)" />
+    <AppNotice :message="error" kind="error"
   /></AppPage>
 </template>
 <style scoped>

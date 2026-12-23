@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 const props = defineProps<{
   expanded: boolean
   loading?: boolean
   hasMore?: boolean
   retry?: boolean
+  managedRetry?: boolean
 }>()
 const emit = defineEmits<{ more: [] }>()
 function more() {
@@ -14,10 +16,17 @@ function more() {
   <!-- 只控制展示，已读分页和回复草稿仍由业务层保留。 -->
   <view v-show="expanded" class="comment-reply-list">
     <slot />
+    <!-- 每条根评论独立退避，收起或成功后重置。由列表管理时不重复发起请求。 -->
+    <AutomaticRead
+      v-if="!managedRetry"
+      :enabled="!!(expanded && retry)"
+      :busy="!!loading"
+      @read="more()"
+    />
     <view v-if="loading || hasMore || retry" class="comment-reply-footer">
       <text v-if="loading" class="comment-reply-loading">正在读取回复…</text>
-      <button v-else class="comment-reply-more" @click="more">
-        {{ retry ? '重试读取' : '更多回复' }}
+      <button v-if="!loading && !retry && hasMore" class="comment-reply-more" @click="more">
+        更多回复
       </button>
     </view>
   </view>

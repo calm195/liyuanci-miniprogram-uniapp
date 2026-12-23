@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   onLoad,
@@ -84,7 +85,7 @@ async function load(more = false, depth = 1) {
       scrollTop = 0
     }
     retryMore = !invalidCursor && !!cursor.value
-    error.value = invalidCursor ? '列表位置已变化，请重新读取。' : '话题暂时无法读取，请重试。'
+    error.value = invalidCursor ? '列表位置已变化，请稍后查看。' : '话题暂时无法读取，请重试。'
   } finally {
     if (active()) busy.value = false
   }
@@ -170,10 +171,13 @@ watch(
     <text v-if="busy" class="ui-meta">正在读取话题…</text>
     <text v-else-if="ready && !items.length && !error" class="ui-copy">这个标签还没有公开内容</text>
     <AppNotice :message="error" kind="error" floating-only />
-    <button v-if="error" class="ui-button" @click="load(retryMore)">
-      {{ retryMore ? '重试加载更多' : '重新读取' }}
-    </button>
-    <button v-else-if="cursor" class="ui-button" :disabled="busy" @click="load(true)">
+    <AutomaticRead
+      scope="hashtags/index"
+      :enabled="!!error"
+      :busy="!!busy"
+      @read="load(retryMore)"
+    />
+    <button v-if="cursor && !error" class="ui-button" :disabled="busy" @click="load(true)">
       继续加载
     </button>
   </AppPage>

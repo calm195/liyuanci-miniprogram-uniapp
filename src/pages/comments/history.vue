@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import {
   onLoad,
@@ -110,7 +111,7 @@ async function load(more = false) {
   } catch (e) {
     if (!active()) return
     if (e instanceof RequestError && [401, 403].includes(e.statusCode)) clear()
-    error.value = '评论暂时无法读取，请从头刷新。'
+    error.value = '评论暂时无法读取。'
   } finally {
     if (active()) loading.value = false
   }
@@ -128,7 +129,16 @@ function open(row: HistoryRow, action: 'locate' | 'edit' | 'resubmit') {
     return
   let url = '',
     cancel: (() => void) | undefined
-  if (source === 'course' || source === 'offering') {
+  if (source === 'wish' && t.task_box_entry_id) {
+    if (action !== 'locate') return
+    const task = t.task_box_entry_id
+    url =
+      '/pages/wish-detail/index?id=' +
+      encodeURIComponent(t.id) +
+      '&task=' +
+      encodeURIComponent(task) +
+      (id === task ? '' : '&taskReply=' + encodeURIComponent(id))
+  } else if (source === 'course' || source === 'offering') {
     url = learningLink('course', {
       id: t.id,
       scope: source,
@@ -162,7 +172,7 @@ function open(row: HistoryRow, action: 'locate' | 'edit' | 'resubmit') {
     url,
     fail: () => {
       cancel?.()
-      if (current === generation) error.value = '暂时无法打开原内容，请刷新重试。'
+      if (current === generation) error.value = '暂时无法打开原内容，请稍后查看。'
     },
   })
 }
@@ -307,20 +317,24 @@ onPullDownRefresh(async () => {
     </view>
     <LoginLink v-if="!signedIn" class="ui-link">登录后查看我的评论</LoginLink>
     <template v-else>
+      <navigator
+        v-if="filter === 'wish' || filter === 'all'"
+        class="ui-link"
+        url="/pages/task-box/mine?role=sender"
+        >封存中的投递请到「我的任务盒」查看 ›</navigator
+      >
       <view v-if="sourceNotes.length || error || pending" class="ui-section ui-stack">
         <text v-for="note in sourceNotes" :key="note" class="ui-copy">{{ note }}</text>
         <AppNotice :message="error" kind="error" />
         <button v-if="pending" class="ui-link" :disabled="locked" @click="withdraw()">
           核实上次撤回
         </button>
-        <button
-          v-if="error || sourceNotes.length"
-          class="ui-link"
-          :disabled="locked"
-          @click="load()"
-        >
-          从头刷新
-        </button>
+        <AutomaticRead
+          scope="comments/history"
+          :enabled="!!(error || sourceNotes.length)"
+          :busy="!!locked"
+          @read="load()"
+        />
       </view>
       <AppNotice :message="notice" kind="info" />
       <view
@@ -334,13 +348,17 @@ onPullDownRefresh(async () => {
           ><text
             >{{ historyLabels[row.source]
             }}{{
-              row.kind === 'reply'
-                ? ' · 回复'
-                : row.kind === 'supplement'
-                  ? ' · 作者补充'
-                  : row.source === 'whisper'
-                    ? ' · 暖评'
-                    : ''
+              row.target?.task_box_entry_id
+                ? row.target.task_box_entry_id === row.id
+                  ? ' · 任务'
+                  : ' · 任务回复'
+                : row.kind === 'reply'
+                  ? ' · 回复'
+                  : row.kind === 'supplement'
+                    ? ' · 作者补充'
+                    : row.source === 'whisper'
+                      ? ' · 暖评'
+                      : ''
             }}</text
           ><text class="history-status">{{ historyStatuses[row.status] }}</text></view
         >

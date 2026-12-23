@@ -30,5 +30,5 @@ export async function listHotContent(kind: HotContentKind): Promise<HotContentEn
       return (items as PublicPost[]).map((content) => ({ id: content.id, kind, content }))
     }
   }
-  throw new RequestError('热点榜返回格式不符合约定，请刷新后重试', -3)
+  throw new RequestError('热点榜返回格式不符合约定', -3)
 }

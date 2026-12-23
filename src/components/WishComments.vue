@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
 import CommentFeedback from './CommentFeedback.vue'
@@ -40,6 +41,7 @@ const props = defineProps<{
   wishId: string
   editComment?: string
   commentCount?: number
+  taskBox?: boolean
   version: number
   contentVersion?: number
   commentsEpoch?: number
@@ -50,6 +52,12 @@ const props = defineProps<{
   browseOnly?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
 }>()
+// 开盒后的总数包含上方任务和楼内回复，不代表下方普通讨论区的条数。
+const discussion = computed(() =>
+  props.taskBox
+    ? { title: '普通讨论', count: undefined, empty: '暂无公开的普通评论' }
+    : { title: '评论', count: props.commentCount, empty: '还没有公开评论' },
+)
 const emit = defineEmits<{ refresh: []; consumed: [] }>()
 const user = useUserStore()
 const { requestLogin } = useLogin()
@@ -114,7 +122,7 @@ function openNickname(target?: string) {
     url: target === 'profile' ? '/pages/settings/index' : '/pages/whispers/settings?rename=1',
     fail: () => {
       delete recovery.drafts[id]
-      error.value = '无法打开昵称设置，请重试。'
+      error.value = '无法打开昵称设置。'
     },
   })
 }
@@ -198,7 +206,7 @@ function revokeOnDenied(failure: unknown) {
   recovery.remove(props.wishId)
   location.clear()
   clear()
-  error.value = '当前评论访问权限已变化，请刷新后核对。'
+  error.value = '当前评论访问权限已变化。'
   return true
 }
 let generation = 0
@@ -238,7 +246,7 @@ function openVerification() {
     url: '/pages/verification/index',
     fail: () => {
       openingVerification = false
-      error.value = '无法打开学生认证，请重试。'
+      error.value = '无法打开学生认证。'
     },
   })
 }
@@ -330,7 +338,7 @@ async function refreshOwn(id: string, active: () => boolean) {
     if ([401, 403, 404].includes((failure as { statusCode: number }).statusCode)) {
       own.value = own.value.filter((i) => i.id !== id)
       if (editing.value?.id === id) cancel()
-    } else failRead('own', '请重新读取评论记录')
+    } else failRead('own', '记录暂时不可用')
   }
 }
 function resumeLocations() {
@@ -432,11 +440,11 @@ async function load() {
         own.value = [comment, ...own.value.filter((item) => item.id !== id)]
         beginEdit(comment)
       } catch {
-        if (active()) error.value = '暂时无法确认这条评论的状态，请刷新重试。'
+        if (active()) error.value = '暂时无法确认这条评论的状态。'
       }
     }
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取，请重试。')
+    if (active() && !revokeOnDenied(failure)) failRead('first', '评论暂不可读取。')
   } finally {
     if (active()) busy.value = false
   }
@@ -471,10 +479,17 @@ async function more(section: 'comment' | 'author_supplement' | 'own') {
     else if (section === 'own') ownCursor.value = result.next_cursor
     else supplementCursor.value = result.next_cursor
   } catch (failure) {
-    if (active() && !revokeOnDenied(failure)) failRead(section, '评论分页读取失败，请重试。')
+    if (active() && !revokeOnDenied(failure)) failRead(section, '评论分页读取失败。')
   } finally {
     if (active()) busy.value = false
   }
+}
+function recoverRead() {
+  const key = failedRead.value
+  if (key === 'first') return load()
+  if (key === 'own' || key === 'comment' || key === 'author_supplement') return more(key)
+  const root = roots.value.find((item) => item.id === key)
+  if (root) return expand(root)
 }
 async function expand(root: WishComment) {
   if (!visible || busy.value) return
@@ -515,7 +530,7 @@ async function expand(root: WishComment) {
       after: previous?.before && result.next_cursor ? previous.after : undefined,
     }
   } catch (failure) {
-    if (current() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败，请重试。')
+    if (current() && !revokeOnDenied(failure)) failRead(root.id, '楼内回复读取失败。')
   } finally {
     if (active()) busy.value = false
   }
@@ -721,7 +736,7 @@ async function submit() {
         return
       }
       revokeOnDenied(failure)
-      error.value = '评论或原帖状态已变化，请刷新核对后重新提交。'
+      error.value = '评论或原帖状态已变化，请核对后重新提交。'
       emit('refresh')
     } else error.value = '评论结果尚未确认，请使用原请求重试。'
   } finally {
@@ -760,7 +775,7 @@ async function runControl() {
       pendingControl.value = null
       rememberCommand()
       revokeOnDenied(failure)
-      error.value = '评论状态已变化，请刷新后核对。'
+      error.value = '评论状态已变化。'
       emit('refresh')
     } else error.value = '操作结果尚未确认，请使用原请求重试。'
   } finally {
@@ -941,13 +956,13 @@ defineExpose({ prepareRefresh })
         :disabled="busy"
         @click="more('author_supplement')"
       >
-        {{ failedRead === 'author_supplement' ? '重试加载更多补充' : '更多补充' }}
+        更多补充
       </button></view
     >
     <view class="ce-heading"
       ><view class="ce-title" role="heading"
-        ><text>评论</text
-        ><text v-if="commentCount != null" class="ce-count">{{ commentCount }}</text></view
+        ><text>{{ discussion.title }}</text
+        ><text v-if="discussion.count != null" class="ce-count">{{ discussion.count }}</text></view
       ><button
         v-if="
           !composerOpen &&
@@ -1001,6 +1016,7 @@ defineExpose({ prepareRefresh })
         />
       </template>
       <CommentReplies
+        managed-retry
         :expanded="
           !!expandedReplies[item.id] && canExpandReplies(item.reply_count, replies[item.id]?.items)
         "
@@ -1031,10 +1047,11 @@ defineExpose({ prepareRefresh })
           @reply="beginReply(child)"
         />
       </CommentReplies> </CommentThread
-    ><text v-if="!roots.length && !busy && !error && !readError" class="ce-empty"
-      >还没有公开评论</text
+    ><text v-if="!roots.length && !busy && !error && !readError" class="ce-empty">{{
+      discussion.empty
+    }}</text
     ><button v-if="rootCursor" class="ce-link" :disabled="busy" @click="more('comment')">
-      {{ failedRead === 'comment' ? '重试加载更多评论' : '更多评论' }}</button
+      更多评论</button
     ><CommentComposer
       v-if="canSubmit || composerOpen || pending"
       v-model="body"
@@ -1153,24 +1170,22 @@ defineExpose({ prepareRefresh })
           </view></view
         >
         <button v-if="ownCursor" class="ce-link" :disabled="busy" @click="more('own')">
-          {{ failedRead === 'own' ? '重试加载更多记录' : '更多本人记录' }}
+          更多本人记录
         </button>
       </view>
     </view>
     <text v-if="browseOnly && (failedRead === 'first' || error)"
       >点击微信的「前往小程序」后可查看评论。</text
     >
-    <button
-      v-else-if="(failedRead === 'first' || error) && !pending"
-      class="ce-link"
-      :disabled="busy"
-      @click="load"
-    >
-      刷新评论</button
-    ><AppNotice :message="readError" kind="error" floating-only /><AppNotice
+    <AppNotice :message="readError" kind="error" floating-only /><AppNotice
       :message="error"
       kind="error"
   /></view>
+  <AutomaticRead
+    :enabled="!!failedRead && !browseOnly"
+    :busy="busy || locked"
+    @read="recoverRead()"
+  />
 </template>
 <style scoped lang="scss">
 @use '@/styles/comment-panel.scss';

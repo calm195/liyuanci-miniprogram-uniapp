@@ -106,7 +106,7 @@ async function toggle(chosen?: boolean) {
       const status = (failure as { statusCode?: number }).statusCode ?? 0
       if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
         pending.value = null
-        error.value = '当前内容无法收藏，请刷新后重试。'
+        error.value = '当前内容无法收藏。'
       } else
         error.value = pendingOperationMessage(
           failure,

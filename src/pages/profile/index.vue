@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLogin } from '@/composables/use-login'
 import { computed, ref } from 'vue'
 import { campuses } from '@/types/wish'
@@ -81,6 +82,7 @@ const groups = [
     { label: '我的收藏', icon: 'star', url: '/pages/favorites/index' },
   ],
   [
+    { label: '我的任务盒', icon: 'gift', url: '/pages/task-box/mine' },
     { label: '我的应愿', icon: 'send', url: '/pages/applications/index' },
     { label: '我的攻略', icon: 'book', url: '/pages/guides/mine' },
     { label: '我补充的课程信息', icon: 'edit', url: '/pages/resources/applications' },
@@ -100,8 +102,7 @@ const groups = [
 // 认证业务状态只驱动一个入口，头像始终承接登录和个人资料。
 const verificationCard = computed(() => {
   if (!user.isLoggedIn) return null
-  if (!user.validated)
-    return { title: '身份资格待校验', description: '点击重新核对当前状态', action: '核对' }
+  if (!user.validated) return null
   switch (user.user?.verification) {
     case 'unverified':
       return { title: '完成身份认证', description: '解锁课程信息与更多校园服务', action: '去认证' }
@@ -118,7 +119,7 @@ const verificationCard = computed(() => {
   }
 })
 function visitVerification() {
-  if (!user.validated) return refresh()
+  if (!user.validated) return
   if (canOpenVerification.value) return openVerification()
   if (
     user.isLoggedIn &&
@@ -247,6 +248,12 @@ onPullDownRefresh(async () => {
           </button>
         </view>
       </view>
+      <AutomaticRead
+        :enabled="user.isLoggedIn && !user.validated"
+        :busy="user.busy"
+        @read="refresh()"
+      />
+      <text v-if="user.isLoggedIn && !user.validated" class="ui-state">身份资格待校验</text>
       <button
         v-if="verificationCard"
         class="profile-verification"

@@ -50,8 +50,7 @@ function changeView(value: 'conversations' | 'notifications') {
 function checkCursor(next: unknown) {
   // 游标仅在当前读取链内使用；重复或畸形值停止翻页，刷新后重新建立读取链。
   if (next === null) return
-  if (typeof next !== 'string' || !next || usedCursors.has(next))
-    throw new Error('分页游标异常，请刷新后重试')
+  if (typeof next !== 'string' || !next || usedCursors.has(next)) throw new Error('分页游标异常')
   usedCursors.add(next)
 }
 function clear() {
@@ -126,7 +125,7 @@ async function load(more = false) {
   } catch {
     if (!isCurrent()) return
     clear()
-    error.value = '读取失败，请刷新当前资格后重试。'
+    error.value = '读取失败，请核对当前资格后重试。'
   } finally {
     if (visible && current === generation) busy.value = false
   }
@@ -201,7 +200,7 @@ async function completeRead(
     )
       readAttempts.delete(notification.id)
     readFeedback = conflict
-      ? '通知状态已变化，请刷新后手动确认。'
+      ? '通知状态已变化，请核对后手动确认。'
       : '已读状态尚未确认，可返回通知中心重试。'
     if (!isCurrent()) return
     if (failure instanceof RequestError && [401, 403, 404].includes(failure.statusCode)) clear()
@@ -230,20 +229,29 @@ async function openNotification(notification: AppNotification) {
   opening.value = true
   error.value = ''
   const feedback = notification.kind === 'feedback_reply'
+  const task = notification.kind === 'task_box_opened' && notification.task_box_entry_id
   try {
     const opened = await new Promise<boolean>((resolve) =>
       uni.navigateTo({
         url: destination.url,
-        ...(feedback
+        ...(task
           ? {
               events: {
-                feedbackReplyViewed: (id: string) => {
-                  if (sameSession() && id === notification.target_ref)
-                    void completeRead(notification, epoch, owner)
+                taskBoxViewed: (id: string) => {
+                  if (sameSession() && id === task) void completeRead(notification, epoch, owner)
                 },
               },
             }
-          : {}),
+          : feedback
+            ? {
+                events: {
+                  feedbackReplyViewed: (id: string) => {
+                    if (sameSession() && id === notification.target_ref)
+                      void completeRead(notification, epoch, owner)
+                  },
+                },
+              }
+            : {}),
         success: () => resolve(true),
         fail: () => resolve(false),
       }),
@@ -251,7 +259,7 @@ async function openNotification(notification: AppNotification) {
     if (!sameSession()) return
     // 导航成功后原页面可能已隐藏，使用点击时的本人通知继续写入；失败跳转不消除未读。
     if (opened) {
-      if (!feedback) await completeRead(notification, epoch, owner)
+      if (!feedback && !task) await completeRead(notification, epoch, owner)
     } else if (visible) error.value = '暂时无法打开，请重试。'
   } finally {
     if (sameSession()) opening.value = false
@@ -286,7 +294,7 @@ watch(
     clear()
     busy.value = false
     writing.value = false
-    error.value = '会话已变化，请重新读取。'
+    error.value = '会话已变化。'
   },
   { flush: 'sync' },
 )

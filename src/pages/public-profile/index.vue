@@ -32,8 +32,7 @@ const rows = computed(() => (currentProfile.value ? items.value : []))
 function checkCursor(next: unknown) {
   // 游标仅在当前读取链内使用；重复或畸形值停止翻页，刷新后重新建立读取链。
   if (next === null) return
-  if (typeof next !== 'string' || !next || usedCursors.has(next))
-    throw new Error('分页游标异常，请刷新后重试')
+  if (typeof next !== 'string' || !next || usedCursors.has(next)) throw new Error('分页游标异常')
   usedCursors.add(next)
 }
 function clear() {
@@ -75,7 +74,7 @@ async function load(more = false) {
   } catch {
     if (!visible || current !== generation || epoch !== session.getEpoch()) return
     clear()
-    error.value = '公开主页不存在或当前不可查看，请刷新后重试。'
+    error.value = '公开主页不存在或当前不可查看。'
   } finally {
     if (visible && current === generation) busy.value = false
   }

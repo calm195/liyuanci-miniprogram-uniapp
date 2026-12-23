@@ -38,6 +38,7 @@ export function isPublicContent(value: WishPublicContent): boolean {
 export function shareCard(share: ShareTarget) {
   const { target } = share
   const title = target.title?.trim() || (share.target_kind === 'story' ? '还愿故事' : '公开心愿')
+  if (share.target_kind === 'wish' && target.task_box_event_id) return { title, tags: ['任务盒'] }
   const tags = [
     campuses.find((item) => item.value === target.campus)?.label,
     share.grade_label?.trim(),

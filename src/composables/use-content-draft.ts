@@ -30,6 +30,47 @@ export function useContentDraft<T extends object>(
     message.value = ''
   }
 
+  function draftKey(target: string) {
+    return ['content-draft-v1', config.apiBaseUrl, kind, owner(), target || 'new']
+      .map(encodeURIComponent)
+      .join(':')
+  }
+  type Binding = { cloudId: string; contentVersion: number }
+  // 新建前只探测，选择继续之前不启动持久化监听，不将空表单写回旧稿。
+  function probe(target: string) {
+    if (!owner() || !session.getToken()) return
+    try {
+      const stored = storage.get<SavedDraft<T> | Binding>(draftKey(target), true)
+      if (
+        stored != null &&
+        (typeof stored !== 'object' || !('cloudId' in stored || 'value' in stored))
+      )
+        return { unavailable: true } as const
+      return stored
+    } catch {
+      return { unavailable: true } as const
+    }
+  }
+  function drop(target: string) {
+    return !!owner() && !!session.getToken() && storage.remove(draftKey(target)) !== false
+  }
+  function bindCloud(cloudId: string, contentVersion: number) {
+    if (!current || !active()) return
+    const key = current.key
+    pause()
+    try {
+      storage.set(key, { cloudId, contentVersion } satisfies Binding)
+    } catch {
+      message.value = '草稿已存入云端，本机副本暂时无法清理。'
+    }
+  }
+  function finishCloud(target: string, id: string, version: number | undefined) {
+    const value = probe(target)
+    if (value && 'cloudId' in value && value.cloudId === id && value.contentVersion === version)
+      return drop(target)
+    return true
+  }
+
   function open(
     target: string,
     version: number | undefined,
@@ -39,10 +80,14 @@ export function useContentDraft<T extends object>(
     pause()
     const account = owner()
     if (!account || !session.getToken()) return false
-    const key = ['content-draft-v1', config.apiBaseUrl, kind, account, target || 'new']
-      .map(encodeURIComponent)
-      .join(':')
-    const stored = storage.get<SavedDraft<T>>(key)
+    const key = draftKey(target)
+    let stored: SavedDraft<T> | null
+    try {
+      stored = storage.get<SavedDraft<T>>(key, kind === 'wish')
+    } catch {
+      message.value = '本机草稿暂不可读取，已保留原稿。'
+      return false
+    }
     const defaultFields = serialize(fields())
     const draft = unsaved ?? stored?.value
     if (draft && typeof draft === 'object' && !Array.isArray(draft)) apply(draft)
@@ -51,7 +96,7 @@ export function useContentDraft<T extends object>(
       owner: account,
       epoch: session.getEpoch(),
       baseline: defaultFields,
-      version: stored ? stored.version : version,
+      version: stored && 'value' in stored ? stored.version : version,
       serverVersion: version,
     }
     persist()
@@ -111,5 +156,5 @@ export function useContentDraft<T extends object>(
     },
     { flush: 'sync' },
   )
-  return { message, open, pause, finish, discard, persist }
+  return { message, open, pause, finish, discard, persist, probe, drop, bindCloud, finishCloud }
 }

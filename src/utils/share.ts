@@ -1,3 +1,4 @@
+import { displayTime } from './time.ts'
 import type { ShareKind, ShareLink, ShareTarget } from '../types/story.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -41,5 +42,13 @@ export function shareReference(query?: Record<string, unknown>) {
 }
 
 export function shareTitle(kind: ShareKind, target: ShareTarget['target']) {
-  return target.title?.trim() || (kind === 'story' ? '还愿故事' : '公开心愿')
+  const title = target.title?.trim() || (kind === 'story' ? '还愿故事' : '公开心愿')
+  if (kind !== 'wish' || !target.task_box_event_id || !target.task_box_opens_at) return title
+  const invitation =
+    target.task_box_phase === 'collecting'
+      ? '来挂一张任务卡'
+      : target.task_box_phase === 'paused'
+        ? '一起等开盒'
+        : '来看看任务卡'
+  return [title, displayTime(target.task_box_opens_at) + ' 开盒', invitation].join(' · ')
 }

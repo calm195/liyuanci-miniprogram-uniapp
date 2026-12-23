@@ -208,7 +208,7 @@ async function refresh(force = false) {
       if (receipt.status !== 'pending') continue
       const result = await getMessageStatus(receipt.message_id)
       if (!isCurrent()) return
-      if (!isMessageStatus(result, receipt.message_id)) throw new Error('消息状态异常，请重新读取')
+      if (!isMessageStatus(result, receipt.message_id)) throw new Error('消息状态异常')
       store.update(id.value, result)
     }
   } catch (failure) {
@@ -219,7 +219,7 @@ async function refresh(force = false) {
       attempt.value = null
       draft.value = ''
     }
-    error.value = '消息读取失败，已暂停发送，请刷新当前资格与会话。'
+    error.value = '消息读取失败，已暂停发送，请核对当前资格与会话。'
   } finally {
     if (visible && generation === visit) reading.value = false
   }

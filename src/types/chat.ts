@@ -67,6 +67,7 @@ export interface AppNotification {
     | 'wish_applications'
     | 'my_application'
     | 'matchmaking'
+  task_box_entry_id?: string
   comment_id?: string
   id: string
   version: number

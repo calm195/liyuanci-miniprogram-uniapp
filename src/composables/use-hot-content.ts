@@ -31,7 +31,7 @@ export function useHotContent() {
       const entries = await listHotContent(kind)
       if (active()) rows.value = entries
     } catch {
-      if (active()) errors.value[kind] = '热点暂时无法加载，请下拉刷新。'
+      if (active()) errors.value[kind] = '热点暂时无法加载。'
     } finally {
       if (active()) busy.value[kind] = false
     }

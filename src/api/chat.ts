@@ -39,7 +39,7 @@ export async function findConversation(id: string, isCurrent: () => boolean = ()
     const conversation = page.items.find((item) => item.id === id)
     if (conversation) return conversation
     if (!page.next_cursor) return null
-    if (seen.has(page.next_cursor)) throw new Error('会话列表游标异常，请重新读取')
+    if (seen.has(page.next_cursor)) throw new Error('会话列表游标异常')
     seen.add(page.next_cursor)
     cursor = page.next_cursor
   } while (cursor)

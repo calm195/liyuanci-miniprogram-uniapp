@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
+import TaskBoxPanel from '@/components/TaskBoxPanel.vue'
 import DetailTopics from '@/components/DetailTopics.vue'
 import { articleTopics } from '@/utils/hashtags'
 import { useLogin } from '@/composables/use-login'
@@ -19,7 +21,7 @@ import WishComments from '@/components/WishComments.vue'
 import { useWishCommentCommands } from '@/stores/wish-comment-commands'
 import { discardCommentLocation } from '@/composables/use-comment-location'
 import { useContentView } from '@/composables/use-content-view'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
 import {
   onLoad,
   onShow,
@@ -44,7 +46,7 @@ import { canWishAction } from '@/utils/actions'
 import { canApplyToWish } from '@/utils/application'
 import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
-import { wishStateLabels, wishContentNotice } from '@/utils/wish'
+import { reviewLabel, wishContentNotice } from '@/utils/wish'
 import { displayTime } from '@/utils/time'
 import { resolveShare } from '@/api/stories'
 import { isPublicContent } from '@/utils/story'
@@ -151,6 +153,34 @@ const content = computed(() => {
   if (!value || value.privacy_review_required) return null
   return publicContent.value || value.own_content || null
 })
+const taskBoxId = computed(
+  () =>
+    publicContent.value?.task_box_event_id ||
+    currentWish.value?.task_box_event_id ||
+    currentWish.value?.own_content?.task_box_event_id ||
+    '',
+)
+const isBox = computed(() => !!taskBoxId.value || content.value?.category === 'task_box')
+const boxOpened = computed(() =>
+  ['open', 'closed'].includes(
+    publicContent.value?.task_box_phase ?? currentWish.value?.task_box_phase ?? '',
+  ),
+)
+const taskFocus = ref('')
+const taskReplyFocus = ref('')
+const submissionFocus = ref('')
+const instance = getCurrentInstance()
+type TaskNotificationChannel = { emit: (event: string, id: string) => void }
+let notificationChannel: TaskNotificationChannel | undefined
+function taskLocated(task: string) {
+  if (!visible || task !== taskFocus.value || !taskBoxId.value || !isOwner.value || !user.validated)
+    return
+  notificationChannel?.emit('taskBoxViewed', task)
+  notificationChannel = undefined
+}
+const submitTask = ref(false)
+const taskPicking = ref(false)
+const taskPanel = ref<{ refresh: () => Promise<void>; settled: boolean } | null>(null)
 const publicAvailable = computed(
   () =>
     !!publicContent.value &&
@@ -188,12 +218,14 @@ const sharedActions = computed(
   () =>
     !config.useMock &&
     publicAvailable.value &&
+    !isBox.value &&
     !isOwner.value &&
     !applicationNeedsOwnerVerification.value,
 )
 const applicationInProgress = computed(
   () =>
-    viewer.value?.application_in_progress ?? currentWish.value?.application_in_progress === true,
+    !isBox.value &&
+    (viewer.value?.application_in_progress ?? currentWish.value?.application_in_progress === true),
 )
 const moderationAvailable = computed(
   () => !config.useMock && !!publicContent.value && !isOwner.value,
@@ -201,7 +233,12 @@ const moderationAvailable = computed(
 const editCommentId = ref('')
 const commentsRequested = ref(false)
 const commentsSection = ref<{ prepareRefresh: () => () => Promise<void> } | null>(null)
-const commentsAvailable = computed(() => !config.useMock && publicAvailable.value)
+const commentsAvailable = computed(
+  () => !config.useMock && publicAvailable.value && (!isBox.value || boxOpened.value),
+)
+const commentsPositionReady = computed(
+  () => commentsAvailable.value && (!isBox.value || taskPanel.value?.settled === true),
+)
 const canCreateComment = computed(() =>
   publishingPolicy.current
     ? (viewer.value?.allowed_actions ?? currentWish.value?.allowed_actions)?.includes(
@@ -210,10 +247,10 @@ const canCreateComment = computed(() =>
     : undefined,
 )
 async function openComments() {
-  if (!visible || busy.value || !commentsAvailable.value) return
+  if (!visible || busy.value || !commentsPositionReady.value) return
   const current = generation
   await nextTick()
-  if (!visible || current !== generation || !commentsAvailable.value) return
+  if (!visible || current !== generation || !commentsPositionReady.value) return
   uni.pageScrollTo({
     selector: '#wish-comments',
     offsetTop: -12,
@@ -224,8 +261,8 @@ async function openComments() {
     },
   })
 }
-watch([commentsAvailable, busy], () => {
-  if (!commentsRequested.value || !commentsAvailable.value || busy.value) return
+watch([commentsPositionReady, busy], () => {
+  if (!commentsRequested.value || !commentsPositionReady.value || busy.value) return
   commentsRequested.value = false
   void openComments()
 })
@@ -316,29 +353,45 @@ const showOwnerApplications = computed(
   () =>
     !config.useMock &&
     !browseOnly.value &&
+    !isBox.value &&
     isOwner.value &&
     !applicationNeedsOwnerVerification.value &&
     !currentWish.value?.privacy_review_required,
 )
 const showMore = computed(() => moderationAvailable.value || canManage.value)
+function toggleMoreActions() {
+  shareOpen.value = false
+  menuOpen.value = !menuOpen.value
+}
 const articleMeta = computed(() => {
   const value = content.value
-  const reward = value?.reward_method
-    ? value.reward_text?.trim() || rewards.find((item) => item.value === value.reward_method)?.label
-    : ''
+  const reward =
+    !isBox.value && value?.reward_method
+      ? value.reward_text?.trim() ||
+        rewards.find((item) => item.value === value.reward_method)?.label
+      : ''
   return [
-    categories.find((item) => item.value === value?.category)?.label,
+    isBox.value
+      ? (value?.task_box_category || currentWish.value?.task_box_category || '任务盒') +
+        ' · 永久有效'
+      : categories.find((item) => item.value === value?.category)?.label,
     campuses.find((item) => item.value === value?.campus)?.label,
     reward ? `报答：${reward}` : '',
   ].filter(Boolean)
 })
 const stats = computed(() => ({
-  applications: publicContent.value?.application_count ?? currentWish.value?.application_count,
-  comments: publicContent.value?.comment_count ?? currentWish.value?.comment_count,
+  applications: isBox.value
+    ? undefined
+    : (publicContent.value?.application_count ?? currentWish.value?.application_count),
+  comments:
+    isBox.value && !boxOpened.value
+      ? undefined
+      : (publicContent.value?.comment_count ?? currentWish.value?.comment_count),
   views: publicContent.value?.view_count ?? currentWish.value?.view_count,
 }))
 
 function clearProjection() {
+  taskPicking.value = false
   wish.value = null
   publicShare.value = null
   sharedViewer.value = null
@@ -468,6 +521,7 @@ async function load(countRefresh = false) {
     )
       shareOpen.value = false
     sharedViewer.value = null
+    taskPicking.value = false
     if (scoped && owner && user.validated && owner === user.user?.id)
       saveSharedViewer(scoped, owner, epoch)
     publicShare.value = projection ?? null
@@ -486,7 +540,7 @@ async function load(countRefresh = false) {
     if ([401, 403, 404, 410].includes(status)) discardComments(targetId)
     unavailable.value =
       status === 401 || status === 403 || status === 404 || !(failure instanceof RequestError)
-    error.value = unavailable.value ? '内容暂时不可见。' : '详情读取失败，请刷新后重试。'
+    error.value = unavailable.value ? '内容暂时不可见。' : '详情读取失败。'
   } finally {
     if (visible && current === generation) busy.value = false
   }
@@ -617,7 +671,7 @@ async function openSharedAction(action: SharedAction) {
       (scoped.public || scoped.participant)?.is_owner === true ||
       (scoped.public || scoped.participant)?.author?.id === account.id
     ) {
-      actionError.value = '该心愿当前不可操作，请刷新后查看。'
+      actionError.value = '该心愿当前不可操作。'
       return
     }
     const queryId = encodeURIComponent(target)
@@ -650,7 +704,7 @@ async function openSharedAction(action: SharedAction) {
     if (!active()) return
     if (failure instanceof RequestError && [403, 404].includes(failure.statusCode)) {
       await load()
-      if (visible) actionError.value = '该心愿当前不可操作，请刷新后查看。'
+      if (visible) actionError.value = '该心愿当前不可操作。'
     } else actionError.value = '暂时无法进入操作，请重试。'
   } finally {
     if (opening === openingGeneration) openingAction.value = false
@@ -708,7 +762,9 @@ async function act(action: WishLifecycleAction, target?: 'matching' | 'published
     owner === user.user?.id &&
     writeId === writeGeneration
   const messages = {
-    withdraw: '撤下后将不再公开，旧申请会失效。是否继续？',
+    withdraw: isBox.value
+      ? '撤下后整盒心愿、任务、回复和反馈均将停止展示，且不再接收任务。是否继续？'
+      : '撤下后将不再公开，旧申请会失效。是否继续？',
     rollback:
       target === 'matching'
         ? '恢复原应愿人与原会话。是否继续？'
@@ -768,7 +824,7 @@ async function executeAction(active: () => boolean, writeId: number) {
         await load()
         if (visible && command.epoch === session.getEpoch() && writeId === writeGeneration)
           notice.value = '心愿状态已变化，已重新读取，请确认后手动操作。'
-      } else error.value = '操作未完成，请刷新当前资格和心愿后重试。'
+      } else error.value = '操作未完成，请核实当前资格和心愿后重试。'
     } else error.value = '操作结果尚未确认，请使用原请求重试。'
   }
 }
@@ -820,8 +876,10 @@ function leave() {
 watch(
   [() => user.user?.id, () => session.getEpoch()],
   () => {
+    menuOpen.value = false
     shareOpen.value = false
     sharedViewer.value = null
+    taskPicking.value = false
     if (
       pendingAction.value &&
       (pendingAction.value.owner !== user.user?.id ||
@@ -840,7 +898,7 @@ watch(
       clearProjection()
       writing.value = false
       busy.value = false
-      error.value = '会话已变化，请刷新详情。'
+      error.value = '会话已变化。'
     }
   },
   { flush: 'sync' },
@@ -860,14 +918,42 @@ onLoad((query) => {
   id.value = typeof query?.id === 'string' ? query.id : ''
   editCommentId.value =
     !sharedEntry.value && typeof query?.editComment === 'string' ? query.editComment : ''
+  // 分享只带公开心愿。任务和回复定位仅由历史、提醒或普通入口指定。
+  taskFocus.value =
+    !sharedEntry.value && typeof query?.task === 'string' && /^[a-z0-9_-]+$/i.test(query.task)
+      ? query.task
+      : ''
+  submissionFocus.value =
+    !sharedEntry.value &&
+    !taskFocus.value &&
+    typeof query?.submission === 'string' &&
+    /^[a-z0-9_-]+$/i.test(query.submission)
+      ? query.submission
+      : ''
+  taskReplyFocus.value =
+    taskFocus.value &&
+    typeof query?.taskReply === 'string' &&
+    /^[a-z0-9_-]+$/i.test(query.taskReply)
+      ? query.taskReply
+      : ''
+  if (taskFocus.value) {
+    const proxy = instance?.proxy as {
+      getOpenerEventChannel?: () => TaskNotificationChannel
+    } | null
+    notificationChannel = proxy?.getOpenerEventChannel?.()
+  }
+  submitTask.value = !sharedEntry.value && query?.submitTask === '1'
   commentsRequested.value = query?.section === 'comments'
 })
 onShow(() => {
+  if (taskPicking.value) return
   const saved = recovery.get(`wish:${resolvedId.value || id.value}`)
   pendingAction.value = saved?.kind === 'wish' ? saved : null
   void showDetail()
 })
-onHide(leave)
+onHide(() => {
+  if (!taskPicking.value) leave()
+})
 onUnload(() => {
   if (commentRecovery.drafts) delete commentRecovery.drafts[resolvedId.value || id.value]
   actionReturn = null
@@ -878,7 +964,9 @@ onPullDownRefresh(async () => {
     if (openingAction.value) return
     const section = commentsSection.value
     const refresh = section?.prepareRefresh()
-    if (!(await load()) || !refresh) return
+    if (!(await load())) return
+    await taskPanel.value?.refresh()
+    if (!refresh) return
     await nextTick()
     // 新挂载的评论区会自行首次读取；复用的组件需要显式刷新列表。
     if (visible && commentsAvailable.value && section === commentsSection.value) await refresh()
@@ -945,7 +1033,11 @@ onPullDownRefresh(async () => {
                     ? currentWish.public_visible === false
                       ? '暂不可见'
                       : '状态待确认'
-                    : wishStateLabels[currentWish.current_state] || '未知状态'
+                    : reviewLabel(
+                        currentWish.current_state,
+                        currentWish.review_stage,
+                        currentWish.task_box_phase ?? currentWish.own_content?.task_box_phase,
+                      ) || '未知状态'
               }}</text>
             </view>
           </view>
@@ -974,7 +1066,7 @@ onPullDownRefresh(async () => {
           >
 
           <text v-if="publicNotice" class="content-text">{{ publicNotice }}</text>
-          <text v-if="currentWish.expires_at" class="content-text detail-time"
+          <text v-if="!isBox && currentWish.expires_at" class="content-text detail-time"
             >截止时间 {{ displayTime(currentWish.expires_at) }}</text
           >
           <view
@@ -1004,31 +1096,9 @@ onPullDownRefresh(async () => {
             </ContentStats>
           </view>
           <view
-            v-if="
-              publicActionsAvailable ||
-              sharedActions ||
-              applicationInProgress ||
-              showOwnerApplications
-            "
+            v-if="sharedActions || applicationInProgress || showOwnerApplications"
             class="article-actions"
           >
-            <FavoriteButton
-              v-if="publicActionsAvailable"
-              kind="wish"
-              :target-id="currentWish.id"
-              :favorited="favorited"
-              :browse-only="browseOnly"
-              :refresh-target="refreshInteractionTarget"
-            />
-            <button
-              v-if="sharedActions"
-              :disabled="busy || openingAction || applicationInProgress"
-              class="primary-button"
-              :loading="isPageActionPending('wish-detail-apply')"
-              @click="runPageAction(() => openSharedAction('apply'), 'wish-detail-apply')"
-            >
-              {{ applicationInProgress ? '申请中' : '我来应愿' }}
-            </button>
             <button
               v-if="applicationInProgress"
               class="primary-button"
@@ -1038,51 +1108,62 @@ onPullDownRefresh(async () => {
             >
               查看应愿进度
             </button>
+            <button
+              v-else-if="sharedActions"
+              :disabled="busy || openingAction"
+              class="primary-button"
+              :loading="isPageActionPending('wish-detail-apply')"
+              @click="runPageAction(() => openSharedAction('apply'), 'wish-detail-apply')"
+            >
+              我来应愿
+            </button>
             <navigator
-              v-if="showOwnerApplications"
+              v-else-if="showOwnerApplications"
               class="primary-button apply-entry"
               :url="`/pages/applications/index?wishId=${encodeURIComponent(currentWish.id)}`"
               >查看应愿申请</navigator
             >
           </view>
-          <view v-if="applicationNeedsOwnerVerification" class="ui-copy">
+          <view v-if="!isBox && applicationNeedsOwnerVerification" class="ui-copy">
             <navigator v-if="isOwner && !browseOnly" url="/pages/verification/index" class="ui-link"
               >完成学生认证后可接受应愿</navigator
             >
             <text v-else>发布者完成学生认证后可接受应愿。</text>
           </view>
-          <view
-            v-if="publicActionsAvailable || commentsAvailable || showMore"
-            class="article-secondary"
-          >
-            <button
-              v-if="publicActionsAvailable"
-              class="text-action"
-              :aria-expanded="shareOpen"
-              :disabled="busy || openingAction"
-              :loading="isPageActionPending('wish-detail-share')"
-              @click="runPageAction(() => openSharedAction('share'), 'wish-detail-share')"
-            >
-              分享心愿
-            </button>
-            <button
-              v-if="commentsAvailable"
-              class="text-action"
-              :loading="isPageActionPending('wish-open-comments')"
-              @click="runPageAction(openComments, 'wish-open-comments')"
-            >
-              查看评论
-            </button>
-            <button
-              v-if="showMore"
-              class="text-action"
-              aria-label="更多心愿操作"
-              :aria-expanded="menuOpen"
-              :disabled="busy || openingAction"
-              @click="menuOpen = !menuOpen"
-            >
-              更多操作
-            </button>
+          <view v-if="showMore || publicActionsAvailable" class="article-tools">
+            <view v-if="showMore" class="article-tool">
+              <button
+                class="text-action"
+                :aria-expanded="menuOpen"
+                :disabled="busy || openingAction"
+                @click="toggleMoreActions"
+              >
+                <AppIcon name="more" :size="32" /><text>更多操作</text>
+              </button>
+            </view>
+            <template v-if="publicActionsAvailable">
+              <view class="article-tool">
+                <FavoriteButton
+                  compact
+                  kind="wish"
+                  :target-id="currentWish.id"
+                  :favorited="favorited"
+                  :browse-only="browseOnly"
+                  :refresh-target="refreshInteractionTarget"
+                />
+              </view>
+              <view class="article-tool">
+                <button
+                  class="text-action share-action"
+                  :aria-expanded="shareOpen"
+                  :disabled="busy || openingAction"
+                  :loading="isPageActionPending('wish-detail-share')"
+                  @click="runPageAction(() => openSharedAction('share'), 'wish-detail-share')"
+                >
+                  <AppIcon name="send" :size="32" /><text>分享心愿</text>
+                </button>
+              </view>
+            </template>
           </view>
           <ShareActions v-if="shareOpen && shareTarget" kind="wish" :content="shareTarget" />
           <view v-if="menuOpen && moderationAvailable" class="detail-menu">
@@ -1113,8 +1194,13 @@ onPullDownRefresh(async () => {
           </view>
         </template>
         <text v-else class="content-text">当前没有可展示的正文。</text>
-        <button v-if="!content && canManage" class="text-action" @click="menuOpen = !menuOpen">
-          更多操作
+        <button
+          v-if="!content && canManage"
+          class="text-action"
+          :aria-expanded="menuOpen"
+          @click="toggleMoreActions"
+        >
+          <AppIcon name="more" :size="32" /><text>更多操作</text>
         </button>
         <template v-if="!currentWish.privacy_review_required && currentWish.own_content">
           <text v-if="currentWish.review_result?.decision === 'rejected'" class="ui-copy"
@@ -1194,13 +1280,16 @@ onPullDownRefresh(async () => {
       </view>
       <navigator
         v-if="
-          currentWish && ['matching', 'realized', 'fulfilled'].includes(currentWish.current_state)
+          !isBox &&
+          currentWish &&
+          ['matching', 'realized', 'fulfilled'].includes(currentWish.current_state)
         "
         url="/pages/inbox/index?view=conversations"
         >查看聊天会话</navigator
       >
       <navigator
         v-if="
+          !isBox &&
           currentWish?.own_content &&
           !currentWish.privacy_review_required &&
           ['realized', 'fulfilled'].includes(currentWish.current_state) &&
@@ -1209,11 +1298,32 @@ onPullDownRefresh(async () => {
         :url="`/pages/story-editor/index?wishId=${encodeURIComponent(currentWish.id)}`"
         >管理我的还愿故事</navigator
       >
+      <TaskBoxPanel
+        v-if="publicAvailable && currentWish && taskBoxId"
+        ref="taskPanel"
+        :key="currentWish.id"
+        :wish-id="currentWish.id"
+        :event-id="taskBoxId"
+        :title="article.title"
+        :owner="isOwner"
+        :version="currentWish.version"
+        :comments-open="publicContent?.comments_open ?? currentWish.comments_open ?? true"
+        :focus="taskFocus"
+        :focus-reply="taskReplyFocus"
+        :submission="submissionFocus"
+        :compose="submitTask"
+        :anonymous="browseOnly"
+        @located="taskLocated"
+        @consumed="submitTask = false"
+        @picking="taskPicking = $event"
+        @changed="load(true)"
+      />
       <view v-if="commentsAvailable && currentWish" id="wish-comments" class="wish-comment-section">
         <WishComments
           ref="commentsSection"
           :key="currentWish.id"
-          :comment-count="publicContent?.comment_count ?? currentWish.comment_count"
+          :task-box="isBox"
+          :comment-count="stats.comments"
           :wish-id="currentWish.id"
           :edit-comment="editCommentId"
           :version="currentWish.version"
@@ -1247,6 +1357,11 @@ onPullDownRefresh(async () => {
       >
     </view>
   </AppPage>
+  <AutomaticRead
+    :enabled="!!error && !unavailable && !wish"
+    :busy="busy || !!pendingAction"
+    @read="load()"
+  />
 </template>
 
 <style scoped>
@@ -1363,24 +1478,12 @@ onPullDownRefresh(async () => {
   border-top: 1rpx solid var(--theme-line);
 }
 .article-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 24rpx;
   margin-top: 32rpx;
 }
-.article-actions > :deep(*) {
-  min-width: 144rpx;
-}
-.article-actions :deep(.favorite-control) {
-  flex: 1;
-}
-.article-actions :deep(.favorite-button),
 .article-actions .primary-button {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 1;
   width: 100%;
   margin: 0;
   min-height: 88rpx;
@@ -1390,30 +1493,44 @@ onPullDownRefresh(async () => {
   border-radius: 24rpx;
   font-size: 28rpx;
   line-height: 1.5;
-}
-.article-actions :deep(.favorite-button) {
-  background: var(--theme-peach);
-  color: var(--theme-brand);
-}
-.article-actions .primary-button {
   background: var(--theme-brand);
   color: var(--theme-surface);
 }
-.article-secondary {
+.article-tools {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 20rpx;
+  gap: 4rpx 8rpx;
   margin-top: 20rpx;
+  padding-top: 6rpx;
+  border-top: 1rpx solid var(--theme-line);
+}
+.article-tool {
+  display: flex;
+  flex: 1 1 180rpx;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+}
+.text-action {
+  justify-content: center;
+  gap: 8rpx;
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  white-space: normal;
+}
+.text-action.share-action {
+  background: var(--theme-mint);
+  border-radius: 20rpx;
+  font-weight: 650;
+  color: var(--theme-teal);
 }
 .text-action,
 .detail-menu button {
   display: inline-flex;
   align-items: center;
   margin: 0;
-  padding: 12rpx 0;
-  min-height: 56rpx;
+  padding: 8rpx 4rpx;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1424,6 +1541,10 @@ onPullDownRefresh(async () => {
 .text-action::after,
 .detail-menu button::after {
   border: 0;
+}
+.detail-menu button {
+  min-height: 56rpx;
+  padding: 12rpx 0;
 }
 .detail-menu {
   display: flex;

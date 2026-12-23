@@ -7,6 +7,25 @@ export const mainNavigation = [
 ] as const
 export type MainTab = (typeof mainNavigation)[number]['key']
 
+// 期次参数可以被旧链接带入。只有列表刚发出的本次跳转可以打开新建页。
+let boxEntry: { eventId: string; owner: string; epoch: number } | undefined
+export function openBoxWishEditor(eventId: string, owner: string, epoch: number) {
+  const entry = { eventId, owner, epoch }
+  boxEntry = entry
+  return uni
+    .navigateTo({ url: '/pages/wishes/shortcut?compose=1&box=' + encodeURIComponent(eventId) })
+    .catch(() => {
+      if (boxEntry === entry) boxEntry = undefined
+      throw new Error('暂时无法打开任务盒编辑页。')
+    })
+}
+
+export function takeBoxWishEntry(eventId: string, owner: string | undefined, epoch: number) {
+  const entry = boxEntry
+  boxEntry = undefined
+  return !!entry && entry.eventId === eventId && entry.owner === owner && entry.epoch === epoch
+}
+
 export function switchMainTab(target: MainTab, current: MainTab) {
   if (target === current) return
   const entry = mainNavigation.find((item) => item.key === target)
@@ -50,4 +69,12 @@ export function openMainPage(url: string): Promise<void> {
   ).finally(() => {
     switching = false
   })
+}
+
+// 原活动链接保留期次。未指定期次时进入全部任务盒。
+export function openBoxPlaza(eventId?: string) {
+  return openMainPage(
+    '/pages/wishes/index?category=task_box' +
+      (eventId ? '&event=' + encodeURIComponent(eventId) : ''),
+  )
 }

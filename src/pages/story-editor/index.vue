@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { articleTopics } from '@/utils/hashtags'
 import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
 import { useLoginRefresh } from '@/composables/use-login'
@@ -43,6 +44,7 @@ const inheritedTopics = computed(() => {
   if (parent.topics !== undefined) return parent.title_topics ?? []
   return articleTopics(parent.title ?? '', '').tags.map((tag) => tag.text)
 })
+const readFailed = ref(false)
 const busy = ref(false)
 const writing = ref(false)
 const error = ref('')
@@ -74,6 +76,7 @@ function clear() {
 }
 async function load() {
   if (writing.value || busy.value) return
+  readFailed.value = false
   const current = ++generation
   const epoch = session.getEpoch()
   const owner = user.user?.id
@@ -118,7 +121,8 @@ async function load() {
       readEpoch.value = -1
       readOwner.value = ''
     } else clear()
-    error.value = '故事状态暂不可读取，请检查登录资格或稍后刷新。'
+    readFailed.value = !status || status >= 500 || status === 408 || status === 429
+    error.value = '故事状态暂不可读取，请检查登录资格。'
   } finally {
     if (current === generation) busy.value = false
   }
@@ -295,14 +299,7 @@ useLoginRefresh(() => load())
     <PageHeading title="我的还愿故事" description="写下这段经历，也把善意留给后来的人。" />
 
     <text v-if="busy" class="ui-copy">加载中…</text>
-    <button
-      v-if="!currentWish && pending && !busy"
-      class="ui-button"
-      :loading="isPageActionPending('story-read-retry')"
-      @click="runPageAction(load, 'story-read-retry')"
-    >
-      重新核实故事状态
-    </button>
+
     <view v-if="currentWish" class="ui-section ui-stack">
       <text class="ui-copy">心愿状态：{{ wishStateLabels[currentWish.current_state] }}</text>
       <template v-if="currentWish.story_review_result">
@@ -378,4 +375,5 @@ useLoginRefresh(() => load())
     <AppNotice :message="notice" kind="info" />
     <AppNotice :message="error" kind="error" />
   </AppPage>
+  <AutomaticRead :enabled="readFailed && !currentWish" :busy="busy || writing" @read="load()" />
 </template>

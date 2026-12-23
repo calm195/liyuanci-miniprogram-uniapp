@@ -9,6 +9,18 @@
       }
     },
     {
+      "path": "pages/task-box/index",
+      "style": { "navigationBarTitleText": "任务盒", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/task-box/history",
+      "style": { "navigationBarTitleText": "往期任务盒", "enablePullDownRefresh": true }
+    },
+    {
+      "path": "pages/task-box/mine",
+      "style": { "navigationBarTitleText": "我的任务盒", "enablePullDownRefresh": true }
+    },
+    {
       "path": "pages/events/detail",
       "style": { "navigationBarTitleText": "活动征集", "enablePullDownRefresh": true }
     },
