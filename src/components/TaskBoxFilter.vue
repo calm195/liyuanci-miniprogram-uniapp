@@ -89,7 +89,7 @@ function choose(category: Category, name = '') {
 }
 </script>
 <template>
-  <view class="filter-choice">
+  <view class="filter-choice shortcuts">
     <button
       class="chip"
       :disabled="disabled"
@@ -195,5 +195,35 @@ function choose(category: Category, name = '') {
 .filter-choice input {
   flex: 1;
   min-width: 0;
+}
+.filter-choice.shortcuts {
+  margin: 18rpx 0 30rpx;
+}
+.shortcuts button.chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 63rpx;
+  max-width: 100%;
+  padding: 0 23rpx;
+  color: #606e78;
+  background: white;
+  border-radius: 18rpx;
+  border: 2rpx solid #ece2d6;
+  font-size: 24rpx;
+}
+.shortcuts button.chip.active {
+  background: #ad4a37;
+  border-color: #ad4a37;
+  color: white;
+  font-weight: 700;
+}
+.shortcuts button.more {
+  margin-left: auto;
+  padding: 0 8rpx;
+  border: none;
+  color: #887b70;
+  background: none;
+  font-size: 22rpx;
 }
 </style>

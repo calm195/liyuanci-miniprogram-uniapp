@@ -43,6 +43,7 @@ export type BoxPrivateCard = {
   allowed_actions: ('edit' | 'withdraw')[]
 }
 export interface BoxWish extends BoxProgress {
+  task_box_event_name?: string
   task_box_category?: string
   task_box_event_id?: string
   task_box_event_version?: number

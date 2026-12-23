@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskBoxFeedCard from './TaskBoxFeedCard.vue'
 import TaskBoxProgress from '@/components/TaskBoxProgress.vue'
 import HashtagText from '@/components/HashtagText.vue'
 import HashtagChips from '@/components/HashtagChips.vue'
@@ -75,7 +76,16 @@ const author = computed(() =>
 )
 </script>
 <template>
-  <view class="wish-preview" :class="{ 'own-preview': own }">
+  <TaskBoxFeedCard
+    v-if="box && publicFeed && wish.public"
+    :post="wish.public"
+    :title="article.title"
+    :body="displayedBody"
+    :content-notice="contentNotice"
+    :opened="opened"
+    @open="openWish"
+  />
+  <view v-else class="wish-preview" :class="{ 'own-preview': own }">
     <view role="link" class="wish-preview-link" hover-class="tap-feedback" @click="openWish">
       <view class="card-author">
         <ProfileAvatar

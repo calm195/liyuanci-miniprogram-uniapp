@@ -3,7 +3,10 @@ import { computed, getCurrentInstance, onMounted, onUnmounted, ref } from 'vue'
 import type { HomeHero } from '@/api/events'
 import { communityImageUrl } from '@/utils/guide-images'
 
-const props = defineProps<{ custom?: (HomeHero & { loadId: number }) | null }>()
+const props = defineProps<{
+  boxLayout?: boolean
+  custom?: (HomeHero & { loadId: number }) | null
+}>()
 const loaded = ref<number>()
 const failed = ref<number>()
 const component = getCurrentInstance()?.proxy
@@ -92,7 +95,7 @@ function unavailable(event: HeroImageEvent) {
 </script>
 
 <template>
-  <view class="home-hero">
+  <view class="home-hero" :class="{ festival: boxLayout && !customVisible }">
     <image
       v-if="!customVisible"
       src="/static/illustrations/pond.jpg"
@@ -116,9 +119,12 @@ function unavailable(event: HeroImageEvent) {
       <text class="home-hero-title">{{ custom.title }}</text>
       <text class="home-hero-subtitle">{{ custom.subtitle }}</text>
     </view>
-    <view v-else class="home-hero-copy">
+    <view v-else class="home-hero-copy"
+      ><view v-if="boxLayout" class="mist" />
       <text class="home-hero-kicker">鲤愿池 · 把善意交给彼此</text>
-      <text class="home-hero-title">{{ '小小心愿，\n也值得被看见。' }}</text>
+      <text class="home-hero-title">{{
+        (boxLayout ? '小心愿' : '小小心愿') + '，\n也值得被看见。'
+      }}</text>
       <text class="home-hero-subtitle">许愿有人应，悄悄话有人听。</text>
     </view>
   </view>
@@ -178,5 +184,65 @@ function unavailable(event: HeroImageEvent) {
   line-height: 1.5;
   margin: 18rpx 0 0;
   -webkit-line-clamp: 1;
+}
+.home-hero.festival {
+  position: relative;
+  overflow: hidden;
+  border-radius: 36rpx;
+  height: 344rpx;
+  background: #fdfbf6;
+  border: 2rpx solid #f1e6d8;
+}
+.festival .home-hero-art,
+.mist {
+  position: absolute;
+}
+.festival .home-hero-art {
+  inset: auto;
+  width: 1152rpx;
+  height: 540rpx;
+  left: -385rpx;
+  top: -174rpx;
+  opacity: 0.73;
+  filter: saturate(0.59);
+}
+.mist {
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    #fdfbf6 6%,
+    #fbf7ef 37%,
+    rgba(250, 246, 238, 0.18) 61%,
+    #faf5ef11
+  );
+}
+.festival .home-hero-copy {
+  height: 100%;
+  position: relative;
+  padding: 32rpx;
+  font-size: 20rpx;
+  line-height: 32rpx;
+  color: #8c7765;
+}
+.festival .home-hero-title {
+  margin: 16rpx 0 18rpx;
+  font-size: 49rpx;
+  text-shadow: 0.6rpx 0 currentColor;
+  font-weight: 800;
+  line-height: 62rpx;
+  color: #202a33;
+  white-space: pre-line;
+  letter-spacing: -1rpx;
+}
+.festival .home-hero-subtitle {
+  font-size: 24rpx;
+  color: #8b7f72;
+}
+.festival text {
+  position: relative;
+}
+.festival .home-hero-kicker {
+  line-height: 32rpx;
+  margin: 0;
 }
 </style>

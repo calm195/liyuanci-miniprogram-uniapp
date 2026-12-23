@@ -14,6 +14,7 @@ const props = defineProps<{
   favorited?: boolean
   count?: number
   compact?: boolean
+  taskBox?: boolean
   browseOnly?: boolean
   deferLogin?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
@@ -121,7 +122,7 @@ async function toggle(chosen?: boolean) {
 defineExpose({ toggle })
 </script>
 <template>
-  <view class="favorite-control" :class="{ compact }"
+  <view class="favorite-control" :class="{ compact, taskBox }"
     ><button
       class="favorite-button"
       :disabled="busy"
@@ -129,7 +130,7 @@ defineExpose({ toggle })
       :aria-pressed="active"
       @click.stop="runPageAction(toggle, 'favorite-toggle')"
     >
-      <AppIcon name="star" :active="active" :size="32" /><text
+      <AppIcon name="star" :active="active" :size="taskBox ? 25 : 32" /><text
         >{{ pending ? '核实收藏' : active ? '已收藏' : '收藏'
         }}{{ !pending && count !== undefined ? ' ' + count : '' }}</text
       ></button
@@ -170,5 +171,18 @@ button.favorite-button {
   padding: 0 4rpx;
   font-size: 24rpx;
   white-space: nowrap;
+}
+.taskBox button.favorite-button {
+  width: 184rpx;
+  height: 80rpx;
+  padding: 0;
+  justify-content: center;
+  border: 2rpx solid #ede4da;
+  border-radius: 22rpx;
+  color: #63707a;
+  font-size: 25rpx;
+}
+.taskBox button[aria-pressed='true'] {
+  color: #c95137;
 }
 </style>

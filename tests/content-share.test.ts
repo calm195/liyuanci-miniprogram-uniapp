@@ -173,5 +173,9 @@ test('任务盒分享只带公开题目和开盒时间，不带卡面、任务�
     shareCard({ target_kind: 'wish', target: projection as never, grade_label: '年级' }).tags,
     ['任务盒'],
   )
+  const current = { ...projection, task_box_category: ' 秋季运动会 ' }
+  assert.deepEqual(shareCard({ target_kind: 'wish', target: current as never }).tags, [
+    '秋季运动会',
+  ])
   assert.equal(nativeShareQuery(ref), 'id=' + ref + '&shared=1')
 })

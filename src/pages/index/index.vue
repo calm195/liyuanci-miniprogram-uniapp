@@ -111,9 +111,9 @@ onPullDownRefresh(async () => {
 })
 </script>
 <template>
-  <AppPage responsive-padding tab="home" title="鲤愿池" brand>
+  <AppPage :box-layout="boxes?.active" responsive-padding tab="home" title="鲤愿池" brand>
     <view v-if="config.useMock" class="notice">合成演示 · 不发送 API</view>
-    <view class="greeting-row">
+    <view v-if="!boxes?.active" class="greeting-row">
       <view class="greeting-copy"
         ><AppIcon name="sun" :size="34" /><text class="ui-text">嗨，今天也有好运气</text></view
       >
@@ -125,8 +125,8 @@ onPullDownRefresh(async () => {
         >我的主页 ›</navigator
       ><LoginLink v-else class="small-link">登录 ›</LoginLink>
     </view>
-    <HomeBanners ref="banners" />
-    <view class="quick-grid">
+    <HomeBanners ref="banners" :box-layout="boxes?.active" />
+    <view class="quick-grid" :class="{ festival: boxes?.active }">
       <view
         v-for="entry in shortcuts"
         :key="entry.label"
@@ -135,7 +135,7 @@ onPullDownRefresh(async () => {
         hover-class="tap-feedback"
         @click="runPageAction(() => openShortcut(entry.url))"
       >
-        <AppIcon :name="entry.art" :size="108" />
+        <view class="quick-icon"><AppIcon :name="entry.art" :size="108" /></view>
         <text class="ui-text">{{ entry.label }}</text
         ><text class="ui-text-reset entry-caption">{{ entry.caption }}</text>
       </view>
@@ -244,5 +244,47 @@ onPullDownRefresh(async () => {
   display: grid;
   gap: 8rpx;
   font-size: 24rpx;
+}
+.quick-icon {
+  line-height: 0;
+}
+.page .quick-grid.festival {
+  display: flex;
+  gap: 0;
+  margin: 26rpx 0 30rpx;
+  padding: 0;
+}
+.page .quick-grid.festival .quick-entry {
+  flex: 1;
+  display: flex;
+  gap: 0;
+  align-items: center;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+}
+.festival .quick-icon {
+  height: 108rpx;
+  width: 108rpx;
+  border-radius: 50%;
+  box-shadow: 0 10rpx 34rpx #7044251c;
+  margin-bottom: 13rpx;
+}
+.page .quick-grid.festival .ui-text {
+  font-size: 27rpx;
+  font-weight: 700;
+  line-height: 37rpx;
+  margin: 0;
+}
+.page .quick-grid.festival .entry-caption {
+  font-size: 21rpx;
+  line-height: 35rpx;
+  margin: 0;
+  color: #a3adb6;
+  font-weight: 400;
 }
 </style>

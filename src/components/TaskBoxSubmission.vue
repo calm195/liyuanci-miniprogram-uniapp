@@ -287,9 +287,8 @@ async function resolve() {
       url="/pages/task-box/mine?role=sender"
       >本盒已投满 2 张 · 管理我的投递 ›</navigator
     >
-    <button v-else-if="canSend" class="ui-button ui-button-primary" :disabled="busy" @click="begin">
-      挂一张任务卡{{ account ? ' · 还可投 ' + remaining + ' 张' : '' }}
-    </button>
+    <button v-else-if="canSend" class="attach" :disabled="busy" @click="begin">挂一张任务卡</button
+    ><view v-if="canSend && account" class="quota">每人最多 2 张 · 还可投 {{ remaining }} 张</view>
     <AppNotice v-if="!visible" :message="error" :kind="pending ? 'uncertain' : 'error'" />
     <AppSheet
       v-if="visible"
@@ -324,11 +323,13 @@ async function resolve() {
         <button class="ui-button" :disabled="busy" @click="review = undefined">继续编辑</button>
       </view>
       <view v-else class="ui-stack">
-        <text class="ui-section-title">{{ title }}</text>
-        <text class="ui-copy"
-          >每人每盒最多 2 张 · 还可投 {{ remaining }} 张 ·
-          {{ displayTime(event.opens_at) }} 开盒</text
+        <view class="task-cover"
+          ><view class="stamp">✦ {{ event.category.trim() }} · 投递任务卡</view
+          ><view class="title">{{ title }}</view
+          ><view class="stamp">{{ displayTime(event.opens_at) }} 统一开启</view></view
         >
+        <text class="ui-section-title">选一类任务卡</text>
+        <text class="ui-copy">每人每盒最多 2 张 · 还可投 {{ remaining }} 张</text>
         <view class="task-kinds">
           <button
             v-for="item in event.kinds"
@@ -372,7 +373,35 @@ async function resolve() {
     </AppSheet>
   </view>
 </template>
-<style scoped>
+<style scoped lang="scss">
+@use './task-box-paper' as p;
+.attach {
+  @include p.main(24rpx);
+}
+.quota {
+  font-size: 23rpx;
+  color: #a17b5f;
+  text-align: center;
+  margin-top: 10rpx;
+}
+.task-cover {
+  @include p.cream;
+  padding: 30rpx;
+  border-radius: 28rpx;
+  overflow-wrap: anywhere;
+}
+.task-cover .title {
+  font-size: 33rpx;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 16rpx 0 8rpx;
+  color: #843524;
+}
+.task-cover .stamp {
+  font-size: 23rpx;
+  color: #a17b5f;
+}
+
 .task-kinds {
   display: flex;
   flex-wrap: wrap;

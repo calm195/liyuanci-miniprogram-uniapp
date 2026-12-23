@@ -13,6 +13,7 @@ const props = defineProps<{
   count: number
   supported: boolean
   detail?: boolean
+  taskBox?: boolean
   browseOnly?: boolean
   refreshTarget?: (id: string) => Promise<boolean>
 }>()
@@ -106,7 +107,7 @@ async function toggle(chosen?: boolean) {
 <template>
   <button
     class="wish-support"
-    :class="{ supported, detail }"
+    :class="{ supported, detail, taskBox }"
     :aria-label="
       retry !== undefined
         ? '重试点赞操作'
@@ -119,7 +120,7 @@ async function toggle(chosen?: boolean) {
     :loading="isPageActionPending(`wish-support-${wishId}`)"
     @click.stop="runPageAction(toggle, `wish-support-${wishId}`)"
   >
-    <AppIcon name="thumb-up" :active="supported" :size="32" />
+    <AppIcon :name="taskBox ? 'heart' : 'thumb-up'" :active="supported" :size="taskBox ? 22 : 32" />
     <text>{{ supported ? '已赞' : detail ? '点赞' : '赞' }} {{ count }}</text>
     <text v-if="retry !== undefined">重试</text>
   </button>
@@ -154,5 +155,15 @@ async function toggle(chosen?: boolean) {
 }
 .wish-support::after {
   border: 0;
+}
+.wish-support.taskBox {
+  padding: 0;
+  min-height: 80rpx;
+  color: #909aa3;
+  font-size: 23rpx;
+  gap: 9rpx;
+}
+.wish-support.taskBox.supported {
+  color: #c95137;
 }
 </style>

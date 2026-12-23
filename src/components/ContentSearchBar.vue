@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import AppIcon from './AppIcon.vue'
 import { computed, ref, watch } from 'vue'
 import type { ContentSort } from '@/types/content'
 
 const props = defineProps<{
+  plaza?: boolean
   keyword: string
   sort: ContentSort
   disabled?: boolean
@@ -45,7 +47,46 @@ function changeSort(event: { detail: { value: string | number } }) {
 </script>
 
 <template>
-  <view class="search-bar">
+  <view v-if="plaza" class="search">
+    <view class="input"
+      ><AppIcon name="search" :size="26" /><input
+        v-model="draft"
+        class="query-box"
+        type="text"
+        placeholder="搜索标题或正文"
+        placeholder-style="color:#b8c0c7"
+        :maxlength="80"
+        confirm-type="search"
+        :disabled="disabled"
+        @confirm="runPageAction(submit)"
+      />
+      <button
+        v-if="draft || keyword"
+        class="clear-button"
+        :disabled="disabled"
+        :loading="isPageActionPending('plaza-search-reset')"
+        @click="runPageAction(reset, 'plaza-search-reset')"
+      >
+        清空
+      </button>
+    </view>
+    <button
+      class="chip"
+      :disabled="disabled"
+      :loading="isPageActionPending('plaza-search-submit')"
+      @click="runPageAction(submit, 'plaza-search-submit')"
+    >
+      搜索
+    </button>
+    <button
+      class="chip sort"
+      :disabled="disabled"
+      @click="emit('search', keyword, sort === 'time' ? 'hot' : 'time')"
+    >
+      {{ sort === 'time' ? '最新' : '最热' }}<view class="triangle" />
+    </button>
+  </view>
+  <view v-else class="search-bar">
     <view class="search-field">
       <input
         v-model="draft"
@@ -89,7 +130,56 @@ function changeSort(event: { detail: { value: string | number } }) {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@use './task-box-paper' as p;
+.chip {
+  @include p.action;
+}
+.search,
+.input {
+  display: flex;
+  align-items: center;
+}
+.search {
+  gap: 16rpx;
+}
+.input,
+.chip {
+  height: 72rpx;
+  border: 2rpx solid #ece2d6;
+  background: #fff;
+  border-radius: 20rpx;
+  font-size: 24rpx;
+  padding: 0 23rpx;
+  gap: 13rpx;
+  color: #606e78;
+}
+.input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input .query-box {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  height: 60rpx;
+  color: #344454;
+}
+.sort {
+  padding: 0 19rpx;
+}
+.triangle {
+  border-top: 8rpx solid;
+  border-left: 5rpx solid transparent;
+  border-right: 5rpx solid transparent;
+}
+
 .search-bar {
   display: flex;
   gap: 16rpx;

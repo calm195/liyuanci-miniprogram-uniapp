@@ -6,6 +6,7 @@ defineOptions({ options: { virtualHost: true, styleIsolation: 'apply-shared' } }
 
 const props = defineProps<{
   label: string
+  plaza?: boolean
   variant?: 'primary' | 'secondary'
   url?: string
   disabled?: boolean
@@ -14,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ click: [] }>()
 const theme = useThemeStore()
 const actionClass = computed(() => ({
+  plaza: props.plaza,
   'floating-action-secondary': props.variant === 'secondary',
   'floating-action-dark': theme.mode === 'dark',
 }))
@@ -117,4 +119,22 @@ navigator.floating-action :deep(.navigator-wrap) {
   gap: inherit;
 }
 /* #endif */
+.floating-action.plaza {
+  width: auto;
+  height: 79rpx;
+  padding: 0 33rpx;
+  background: #d16349;
+  font-size: 26rpx;
+  font-weight: 650;
+  box-shadow: 0 9rpx 28rpx #55311b20;
+}
+.floating-action.plaza.floating-action-secondary {
+  height: 65rpx;
+  padding: 0 26rpx;
+  font-size: 23rpx;
+  font-weight: 400;
+  color: #64717a;
+  background: #fff;
+  border: 2rpx solid #eee5da;
+}
 </style>

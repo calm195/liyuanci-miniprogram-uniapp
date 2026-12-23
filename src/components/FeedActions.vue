@@ -10,6 +10,7 @@ withDefaults(
     refreshing?: boolean
     disabled?: boolean
     wide?: boolean
+    plaza?: boolean
     standalone?: boolean
   }>(),
   { showCompose: true },
@@ -27,6 +28,7 @@ const emit = defineEmits<{ refresh: [] }>()
     <view class="feed-actions" :class="{ 'feed-actions-wide': wide }">
       <FloatingActionButton
         v-if="showRefresh"
+        :plaza="plaza"
         variant="secondary"
         :label="refreshing ? '换批中' : '换一批'"
         :disabled="disabled || refreshing"

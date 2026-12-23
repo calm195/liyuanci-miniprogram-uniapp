@@ -395,11 +395,11 @@ export function privateCard(
   }
 }
 const swatches: Record<string, string> = {
-  好好照顾自己: '#528663',
-  给你一点好运: '#bd8b2e',
-  去看点新的: '#d57839',
-  学点新东西: '#507bc1',
-  试一次没试过的: '#8866b8',
+  好好照顾自己: '#6f9d73',
+  给你一点好运: '#cca554',
+  去看点新的: '#ce8d56',
+  学点新东西: '#6e90d0',
+  试一次没试过的: '#8b7ac2',
 }
 export function cardColor(kind: string) {
   return Object.prototype.hasOwnProperty.call(swatches, kind) ? swatches[kind] : '#788984'

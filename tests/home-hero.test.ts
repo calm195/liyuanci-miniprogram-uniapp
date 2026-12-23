@@ -122,6 +122,7 @@ test('运营轮播与固定首图独立失效，迟到响应不覆盖新图，�
     pageScript(new URL('../src/components/HomeBanners.vue', import.meta.url)) +
       '\nexport { hero, activeRows, show, refresh, opening, visit }',
     {
+      defineProps: () => ({ boxLayout: true }),
       config: { useMock: false },
       onUnmounted: () => {},
       RequestError: class extends Error {},
@@ -193,6 +194,7 @@ test('轮播所见版本和目标变化、下线或坏图时，旧卡只刷新�
     pageScript(new URL('../src/components/HomeBanners.vue', import.meta.url)) +
       '\nexport { activeRows, show, opening, visit, failed }',
     {
+      defineProps: () => ({ boxLayout: true }),
       config: { useMock: false },
       onUnmounted: () => {},
       RequestError,
@@ -254,6 +256,7 @@ test('首页隐藏后旧点击完成和拒绝均不跳转、不报错，也不�
     pageScript(new URL('../src/components/HomeBanners.vue', import.meta.url)) +
       '\nexport { activeRows, show, hide, opening, visit }',
     {
+      defineProps: () => ({ boxLayout: true }),
       config: { useMock: false },
       onUnmounted: () => {},
       RequestError: class extends Error {},
@@ -306,6 +309,7 @@ test('列表一开始刷新就使旧点击失效，旧响应不解锁新点击�
     pageScript(new URL('../src/components/HomeBanners.vue', import.meta.url)) +
       '\nexport { activeRows, show, refresh, opening, visit }',
     {
+      defineProps: () => ({ boxLayout: true }),
       config: { useMock: false },
       onUnmounted: () => {},
       RequestError: class extends Error {},

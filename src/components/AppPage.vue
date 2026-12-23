@@ -13,6 +13,7 @@ defineProps<{
   hideEntryGuide?: boolean
   responsivePadding?: boolean
   learning?: boolean
+  boxLayout?: boolean
 }>()
 const emit = defineEmits<{ loginCancel: []; tabReselect: [] }>()
 const theme = useThemeStore()
@@ -36,6 +37,8 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
     class="page"
     :class="{
       'has-tabs': tab,
+      'box-layout': boxLayout,
+      'box-dark': boxLayout && theme.mode === 'dark',
       'responsive-padding': responsivePadding,
       'profile-surface': tab === 'mine',
       'profile-dark': tab === 'mine' && theme.mode === 'dark',
@@ -160,5 +163,29 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
 }
 .learning-surface.has-tabs .page-content {
   padding-top: 0;
+}
+.page.box-layout {
+  padding: 16rpx 31rpx calc(54rpx + env(safe-area-inset-bottom));
+  background: #fefdf9;
+}
+.page.box-layout.has-tabs {
+  padding-top: 0;
+  padding-bottom: calc(180rpx + env(safe-area-inset-bottom));
+}
+.box-layout .app-header {
+  margin: 0 -31rpx;
+  padding-left: 31rpx;
+}
+.box-layout .page-content {
+  padding-top: 0;
+}
+.box-layout.has-tabs .page-content {
+  padding-top: 16rpx;
+}
+.page.box-layout.box-dark {
+  background: var(--theme-canvas);
+  --pond-ink: var(--theme-ink);
+  --pond-canvas: var(--theme-canvas);
+  --pond-divider: var(--theme-line);
 }
 </style>

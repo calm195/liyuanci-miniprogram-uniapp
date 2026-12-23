@@ -5,7 +5,8 @@ import { myBoxHome, boxEvents } from '@/api/task-box'
 import type { BoxEvent, BoxHome } from '@/types/task-box'
 import { boxCountdown, cardColor } from '@/utils/task-box'
 import { useBoxScope } from '@/composables/use-box-scope'
-import { displayDate } from '@/utils/time'
+import { boxDate } from '@/utils/box-presentation'
+import TaskBoxCover from './TaskBoxCover.vue'
 import { openBoxWishEditor, openMainPage } from '@/utils/navigation'
 import { useLogin } from '@/composables/use-login'
 import { session } from '@/utils/session'
@@ -23,14 +24,16 @@ const cover = computed(() => {
   const state = record?.current_state
   const published = state === 'published'
   const opened = event.phase === 'open'
-  const date = displayDate(event.opens_at).replace(/-/g, '.')
+  const date = boxDate(event.opens_at).dotted
   const total = record?.task_count
   const done = record?.completed_count
   const summary = {
     event,
     sealed: published && !opened,
-    title: record?.title || event.name,
-    badge: opened ? '已开盒' : '收集中',
+    title: published || opened ? event.name : record?.title || '发起' + event.name,
+    badge: opened
+      ? '已开盒'
+      : boxDate(event.starts_at).short + ' - ' + boxDate(event.opens_at).short,
     copy: event.description.trim() || '邀请朋友为你挂卡，等到 ' + date + ' 一起拆开。',
     footer: '每人每期一个盒子',
     action: home.value && !home.value.can_create ? '暂不能发起' : '去发起',
@@ -42,11 +45,11 @@ const cover = computed(() => {
     if (opened)
       return {
         ...summary,
-        copy: '本期已开盒，看看同学们收到了什么任务。',
+        copy: event.description.trim() || '本期已开盒，看看同学们收到了什么任务。',
         action: '去心愿广场',
         footer: '',
       }
-    return { ...summary, footer: '每人每期一个盒子　·　' + date + ' 开启' }
+    return { ...summary, footer: '发帖后别人才会来挂卡　·　开盒前正文保密' }
   }
   if (!published) {
     const draft = state === 'draft'
@@ -203,198 +206,33 @@ async function refresh() {
     if (current()) reading.value = false
   }
 }
-defineExpose({ refresh })
+defineExpose({ refresh, active: computed(() => !!cover.value || failed.value || reading.value) })
 </script>
 <template>
-  <view
-    v-if="cover"
-    role="button"
-    class="box-cover"
-    hover-class="box-pressed"
-    :aria-disabled="reading || box?.current_state === 'unavailable'"
-    @click="enter(cover.event)"
-  >
-    <view class="box-line">
-      <view class="box-badge">✦ {{ cover.event.category }}</view>
-      <view class="box-phase"><view v-if="cover.sealed" class="box-lock" />{{ cover.badge }}</view>
-    </view>
-    <view class="box-title">{{ cover.title }}</view>
-    <view class="box-copy">{{ cover.copy }}</view>
-    <view class="box-line box-row">
-      <view v-if="cover.slots" class="box-deck" aria-label="等待挂卡">
-        <view v-for="i in 3" :key="i" class="box-slot" />
-      </view>
-      <view v-else-if="cover.colors.length || cover.extra" class="box-deck" aria-hidden="true">
-        <view
-          v-for="(color, i) in cover.colors"
-          :key="i"
-          class="box-ticket"
-          :style="{ backgroundColor: color }"
-          ><view class="box-dash"
-        /></view>
-        <view v-if="cover.extra" class="box-slot">+{{ cover.extra }}</view>
-      </view>
-      <view class="box-cta"
-        >{{ cover.action }}<view v-if="box?.current_state !== 'unavailable'" class="box-arrow"
-      /></view>
-    </view>
-    <view v-if="cover.footer" class="box-foot">{{ cover.footer }}</view>
+  <view v-if="cover || failed || reading" class="box-entry">
+    <TaskBoxCover
+      v-if="cover"
+      :cover="cover"
+      :disabled="reading || box?.current_state === 'unavailable'"
+      @enter="enter(cover.event)"
+    />
+    <button v-else-if="failed" class="wait" @click="refresh">暂时读不到任务盒进度，点此重试</button>
+    <view v-else class="wait" role="status">正在读取任务盒进度…</view>
   </view>
-  <button v-else-if="failed" class="ui-button" :disabled="reading" @click="refresh">
-    活动暂不可读取，重试
-  </button>
   <AutomaticRead :enabled="failed" :busy="reading" @read="refresh()" />
 </template>
-<style scoped>
-.box-cover {
-  margin: 0 0 24rpx;
-  padding: 30rpx 30rpx 26rpx;
+<style scoped lang="scss">
+@use './task-box-paper' as p;
+.box-entry {
+  margin-bottom: 24rpx;
+}
+.wait {
+  @include p.cream;
+  width: 100%;
   border-radius: 36rpx;
-  border: 2rpx solid #eed8bf;
-  background:
-    radial-gradient(ellipse 52% 78% at top right, #f5e4cf, transparent 60%),
-    linear-gradient(150deg, #fffbf4, #faefdf);
-  color: #853622;
-  box-shadow: 0 8rpx 32rpx rgba(150, 91, 36, 0.05);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.box-pressed {
-  opacity: 0.83;
-}
-.box-line,
-.box-deck,
-.box-phase,
-.box-cta,
-.box-slot {
-  display: flex;
-  align-items: center;
-}
-.box-line {
-  justify-content: space-between;
-  gap: 14rpx;
-}
-.box-badge,
-.box-phase,
-.box-cta {
-  border-radius: 999rpx;
-  background: #fff;
-  border: 2rpx solid #f1d8be;
-  font-weight: 650;
-  color: #ab492c;
-  padding: 5rpx 16rpx;
-  font-size: 22rpx;
-  line-height: 1.38;
-}
-.box-badge {
-  min-width: 0;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.box-phase {
-  flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.7);
-  color: #a3744f;
-  border-color: #eeddca;
-  font-weight: 400;
-  gap: 10rpx;
-}
-.box-lock {
-  position: relative;
-  box-sizing: border-box;
-  width: 19rpx;
-  height: 14rpx;
-  margin-top: 6rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 4rpx;
-}
-.box-lock::before {
-  content: '';
-  position: absolute;
-  width: 8rpx;
-  height: 7rpx;
-  border: 2rpx solid currentColor;
-  border-bottom: 0;
-  border-radius: 8rpx 8rpx 0 0;
-  top: -10rpx;
-  left: 2rpx;
-}
-.box-title,
-.box-copy {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.box-title {
-  font-size: 38rpx;
-  font-weight: 700;
-  line-height: 1.32;
-  margin: 20rpx 0 10rpx;
-}
-.box-copy {
-  color: #936f53;
-  line-height: 1.55;
-  font-size: 24rpx;
-  max-width: 520rpx;
-}
-.box-row {
-  margin-top: 24rpx;
-  flex-wrap: wrap;
-  min-height: 58rpx;
-}
-.box-deck {
-  gap: 10rpx;
-  max-width: 100%;
-}
-.box-ticket,
-.box-slot {
-  width: 46rpx;
-  height: 66rpx;
-  border-radius: 8rpx;
-  box-sizing: border-box;
-}
-.box-ticket {
-  transform: rotate(-5deg);
-  box-shadow: 0 5rpx 10rpx #74421424;
-  background-image: linear-gradient(#ffffff24, #ffffff24);
-}
-.box-ticket:nth-child(even) {
-  transform: rotate(5deg);
-}
-.box-dash {
-  margin: 22rpx 8rpx 0;
-  border-top: 2rpx dashed #ffffffc7;
-}
-.box-slot {
-  min-width: 46rpx;
-  width: auto;
-  padding: 0 7rpx;
-  justify-content: center;
-  background: #ffffffed;
-  border: 2rpx dashed #e7c8ab;
-  color: #a67852;
-  font-size: 20rpx;
-}
-.box-cta {
-  margin-left: auto;
-  padding: 11rpx 24rpx 11rpx 21rpx;
-  border: 0;
-  box-shadow: 0 4rpx 18rpx rgba(145, 76, 15, 0.08);
-  font-size: 24rpx;
-  gap: 13rpx;
-}
-.box-arrow {
-  width: 10rpx;
-  height: 10rpx;
-  border-right: 3rpx solid;
-  border-top: 3rpx solid;
-  transform: rotate(45deg);
-}
-.box-foot {
-  margin-top: 20rpx;
-  font-size: 23rpx;
-  color: #ad653c;
+  color: #985537;
+  font-size: 26rpx;
+  padding: 65rpx 24rpx;
+  text-align: center;
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayTime } from '@/utils/time'
 import AutomaticRead from '@/components/AutomaticRead.vue'
 import { editableArticle } from '@/utils/topic-editor'
 import EditorHashtagPreview from '@/components/EditorHashtagPreview.vue'
@@ -189,6 +190,7 @@ function bindBox(event: BoxEvent) {
     ...form.value,
     category: 'task_box',
     task_box_event_id: event.id,
+    task_box_event_name: event.name,
     task_box_tag: event.tag,
     task_box_category: event.category,
     task_box_opens_at: event.opens_at,
@@ -613,6 +615,9 @@ function edit(wish?: WishResult, box?: BoxEvent, chosen?: string, another = fals
   if (wish && boxId) {
     form.value.category = 'task_box'
     form.value.task_box_event_id = boxId
+    form.value.task_box_event_name =
+      wish.task_box_event_name ?? wish.own_content?.task_box_event_name
+    form.value.task_box_opens_at = wish.task_box_opens_at ?? wish.own_content?.task_box_opens_at
     form.value.task_box_category = wish.task_box_category ?? wish.own_content?.task_box_category
     form.value.task_box_tag = wish.task_box_tag ?? wish.own_content?.task_box_tag
     form.value.expected_task_box_event_version =
@@ -1474,31 +1479,29 @@ useLoginRefresh(() => load())
 <template>
   <AppPage
     responsive-padding
+    :box-layout="!editing"
     :tab="props.mainTab ? 'pond' : undefined"
     :title="props.mainTab ? '心愿池' : undefined"
     @tab-reselect="requestDraftReturn"
   >
+    <view v-if="!editing" class="hero">
+      <image class="pavilion" mode="aspectFill" src="/static/illustrations/pavilion.png" />
+      <view class="fade" />
+      <view class="lead">{{
+        wall ? '心愿实现的时刻' : own ? '我的心愿与进展' : '让每一份期待有回响'
+      }}</view>
+      <view class="intro">投一枚心愿，也做一次别人的锦鲤。</view>
+    </view>
     <FeedPageHero
-      :title="
-        editing
-          ? boxForm
-            ? '发起任务盒'
-            : '写下一份小小期待'
-          : wall
-            ? '心愿实现的时刻'
-            : own
-              ? '我的心愿与进展'
-              : '让每一份期待有回响'
-      "
-      :description="
-        editing ? '保留真实的期待，说明你希望获得怎样的帮助。' : '投一枚心愿，也做一次别人的锦鲤。'
-      "
+      v-else
+      :title="boxForm ? '发起任务盒' : '写下一份小小期待'"
+      description="保留真实的期待，说明你希望获得怎样的帮助。"
       illustration="pavilion"
     />
     <text v-if="config.useMock" class="ui-text-reset notice"
       >合成演示 · 仅填写虚构内容，不发送 API</text
     >
-    <view v-if="!editing" class="segment-tabs">
+    <view v-if="!editing" class="segment-tabs pond-tabs">
       <button
         class="ui-button"
         :class="{ selected: !own && !wall }"
@@ -1506,7 +1509,7 @@ useLoginRefresh(() => load())
         :loading="isPageActionPending('pages-wishes-index-button-1')"
         @click="runPageAction(() => tab(false), 'pages-wishes-index-button-1')"
       >
-        心愿广场
+        <view class="tab-label">心愿广场<view class="marker" /></view>
       </button>
       <button
         class="ui-button"
@@ -1515,7 +1518,7 @@ useLoginRefresh(() => load())
         :loading="isPageActionPending('src-pages-wishes-index.vue-action-2')"
         @click="runPageAction(() => tab(false, true), 'src-pages-wishes-index.vue-action-2')"
       >
-        还愿墙
+        <view class="tab-label">还愿墙<view class="marker" /></view>
       </button>
       <button
         class="ui-button"
@@ -1524,7 +1527,7 @@ useLoginRefresh(() => load())
         :loading="isPageActionPending('pages-wishes-index-button-2')"
         @click="runPageAction(() => tab(true), 'pages-wishes-index-button-2')"
       >
-        我的心愿
+        <view class="tab-label">我的心愿<view class="marker" /></view>
       </button>
     </view>
     <view v-if="!editing && !own && !wall && progressNotice" class="ui-section"
@@ -1583,7 +1586,13 @@ useLoginRefresh(() => load())
         这条心愿已有应愿记录，可修改标题、正文和配图。原应愿继续办理。
       </text>
       <view v-if="boxForm" class="ui-stack">
-        <text class="ui-section-title">{{ form.task_box_category || '任务盒' }} · 永久有效</text>
+        <view class="box-form-cover">
+          <view class="stamp">✦ {{ form.task_box_category?.trim() }} · 发起任务盒</view>
+          <view class="editor-title">{{ form.task_box_event_name || '任务盒' }}</view>
+          <view v-if="form.task_box_opens_at" class="date"
+            >{{ displayTime(form.task_box_opens_at) }} 统一开启</view
+          ></view
+        >
         <text class="ui-copy"
           >{{ boxTag(form.task_box_tag) }} · 默认标签已锁定，发布后不可修改题面。</text
         >
@@ -1735,6 +1744,7 @@ useLoginRefresh(() => load())
     <view v-else-if="!wall">
       <ContentSearchBar
         v-if="!own && !config.useMock"
+        plaza
         :keyword="keyword"
         :sort="sort"
         :disabled="busy || commandLocked"
@@ -1780,7 +1790,7 @@ useLoginRefresh(() => load())
           {{ item.label }}
         </button>
       </scroll-view>
-      <view class="filter-row">
+      <view class="filter-row" :class="{ plaza: !own }">
         <picker
           class="ui-picker"
           :range="['全部校区', ...campuses.map((item) => item.label)]"
@@ -1977,6 +1987,7 @@ useLoginRefresh(() => load())
     </AppSheet>
     <FeedActions
       v-if="!editing && !wall"
+      :plaza="!own"
       :show-refresh="showBatchAction"
       :show-compose="showComposeAction || wishNeedsVerification"
       :refreshing="isPageActionPending('wish-next-batch')"
@@ -1986,7 +1997,8 @@ useLoginRefresh(() => load())
     >
       <FloatingActionButton
         v-if="showComposeAction"
-        :label="config.useMock || user.isLoggedIn ? '＋ 许个心愿' : '登录后许愿'"
+        :plaza="!own"
+        :label="config.useMock || user.isLoggedIn ? '＋ 发起心愿' : '登录后许愿'"
         :disabled="commandLocked"
         :loading="isPageActionPending('pages-wishes-index-button-19')"
         @click="runPageAction(composeWish, 'pages-wishes-index-button-19')"
@@ -2006,7 +2018,8 @@ useLoginRefresh(() => load())
   />
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@use './task-box-paper' as p;
 .wish-editor {
   display: grid;
   gap: 24rpx;
@@ -2025,14 +2038,8 @@ useLoginRefresh(() => load())
 .wish-draft-actions .ui-button {
   margin: 0;
 }
-.segment-tabs {
-  margin: 0 0 24rpx;
-}
 .chip-scroll {
   line-height: 0;
-}
-.segment-tabs .ui-button {
-  font-size: 26rpx;
 }
 .filter-row {
   display: flex;
@@ -2082,5 +2089,128 @@ useLoginRefresh(() => load())
   flex: 1;
   margin: 0;
   font-size: 26rpx;
+}
+.hero {
+  position: relative;
+  height: 145rpx;
+  padding: 5rpx 0 0;
+}
+.pavilion,
+.fade {
+  position: absolute;
+  right: -16rpx;
+  top: 0;
+  width: 236rpx;
+  height: 135rpx;
+  opacity: 0.64;
+}
+.fade {
+  opacity: 1;
+  background:
+    linear-gradient(90deg, var(--pond-canvas, #fefdf9), transparent 56%),
+    linear-gradient(0deg, var(--pond-canvas, #fefdf9) 7%, transparent 32%);
+}
+.lead,
+.intro {
+  position: relative;
+}
+.lead {
+  font-size: 40rpx;
+  line-height: 56rpx;
+  font-weight: 750;
+}
+.intro {
+  font-size: 23rpx;
+  line-height: 38rpx;
+  color: #8c969e;
+  margin-top: 5rpx;
+}
+.segment-tabs.pond-tabs {
+  display: flex;
+  background: transparent;
+  border-radius: 0;
+  margin: 0 -31rpx 24rpx;
+  padding: 0 27rpx;
+  height: 81rpx;
+  border-bottom: 2rpx solid var(--pond-divider, #eee9e1);
+}
+.segment-tabs.pond-tabs .ui-button {
+  @include p.action;
+  border: 0;
+  flex: 1;
+  font-size: 27rpx;
+  color: #828e97;
+  position: relative;
+}
+.segment-tabs.pond-tabs .ui-button.selected {
+  color: var(--pond-ink, #222a32);
+  font-weight: 700;
+}
+.tab-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  white-space: nowrap;
+}
+.pond-tabs .ui-button[loading]::before {
+  position: absolute;
+  left: 5rpx;
+  width: 22rpx;
+  height: 22rpx;
+  margin: 0;
+}
+.pond-tabs .selected .marker {
+  left: 50%;
+  transform: translateX(-50%);
+  position: absolute;
+  bottom: -2rpx;
+  width: 52rpx;
+  height: 5rpx;
+  border-radius: 6rpx;
+  background: #d65f47;
+}
+
+.hero {
+  color: var(--pond-ink, #222a32);
+  line-height: 1.5;
+}
+.segment-tabs.pond-tabs .ui-button.selected::after {
+  display: none;
+}
+.filter-row.plaza {
+  padding: 0;
+  margin: 0 0 26rpx;
+  display: block;
+}
+.filter-row.plaza .ui-picker {
+  margin: 0;
+  height: 78rpx;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  background: white;
+  border: 2rpx solid #ece2d6;
+  padding: 0 23rpx;
+  border-radius: 20rpx;
+  color: #505b64;
+  font-size: 25rpx;
+}
+.box-form-cover {
+  @include p.cream;
+  padding: 32rpx;
+  border-radius: 28rpx;
+  overflow-wrap: anywhere;
+}
+.box-form-cover .editor-title {
+  font-size: 33rpx;
+  color: #843524;
+  font-weight: 700;
+  margin: 16rpx 0 8rpx;
+}
+.box-form-cover .stamp,
+.box-form-cover .date {
+  font-size: 23rpx;
+  color: #a17b5f;
 }
 </style>

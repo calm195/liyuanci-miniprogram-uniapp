@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import AutomaticRead from '@/components/AutomaticRead.vue'
+import TaskBoxArticle from '@/components/TaskBoxArticle.vue'
+import type { BoxEvent, BoxProgress } from '@/types/task-box'
 import TaskBoxPanel from '@/components/TaskBoxPanel.vue'
 import DetailTopics from '@/components/DetailTopics.vue'
 import { articleTopics } from '@/utils/hashtags'
@@ -7,6 +9,7 @@ import { useLogin } from '@/composables/use-login'
 const { requestLogin } = useLogin()
 import { openMainPage } from '@/utils/navigation'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
+import WishActionPanel from '@/components/WishActionPanel.vue'
 import ShareActions from '@/components/ShareActions.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPage from '@/components/AppPage.vue'
@@ -180,7 +183,13 @@ function taskLocated(task: string) {
 }
 const submitTask = ref(false)
 const taskPicking = ref(false)
-const taskPanel = ref<{ refresh: () => Promise<void>; settled: boolean } | null>(null)
+const taskPanel = ref<{
+  refresh: () => Promise<void>
+  settled: boolean
+  event?: BoxEvent
+  summary?: BoxProgress
+  scrollToCards: () => void
+} | null>(null)
 const publicAvailable = computed(
   () =>
     !!publicContent.value &&
@@ -359,6 +368,10 @@ const showOwnerApplications = computed(
     !currentWish.value?.privacy_review_required,
 )
 const showMore = computed(() => moderationAvailable.value || canManage.value)
+function closeActions() {
+  shareOpen.value = false
+  menuOpen.value = false
+}
 function toggleMoreActions() {
   shareOpen.value = false
   menuOpen.value = !menuOpen.value
@@ -977,7 +990,12 @@ onPullDownRefresh(async () => {
 </script>
 
 <template>
-  <AppPage responsive-padding hide-entry-guide :hide-entry-prompts="browseOnly">
+  <AppPage
+    :box-layout="isBox && publicAvailable"
+    responsive-padding
+    hide-entry-guide
+    :hide-entry-prompts="browseOnly"
+  >
     <SharedContentNavigation v-if="sharedEntry && !browseOnly" kind="wish" />
     <view class="wish-experience">
       <text v-if="browseOnly" class="content-text notice"
@@ -986,7 +1004,30 @@ onPullDownRefresh(async () => {
       <text v-if="config.useMock" class="content-text notice">合成演示 · 详情只读，不发送 API</text>
 
       <text v-if="busy" class="content-text">加载中…</text>
-      <view v-if="currentWish" class="card wish-article">
+      <template
+        v-if="currentWish && taskBoxId && publicAvailable && publicContent && !config.useMock"
+      >
+        <TaskBoxArticle
+          :key="currentWish.id"
+          :post="publicContent"
+          :event="taskPanel?.event?.id === taskBoxId ? taskPanel.event : undefined"
+          :summary="taskPanel?.event?.id === taskBoxId ? taskPanel.summary : undefined"
+          :owner="isOwner"
+          :support="supportState"
+          :opened="boxOpened"
+          :favorited="favorited"
+          :more="showMore"
+          :browse-only="browseOnly"
+          :busy="busy || openingAction"
+          :unverified="currentWish.author_unverified || publicContent.author_unverified"
+          :notice="publicNotice"
+          :refresh-target="refreshInteractionTarget"
+          @share="runPageAction(() => openSharedAction('share'), 'wish-detail-share')"
+          @more="toggleMoreActions"
+          @cards="taskPanel?.scrollToCards()"
+        />
+      </template>
+      <view v-else-if="currentWish" class="card wish-article">
         <text v-if="currentWish.privacy_review_required" class="content-text">内容暂不可查看</text>
         <template v-else-if="content">
           <view class="article-heading">
@@ -1165,6 +1206,30 @@ onPullDownRefresh(async () => {
               </view>
             </template>
           </view>
+        </template>
+        <text v-else class="content-text">当前没有可展示的正文。</text>
+        <button
+          v-if="!content && canManage"
+          class="text-action"
+          :aria-expanded="menuOpen"
+          @click="toggleMoreActions"
+        >
+          <AppIcon name="more" :size="32" /><text>更多操作</text>
+        </button>
+        <template v-if="!currentWish.privacy_review_required && currentWish.own_content">
+          <text v-if="currentWish.review_result?.decision === 'rejected'" class="ui-copy"
+            >你发布的内容含有违规信息</text
+          >
+        </template>
+      </view>
+      <WishActionPanel
+        v-if="(shareOpen && shareTarget) || (menuOpen && showMore)"
+        :sheet="isBox && publicAvailable"
+        :sharing="shareOpen && shareTarget ? shareTarget : undefined"
+        :busy="writing || openingAction"
+        @close="closeActions"
+      >
+        <template v-if="currentWish && content">
           <ShareActions v-if="shareOpen && shareTarget" kind="wish" :content="shareTarget" />
           <view v-if="menuOpen && moderationAvailable" class="detail-menu">
             <button
@@ -1193,91 +1258,77 @@ onPullDownRefresh(async () => {
             </button>
           </view>
         </template>
-        <text v-else class="content-text">当前没有可展示的正文。</text>
-        <button
-          v-if="!content && canManage"
-          class="text-action"
-          :aria-expanded="menuOpen"
-          @click="toggleMoreActions"
-        >
-          <AppIcon name="more" :size="32" /><text>更多操作</text>
-        </button>
-        <template v-if="!currentWish.privacy_review_required && currentWish.own_content">
-          <text v-if="currentWish.review_result?.decision === 'rejected'" class="ui-copy"
-            >你发布的内容含有违规信息</text
-          >
-        </template>
-      </view>
-      <view v-if="menuOpen && currentWish && canManage" class="card detail-actions">
-        <view
-          v-if="editable"
-          role="button"
-          @click="
-            runPageAction(() =>
-              openMainPage(`/pages/wishes/index?own=1&edit=${encodeURIComponent(resolvedId)}`),
-            )
-          "
-          >编辑心愿</view
-        >
-        <button
-          v-if="allowed('withdraw')"
-          :disabled="writing || busy"
-          :loading="isPageActionPending('pages-wish-detail-index-button-2')"
-          @click="runPageAction(() => act('withdraw'), 'pages-wish-detail-index-button-2')"
-        >
-          撤下心愿
-        </button>
-        <button
-          v-if="allowed('complete')"
-          :disabled="writing || busy"
-          :loading="isPageActionPending('pages-wish-detail-index-button-3')"
-          @click="runPageAction(() => act('complete'), 'pages-wish-detail-index-button-3')"
-        >
-          确认实现
-        </button>
-        <template v-if="allowed('rollback')">
-          <button
-            v-if="currentWish.current_state === 'realized'"
-            :disabled="writing || busy"
-            :loading="isPageActionPending('pages-wish-detail-index-button-4')"
+        <view v-if="menuOpen && currentWish && canManage" class="card detail-actions">
+          <view
+            v-if="editable"
+            role="button"
             @click="
-              runPageAction(() => act('rollback', 'matching'), 'pages-wish-detail-index-button-4')
+              runPageAction(() =>
+                openMainPage(`/pages/wishes/index?own=1&edit=${encodeURIComponent(resolvedId)}`),
+              )
             "
+            >编辑心愿</view
           >
-            回退为应愿中（保留原应愿人）
+          <button
+            v-if="allowed('withdraw')"
+            :disabled="writing || busy"
+            :loading="isPageActionPending('pages-wish-detail-index-button-2')"
+            @click="runPageAction(() => act('withdraw'), 'pages-wish-detail-index-button-2')"
+          >
+            撤下心愿
           </button>
-          <template v-if="currentWish.current_state === 'matching'">
-            <view class="mt-3">
-              <text class="content-text">回退时刷新有效期（需重新审核）</text>
-              <switch
-                :checked="refreshExpiry"
-                :disabled="writing || busy"
-                @change="runPageAction(() => selectRefreshExpiry($event))"
-              />
-            </view>
+          <button
+            v-if="allowed('complete')"
+            :disabled="writing || busy"
+            :loading="isPageActionPending('pages-wish-detail-index-button-3')"
+            @click="runPageAction(() => act('complete'), 'pages-wish-detail-index-button-3')"
+          >
+            确认实现
+          </button>
+          <template v-if="allowed('rollback')">
             <button
+              v-if="currentWish.current_state === 'realized'"
               :disabled="writing || busy"
-              :loading="isPageActionPending('pages-wish-detail-index-button-5')"
+              :loading="isPageActionPending('pages-wish-detail-index-button-4')"
               @click="
-                runPageAction(
-                  () => act('rollback', 'published'),
-                  'pages-wish-detail-index-button-5',
-                )
+                runPageAction(() => act('rollback', 'matching'), 'pages-wish-detail-index-button-4')
               "
             >
-              回退并解除当前匹配
+              回退为应愿中（保留原应愿人）
             </button>
+            <template v-if="currentWish.current_state === 'matching'">
+              <view class="mt-3">
+                <text class="content-text">回退时刷新有效期（需重新审核）</text>
+                <switch
+                  :checked="refreshExpiry"
+                  :disabled="writing || busy"
+                  @change="runPageAction(() => selectRefreshExpiry($event))"
+                />
+              </view>
+              <button
+                :disabled="writing || busy"
+                :loading="isPageActionPending('pages-wish-detail-index-button-5')"
+                @click="
+                  runPageAction(
+                    () => act('rollback', 'published'),
+                    'pages-wish-detail-index-button-5',
+                  )
+                "
+              >
+                回退并解除当前匹配
+              </button>
+            </template>
           </template>
-        </template>
-        <button
-          v-if="allowed('exception-exit')"
-          :disabled="writing || busy"
-          :loading="isPageActionPending('pages-wish-detail-index-button-6')"
-          @click="runPageAction(() => act('exception-exit'), 'pages-wish-detail-index-button-6')"
-        >
-          异常退出
-        </button>
-      </view>
+          <button
+            v-if="allowed('exception-exit')"
+            :disabled="writing || busy"
+            :loading="isPageActionPending('pages-wish-detail-index-button-6')"
+            @click="runPageAction(() => act('exception-exit'), 'pages-wish-detail-index-button-6')"
+          >
+            异常退出
+          </button>
+        </view>
+      </WishActionPanel>
       <navigator
         v-if="
           !isBox &&

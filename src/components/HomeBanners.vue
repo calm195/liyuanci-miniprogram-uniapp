@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ boxLayout?: boolean }>()
 import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   getHomeBanner,
@@ -166,7 +167,7 @@ defineExpose({ show, hide, refresh })
 </script>
 
 <template>
-  <view class="banner-area">
+  <view class="banner-area" :class="{ festival: boxLayout }">
     <swiper
       v-if="activeRows.length"
       class="banner-swiper"
@@ -178,7 +179,7 @@ defineExpose({ show, hide, refresh })
       circular
       @change="current = $event.detail.current"
     >
-      <swiper-item><HomeHero :custom="hero" /></swiper-item>
+      <swiper-item><HomeHero :box-layout="boxLayout" :custom="hero" /></swiper-item>
       <swiper-item v-for="row in activeRows" :key="row.id + ':' + row.loadId">
         <view
           class="banner-card"
@@ -193,7 +194,7 @@ defineExpose({ show, hide, refresh })
         </view>
       </swiper-item>
     </swiper>
-    <HomeHero v-else :custom="hero" />
+    <HomeHero v-else :box-layout="boxLayout" :custom="hero" />
   </view>
 </template>
 
@@ -238,5 +239,13 @@ defineExpose({ show, hide, refresh })
   word-break: break-word;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+}
+.festival {
+  margin-bottom: 0;
+}
+.festival .banner-swiper,
+.festival .banner-card {
+  height: 344rpx;
+  border-radius: 36rpx;
 }
 </style>

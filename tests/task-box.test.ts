@@ -9,6 +9,7 @@ import { canApplyToWish, canManageApplications } from '../src/utils/application.
 import { canWishAction } from '../src/utils/actions.ts'
 import { notificationDestination } from '../src/utils/chat.ts'
 import { createImageDownloadQueue } from '../src/utils/image-download-queue.ts'
+import { boxDate, useBoxProgress } from '../src/utils/box-presentation.ts'
 import { displayDate } from '../src/utils/time.ts'
 import * as box from '../src/utils/task-box.ts'
 import type { BoxEvent, BoxTask, BoxDetail, BoxHistory } from '../src/types/task-box.ts'
@@ -176,6 +177,7 @@ test('首页各期倒计时独立，到点重读并等回包确认，离页和�
       '\nexport { entries, failed, refresh }',
     {
       ...box,
+      boxDate,
       ...scope,
       session: { getToken: () => '' },
       useUserStore: () => ({}),
@@ -1119,8 +1121,8 @@ test('已挂卡面白名单、同名重复与旧卡差额。额度按有效及�
     box.boxDetail({ ...raw, quota: { limit: 2, used: 2, remaining: 1 } }, event.id, 1, false),
   )
   assert.throws(() => box.boxDetail({ ...raw, list_version: '' }, event.id, 1, false))
-  assert.equal(box.cardColor('好好照顾自己'), '#528663')
-  assert.equal(box.cardColor('试一次没试过的'), '#8866b8')
+  assert.equal(box.cardColor('好好照顾自己'), '#6f9d73')
+  assert.equal(box.cardColor('试一次没试过的'), '#8b7ac2')
   assert.equal(box.cardColor('去看点新的!'), '#788984')
 })
 test('私改绑定原卡、期次及正文代次，缺权限或跨期拒绝，核实不带正文', async () => {
@@ -1257,7 +1259,7 @@ test('进度按实际展示的类别卡数显示差额，真零和缺数分离',
   const ui = await loadRuntime(
     pageScript(new URL('../src/components/TaskBoxProgress.vue', import.meta.url)) +
       '\nexport {kinds,progress}',
-    { defineProps: () => props },
+    { defineProps: () => props, useBoxProgress },
   )
   assert.match(ui.progress.value, /待核实/)
   props.data = { task_count: 0 }
@@ -1278,9 +1280,10 @@ test('首页快捷区下只显示一张本人进度卡，封存时显示北京�
     source,
     /openBoxPlaza|本期广场|本期列表|全部任务盒|box-heading|TaskBoxBanner|>任务盒</,
   )
-  assert.match(source, /@click="enter\(cover.event\)"/)
+  assert.match(source, /@enter="enter\(cover.event\)"/)
   const logic = await loadRuntime(pageScript(url) + '\nexport { home, events, cover }', {
     ...box,
+    boxDate,
     displayDate,
     useBoxScope: () => ({ visible: () => true, active: () => () => true }),
     useUserStore: () => ({}),
@@ -1297,12 +1300,28 @@ test('首页快捷区下只显示一张本人进度卡，封存时显示北京�
     task_count: 6,
     card_kinds: ['去看点新的', '好好照顾自己', '给你一点好运', '学点新东西', '试一次没试过的'],
   }
+  const summer = {
+    ...winter,
+    id: 'summer',
+    name: '晚风书会 📚',
+    description: '把你最喜欢的一本书留给下一位。',
+    starts_at: '2028-06-01T17:00:00Z',
+    opens_at: '2028-06-30T16:30:00Z',
+  }
+  logic.events.value = [summer]
+  assert.equal(logic.cover.value.title, '发起晚风书会 📚')
+  assert.equal(logic.cover.value.copy, summer.description)
+  assert.equal(logic.cover.value.badge, '6.2 - 7.1')
+  logic.events.value = [{ ...summer, description: '' }]
+  assert.match(logic.cover.value.copy, /2028\.07\.01/)
   logic.events.value = [winter, opened]
   const cover = () => logic.cover.value
+  assert.equal(cover().title, '发起' + winter.name)
+  assert.equal(cover().copy, winter.description)
   assert.equal(cover().action, '去发起')
   assert.equal(cover().slots, true)
   logic.home.value = { event: winter, box: record }
-  assert.equal(cover().title, record.title)
+  assert.equal(cover().title, winter.name)
   assert.equal(cover().badge, '封存中')
   assert.equal(cover().action, '距开启 11 天')
   assert.equal(cover().copy, '已经挂上 6 张卡，写了什么要等到 2027.01.01 才能看到')

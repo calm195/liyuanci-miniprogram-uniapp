@@ -14,11 +14,11 @@ import {
   type BoxCommand,
   type BoxAction,
 } from '@/api/task-box'
-import { openBoxPlaza } from '@/utils/navigation'
+
 import TaskBoxPrivateCard from '@/components/TaskBoxPrivateCard.vue'
-import TaskBoxProgress from '@/components/TaskBoxProgress.vue'
+import TaskBoxList from './TaskBoxList.vue'
 import { cardColor, combineRows, revealed, collecting, submissionLabel } from '@/utils/task-box'
-import { displayTime } from '@/utils/time'
+
 import type { BoxReceipt, BoxDetail, BoxTask } from '@/types/task-box'
 import TaskBoxAction from '@/components/TaskBoxAction.vue'
 import TaskBoxSubmission from '@/components/TaskBoxSubmission.vue'
@@ -59,17 +59,6 @@ const hasMore = computed(
 )
 const privateEditor = ref<{ open: (record: BoxReceipt) => Promise<void> }>()
 const remaining = ref(0)
-const countdown = computed(() => {
-  const n = remaining.value
-  return n > 0
-    ? [
-        Math.floor(n / 86400) + ' 天',
-        (Math.floor(n / 3600) % 24) + ' 时',
-        (Math.floor(n / 60) % 60) + ' 分',
-        (n % 60) + ' 秒',
-      ].join(' ')
-    : '正在核实开盒状态…'
-})
 const summary = computed(() => ({
   task_count: result.value?.task_count,
   completed_count: result.value?.completed_count,
@@ -114,6 +103,7 @@ const component = getCurrentInstance()?.proxy
 let run = 0
 let timer: ReturnType<typeof globalThis.setTimeout> | undefined
 let focused = false
+const focusCards = ref(false)
 const scope = useBoxScope(refresh, clear, () => picking.value)
 function clear() {
   run++
@@ -122,6 +112,7 @@ function clear() {
   result.value = undefined
   dialog.value = undefined
   focused = false
+  focusCards.value = false
   busy.value = false
   writing.value = false
   readingError.value = ''
@@ -267,7 +258,24 @@ async function refresh() {
 }
 // 评论区位于任务盒下方，首次读取稳定之前滚动会落在尚未展开的任务列表内。
 const settled = computed(() => !busy.value && (!!result.value || !!readingError.value))
-defineExpose({ refresh, settled })
+async function scrollToCards() {
+  if (!component || !result.value) return
+  // 短列表也要为定位留出一屏，避免滚动被页尾截断。
+  focusCards.value = !opened.value
+  await nextTick()
+  uni
+    .createSelectorQuery()
+    .in(component)
+    .select('.cards-anchor')
+    .boundingClientRect()
+    .selectViewport()
+    .scrollOffset(() => {})
+    .exec(([box, viewport]) => {
+      if (box && viewport)
+        uni.pageScrollTo({ scrollTop: box.top + viewport.scrollTop - 8, duration: 180 })
+    })
+}
+defineExpose({ refresh, settled, event, summary, scrollToCards })
 watch(
   () => [props.owner, props.wishId, props.eventId, props.anonymous],
   () => {
@@ -372,55 +380,7 @@ async function retry() {
 </script>
 <template>
   <view class="task-box">
-    <view v-if="event" class="stage">
-      <view class="heading">
-        <view class="heading-copy">
-          <text class="ui-section-title">{{
-            opened ? '任务已揭晓' : collecting(event) ? '任务封存中' : '已停止收集'
-          }}</text>
-          <text class="ui-copy">{{ event.name }} · {{ displayTime(event.opens_at) }} 开盒</text>
-        </view>
-        <image
-          mode="aspectFit"
-          :src="opened ? '/static/illustrations/open-box.svg' : '/static/illustrations/box.svg'"
-        />
-      </view>
-      <TaskBoxProgress v-if="result" :data="summary" :opened="opened" />
-      <template v-if="!opened">
-        <text class="countdown" :aria-label="'开盒时间' + displayTime(event.opens_at)">{{
-          countdown
-        }}</text>
-        <text class="ui-meta">通过审核后展示卡片类别与称呼，开盒时揭晓任务内容。</text>
-        <view v-if="result?.sealed_cards?.length" class="sealed-list">
-          <view
-            v-for="(card, index) in result.sealed_cards"
-            :key="index"
-            class="sealed-card"
-            :style="{ borderLeftColor: cardColor(card.kind) }"
-          >
-            <text class="ui-copy">{{ card.kind }}</text>
-            <text class="ui-meta">{{ card.label }}</text>
-          </view>
-        </view>
-        <text v-else-if="result?.task_count && !result.sealed_cards" class="ui-meta"
-          >卡面信息待核实</text
-        >
-        <text v-if="result?.legacy_sealed_count" class="ui-meta"
-          >另有 {{ result.legacy_sealed_count }} 张按原规则封存</text
-        >
-        <button
-          v-if="hasMore"
-          class="ui-button"
-          :disabled="busy"
-          :loading="isPageActionPending('box-sealed-more')"
-          @click="runPageAction(() => load(true), 'box-sealed-more')"
-        >
-          查看更多卡片
-        </button>
-        <button v-if="owner && !anonymous" class="ui-button" @click="openBoxPlaza(event.id)">
-          去广场给别人挂一张
-        </button>
-      </template>
+    <view v-if="event" class="stage" :class="{ quiet: owner || anonymous }">
       <TaskBoxPrivateCard
         v-if="!anonymous && !owner && user.validated"
         ref="privateEditor"
@@ -482,6 +442,33 @@ async function retry() {
             </button>
           </view></template
         >
+      </template>
+    </view>
+    <view v-if="event && result" class="cards-anchor" :class="{ targeted: focusCards && !opened }">
+      <text v-if="!opened && !collecting(event)" class="ui-meta">已停止收集</text>
+      <TaskBoxList
+        :event="event"
+        :remaining="remaining"
+        :opened="opened"
+        :count="result.task_count"
+        :cards="result.sealed_cards"
+      />
+      <template v-if="!opened">
+        <text v-if="result?.task_count && !result.sealed_cards" class="ui-meta"
+          >卡面信息待核实</text
+        >
+        <text v-if="result?.legacy_sealed_count" class="ui-meta"
+          >另有 {{ result.legacy_sealed_count }} 张按原规则封存</text
+        >
+        <button
+          v-if="hasMore"
+          class="ui-button"
+          :disabled="busy"
+          :loading="isPageActionPending('box-sealed-more')"
+          @click="runPageAction(() => load(true), 'box-sealed-more')"
+        >
+          查看更多卡片
+        </button>
       </template>
     </view>
     <view v-if="pending">
@@ -655,23 +642,24 @@ async function retry() {
 .task-box {
   display: flex;
   flex-direction: column;
-  gap: 24rpx;
-  margin: 24rpx 0;
+  margin: 0;
   overflow-wrap: anywhere;
 }
-.stage,
-.box-card {
-  padding: 28rpx;
-  border-radius: 30rpx;
+.cards-anchor {
+  margin: 42rpx 0 0;
+}
+.stage:not(.quiet) {
   display: flex;
   flex-direction: column;
-  gap: 18rpx;
-  background: var(--theme-surface);
+  gap: 12rpx;
 }
-.stage {
-  background: var(--theme-mint);
+.box-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  padding: 24rpx 4rpx;
+  border-bottom: 2rpx dashed #eee6db;
 }
-.heading,
 .my-entry,
 .reply,
 .row {
@@ -679,16 +667,6 @@ async function retry() {
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-}
-.heading image {
-  flex: none;
-  width: 130rpx;
-  height: 106rpx;
-}
-.heading-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
 }
 .row {
   justify-content: flex-start;
@@ -745,27 +723,7 @@ async function retry() {
   flex: 1;
   min-width: 0;
 }
-.sealed-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12rpx;
-}
-.sealed-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8rpx;
-  padding: 18rpx 20rpx;
-  border-radius: 18rpx;
-  background: var(--theme-surface);
-  border-left: 8rpx solid;
-  overflow-wrap: anywhere;
-}
-.countdown {
-  font-weight: 650;
-  letter-spacing: 1rpx;
-  color: var(--theme-teal);
-  font-variant-numeric: tabular-nums;
+.cards-anchor.targeted {
+  min-height: calc(100vh - 8px);
 }
 </style>
