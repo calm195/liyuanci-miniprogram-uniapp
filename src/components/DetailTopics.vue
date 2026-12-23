@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { openHashtag } from '@/utils/hashtag-navigation'
 
-defineProps<{ tags: { text: string; name: string }[]; active?: boolean }>()
+defineProps<{ tags: { text: string; name: string }[]; active?: boolean; article?: boolean }>()
 </script>
 <template>
-  <view v-if="tags.length" class="detail-topics">
+  <view v-if="tags.length" class="detail-topics" :class="{ article, static: article && !active }">
     <template v-for="tag in tags" :key="tag.name">
       <button
         v-if="active"
@@ -53,5 +53,16 @@ defineProps<{ tags: { text: string; name: string }[]; active?: boolean }>()
   font-size: 24rpx;
   line-height: 1.5;
   word-break: break-all;
+}
+.article.static {
+  margin-top: 34rpx;
+  margin-bottom: 32rpx;
+}
+.article .topic-label {
+  color: var(--theme-accent, #af462f);
+  font-weight: 650;
+  font-size: 26rpx;
+  background: transparent;
+  padding: 0;
 }
 </style>

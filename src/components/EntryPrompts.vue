@@ -58,7 +58,8 @@ async function login() {
   const active = () => visible && current === generation
   loginError.value = ''
   try {
-    await user.login()
+    // 续接分享等原页面操作只复核本人会话，审核详情由需要展示的页面单独读取。
+    await user.login(false)
     if (!active()) return
     if (!user.validated) throw new Error('登录尚未确认，请重试。')
     uni.$emit?.('app:notice', { message: '登录成功', kind: 'success' })

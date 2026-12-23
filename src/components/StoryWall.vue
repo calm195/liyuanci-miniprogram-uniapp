@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { contentDrawing } from '@/utils/share-content'
+import AppIcon from '@/components/AppIcon.vue'
+import SharedByline from '@/components/SharedByline.vue'
+import SharedReadState from '@/components/SharedReadState.vue'
 import AutomaticRead from '@/components/AutomaticRead.vue'
 import { restoreHashtagOrigin } from '@/utils/hashtag-navigation'
 import { articleTopics } from '@/utils/hashtags'
@@ -11,11 +15,20 @@ import { isPublicContent } from '@/utils/story'
 import type { WishPublicContent } from '@/types/wish'
 import PublicContent from '@/components/PublicContent.vue'
 import ContentSearchBar from '@/components/ContentSearchBar.vue'
-import ShareActions from '@/components/ShareActions.vue'
+
 import type { ContentSort } from '@/types/content'
 const user = useUserStore()
-const props = defineProps<{ storyId?: string; shareRef?: string; readOnly?: boolean }>()
-const emit = defineEmits<{ shareContent: [content: WishPublicContent | null] }>()
+const props = defineProps<{
+  storyId?: string
+  shareRef?: string
+  readOnly?: boolean
+  browseOnly?: boolean
+}>()
+const emit = defineEmits<{
+  shareContent: [content: WishPublicContent | null]
+  share: []
+  more: []
+}>()
 const id = computed(() => props.storyId || '')
 const detail = computed(() => !!id.value || props.shareRef !== undefined)
 const items = ref<WishPublicContent[]>([])
@@ -24,6 +37,7 @@ const busy = ref(false)
 const error = ref('')
 const keyword = ref('')
 const sort = ref<ContentSort>('time')
+const retryable = ref(false)
 const readEpoch = ref(-1)
 const rows = computed(() => (readEpoch.value === session.getEpoch() ? items.value : []))
 let visible = false
@@ -94,8 +108,13 @@ async function load(more = false) {
     cursor.value = page.next_cursor
     if (next) usedCursors.add(next)
     readEpoch.value = epoch
-  } catch {
+  } catch (failure) {
     if (!active()) return
+    retryable.value =
+      !!failure &&
+      typeof failure === 'object' &&
+      'statusCode' in failure &&
+      ![401, 403, 404, 410].includes(Number(failure.statusCode))
     clear()
     error.value = detail.value ? '故事不存在或当前不可公开查看。' : '还愿墙暂不可读取。'
   } finally {
@@ -134,8 +153,8 @@ watch(identity, () => {
   if (visible) void load()
 })
 watch(
-  () => (detail.value && !busy.value ? (rows.value[0] ?? null) : null),
-  (content) => emit('shareContent', content),
+  [() => (detail.value && !busy.value ? (rows.value[0] ?? null) : null), error],
+  ([content]) => emit('shareContent', content),
   { flush: 'sync' },
 )
 async function show() {
@@ -163,8 +182,26 @@ defineExpose({ refresh: load, show, hide: leave })
       :disabled="busy"
       @search="search"
     />
-    <text v-if="busy && !rows.length" class="wall-state">正在加载故事…</text>
-    <view v-for="content in rows" :key="content.id" class="story-card">
+    <SharedReadState
+      v-if="readOnly && !rows.length"
+      kind="story"
+      :busy="busy"
+      :retryable="!!error && retryable"
+      @retry="load()"
+    />
+    <text v-else-if="busy && !rows.length" class="wall-state">正在加载故事…</text>
+    <view v-for="content in rows" :key="content.id" class="story-card" :class="{ landing: detail }">
+      <SharedByline
+        v-if="detail"
+        label="还愿故事"
+        :profile-id="
+          !readOnly && content.author?.profile_available !== false ? content.author?.id : undefined
+        "
+        :author="content.author?.nickname"
+        :avatar="content.author?.avatar_url"
+        :unverified="content.author_unverified"
+        :date="content.published_at || content.first_published_at"
+      />
       <navigator
         v-if="!detail && !readOnly && content.title"
         class="story-title"
@@ -187,18 +224,22 @@ defineExpose({ refresh: load, show, hide: leave })
         :read-only="readOnly"
         :range="items.length"
       >
+        <template #summary>
+          <view v-if="detail">
+            <view class="summary">{{
+              contentDrawing('story', content, false).meta?.join(' · ')
+            }}</view>
+            <view class="summary">{{ contentDrawing('story', content, false).time }}</view>
+            <view v-if="!busy && !browseOnly" class="story-tools">
+              <button class="story-link story-more" @click="emit('more')">更多操作</button>
+              <button class="story-link story-share" @click="emit('share')">
+                <AppIcon name="send" :size="32" />分享故事
+              </button>
+            </view>
+            <view v-else-if="browseOnly" class="summary">点击微信的「前往小程序」继续操作。</view>
+          </view>
+        </template>
         <template #actions>
-          <ShareActions
-            v-if="
-              detail &&
-              !readOnly &&
-              !busy &&
-              user.validated &&
-              user.user?.verification === 'verified'
-            "
-            kind="story"
-            :content="content"
-          />
           <button
             v-if="!detail"
             class="story-link"
@@ -210,7 +251,7 @@ defineExpose({ refresh: load, show, hide: leave })
         </template>
       </PublicContent>
     </view>
-    <view v-if="!busy && !error && !rows.length" class="wall-state">
+    <view v-if="!readOnly && !busy && !error && !rows.length" class="wall-state">
       <text>{{ keyword ? '暂时没有符合条件的还愿故事' : '还没有公开的还愿故事' }}</text>
     </view>
     <button
@@ -222,8 +263,8 @@ defineExpose({ refresh: load, show, hide: leave })
     >
       加载下一页
     </button>
-    <text v-if="readOnly && error" class="wall-state">分享的故事暂不可查看。</text>
-    <AppNotice :message="error" kind="error" />
+
+    <AppNotice v-if="!readOnly || rows.length" :message="error" kind="error" />
   </view>
   <AutomaticRead :enabled="!!error" :busy="busy" @read="load()" />
 </template>
@@ -270,5 +311,39 @@ defineExpose({ refresh: load, show, hide: leave })
   color: var(--theme-teal);
   background: var(--theme-surface);
   border: 1px solid var(--theme-line);
+}
+.landing {
+  padding: 30rpx;
+}
+.landing .story-title {
+  font-size: 42rpx;
+  font-weight: 750;
+  line-height: 1.45;
+  margin-bottom: 18rpx;
+}
+.story-tools {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 13rpx;
+}
+.story-tools .story-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  margin: 0;
+  padding: 0;
+  min-height: 44px;
+}
+.story-tools .story-share {
+  min-width: 144rpx;
+}
+.story-tools .story-link::after {
+  border: 0;
+}
+.summary:not(:empty) {
+  line-height: 1.55;
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  color: var(--theme-muted);
 }
 </style>

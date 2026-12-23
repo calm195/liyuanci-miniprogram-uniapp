@@ -14,6 +14,7 @@ defineProps<{
   responsivePadding?: boolean
   learning?: boolean
   boxLayout?: boolean
+  shareLanding?: boolean
 }>()
 const emit = defineEmits<{ loginCancel: []; tabReselect: [] }>()
 const theme = useThemeStore()
@@ -38,6 +39,7 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
     :class="{
       'has-tabs': tab,
       'box-layout': boxLayout,
+      'share-landing': shareLanding,
       'box-dark': boxLayout && theme.mode === 'dark',
       'responsive-padding': responsivePadding,
       'profile-surface': tab === 'mine',
@@ -187,5 +189,8 @@ if (capsule?.height && capsule.top >= statusBarHeight) {
   --pond-ink: var(--theme-ink);
   --pond-canvas: var(--theme-canvas);
   --pond-divider: var(--theme-line);
+}
+.page.responsive-padding.share-landing {
+  padding: 14rpx 30rpx calc(48rpx + env(safe-area-inset-bottom));
 }
 </style>

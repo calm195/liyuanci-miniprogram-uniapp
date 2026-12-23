@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { shareDate } from '@/utils/share-content'
+import SharedByline from '@/components/SharedByline.vue'
+import SharedReadState from '@/components/SharedReadState.vue'
 import AutomaticRead from '@/components/AutomaticRead.vue'
 import TaskBoxArticle from '@/components/TaskBoxArticle.vue'
 import type { BoxEvent, BoxProgress } from '@/types/task-box'
@@ -13,7 +16,6 @@ import WishActionPanel from '@/components/WishActionPanel.vue'
 import ShareActions from '@/components/ShareActions.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPage from '@/components/AppPage.vue'
-import SharedContentNavigation from '@/components/SharedContentNavigation.vue'
 import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import IdentityTags from '@/components/IdentityTags.vue'
 import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
@@ -294,6 +296,7 @@ function toggleContentVisibility() {
 }
 const {
   target: shareTarget,
+  cover: shareImage,
   friendShare,
   timelineShare,
 } = useContentShare('wish', () => {
@@ -449,7 +452,18 @@ function saveSharedViewer(scoped: WishResult, owner: string, epoch: number) {
     application_requires_owner_verification: scoped.application_requires_owner_verification,
   }
 }
-async function load(countRefresh = false) {
+function accessRevoked(failure: unknown) {
+  return failure instanceof RequestError && [401, 403, 404, 410].includes(failure.statusCode)
+}
+function failRead(targetId: string, failure: unknown) {
+  clearProjection()
+  shareOpen.value = false
+  const revoked = accessRevoked(failure)
+  if (revoked) discardComments(targetId)
+  unavailable.value = revoked || !(failure instanceof RequestError)
+  error.value = unavailable.value ? '内容暂时不可见。' : '详情读取失败。'
+}
+async function load(countRefresh = false, recheckPublic = false) {
   const current = ++generation
   const epoch = session.getEpoch()
   const isCurrent = () => visible && current === generation && epoch === session.getEpoch()
@@ -482,18 +496,28 @@ async function load(countRefresh = false) {
               : getWish(targetId, false, true))
     if (!isCurrent()) return
     if (result?.id !== targetId) throw new Error('心愿不存在或当前不可查看。')
-    let projection =
+    const published =
       result.current_state === 'published' && !result.privacy_review_required && !result.hidden
-        ? result.public
-        : undefined
-    if (
+    let projection = published ? result.public : undefined
+    // 分享复核失效后，原生卡片也只允许使用刚刚复核过的公开内容。
+    if (recheckPublic && !sharedEntry.value && !config.useMock) {
+      const fresh = await getPublicWish(targetId)
+      if (!isCurrent()) return
+      if (
+        fresh?.id !== targetId ||
+        fresh.current_state !== 'published' ||
+        fresh.hidden ||
+        fresh.privacy_review_required ||
+        !fresh.public
+      )
+        throw new Error('分享内容不可用')
+      projection = published && (result.public || result.own_content) ? fresh.public : undefined
+    } else if (
       !config.useMock &&
       !projection &&
       !sharedEntry.value &&
       result.own_content &&
-      !result.hidden &&
-      result.current_state === 'published' &&
-      !result.privacy_review_required
+      published
     ) {
       // 作者会话拿到的原稿仅供管理。公开详情与原生分享使用审核通过的文本。
       projection = (await getPublicWish(targetId).catch(() => null))?.public
@@ -513,8 +537,7 @@ async function load(countRefresh = false) {
       sharedEntry.value && !browseOnly.value && owner && user.validated
         ? await getWish(targetId, false, true).catch((failure: unknown) => {
             // 第二次读取若已明确撤权或下架，第一次读到的公开正文也必须收起。
-            if (failure instanceof RequestError && [401, 403, 404].includes(failure.statusCode))
-              throw failure
+            if (accessRevoked(failure)) throw failure
             return null
           })
         : null
@@ -547,13 +570,7 @@ async function load(countRefresh = false) {
     return true
   } catch (failure) {
     if (!isCurrent()) return
-    clearProjection()
-    shareOpen.value = false
-    const status = failure instanceof RequestError ? failure.statusCode : 0
-    if ([401, 403, 404, 410].includes(status)) discardComments(targetId)
-    unavailable.value =
-      status === 401 || status === 403 || status === 404 || !(failure instanceof RequestError)
-    error.value = unavailable.value ? '内容暂时不可见。' : '详情读取失败。'
+    failRead(targetId, failure)
   } finally {
     if (visible && current === generation) busy.value = false
   }
@@ -589,7 +606,15 @@ async function openSharedAction(action: SharedAction) {
     return
   }
   const current = generation
-  const active = () => visible && current === generation && currentWish.value?.id === target
+  const startEpoch = session.getEpoch()
+  const startOwner = user.user?.id
+  const startVersion = publicContent.value?.content_version
+  const active = () =>
+    visible &&
+    current === generation &&
+    currentWish.value?.id === target &&
+    (action !== 'share' ||
+      (startEpoch === session.getEpoch() && (!startOwner || startOwner === user.user?.id)))
   async function openGate() {
     const owner = user.user?.id
     const epoch = session.getEpoch()
@@ -619,13 +644,26 @@ async function openSharedAction(action: SharedAction) {
     if (!active()) return
     if (!session.getToken()) {
       requestLogin(async () => {
-        await load()
-        if (visible && currentWish.value?.id === target) await openSharedAction(action)
+        const owner = user.user?.id
+        const epoch = session.getEpoch()
+        if (
+          !(await load()) ||
+          !visible ||
+          currentWish.value?.id !== target ||
+          epoch !== session.getEpoch() ||
+          owner !== user.user?.id
+        )
+          return
+        if (action === 'share' && startVersion !== publicContent.value?.content_version) {
+          actionError.value = '该心愿状态已变化，请重新核对。'
+          return
+        }
+        await openSharedAction(action)
       })
       return
     }
     if (!user.validated || !user.user) throw new Error('资格读取失败')
-    if (user.user.verification !== 'verified') {
+    if (action !== 'share' && user.user.verification !== 'verified') {
       await openGate()
       return
     }
@@ -637,16 +675,33 @@ async function openSharedAction(action: SharedAction) {
         shareOpen.value = false
         return
       }
-      const latest = await getPublicWish(target)
+      if (account.penalty_notice) {
+        actionError.value = '当前账号暂时无法分享这条内容。'
+        return
+      }
+      let latest: WishResult
+      try {
+        latest = await getPublicWish(target)
+      } catch (failure) {
+        if (!accessRevoked(failure)) throw failure
+        // 公开读取已明确撤权，不能再用作者或参与者的会话投影恢复旧卡片。
+        if (active()) failRead(target, failure)
+        return
+      }
       if (!active() || epoch !== session.getEpoch() || account.id !== user.user?.id) return
       if (
         latest?.id !== target ||
         latest.current_state !== 'published' ||
         latest.privacy_review_required ||
-        latest.public?.content_version !== publicContent.value?.content_version ||
+        latest.hidden ||
+        latest.public?.id !== target ||
+        !isPublicContent(latest.public) ||
+        latest.public.content_version !== publicContent.value?.content_version ||
+        latest.public.task_box_phase !== publicContent.value?.task_box_phase ||
+        latest.public.task_box_opens_at !== publicContent.value?.task_box_opens_at ||
         !shareTarget.value
       ) {
-        await load()
+        await load(true, true)
         if (visible) actionError.value = '该心愿状态已变化，请重新核对。'
         return
       }
@@ -887,6 +942,13 @@ function leave() {
   error.value = ''
 }
 watch(
+  () => user.user?.penalty_notice,
+  (penalty) => {
+    if (penalty) shareOpen.value = false
+  },
+  { flush: 'sync' },
+)
+watch(
   [() => user.user?.id, () => session.getEpoch()],
   () => {
     menuOpen.value = false
@@ -991,25 +1053,31 @@ onPullDownRefresh(async () => {
 
 <template>
   <AppPage
+    :share-landing="sharedEntry"
     :box-layout="isBox && publicAvailable"
     responsive-padding
     hide-entry-guide
     :hide-entry-prompts="browseOnly"
   >
-    <SharedContentNavigation v-if="sharedEntry && !browseOnly" kind="wish" />
     <view class="wish-experience">
-      <text v-if="browseOnly" class="content-text notice"
-        >点击微信的「前往小程序」后可登录、认证和操作。</text
-      >
+      <text v-if="browseOnly" class="content-text notice">点击微信的「前往小程序」继续浏览。</text>
       <text v-if="config.useMock" class="content-text notice">合成演示 · 详情只读，不发送 API</text>
 
-      <text v-if="busy" class="content-text">加载中…</text>
+      <SharedReadState
+        v-if="sharedEntry && !currentWish && (busy || unavailable || error) && !pendingAction"
+        :busy="busy"
+        :retryable="!unavailable"
+        kind="wish"
+        @retry="load()"
+      />
+      <text v-else-if="busy" class="content-text">加载中…</text>
       <template
         v-if="currentWish && taskBoxId && publicAvailable && publicContent && !config.useMock"
       >
         <TaskBoxArticle
           :key="currentWish.id"
           :post="publicContent"
+          :landing="sharedEntry"
           :event="taskPanel?.event?.id === taskBoxId ? taskPanel.event : undefined"
           :summary="taskPanel?.event?.id === taskBoxId ? taskPanel.summary : undefined"
           :owner="isOwner"
@@ -1027,10 +1095,25 @@ onPullDownRefresh(async () => {
           @cards="taskPanel?.scrollToCards()"
         />
       </template>
-      <view v-else-if="currentWish" class="card wish-article">
+      <view
+        v-else-if="currentWish"
+        class="card wish-article"
+        :class="{
+          landing: sharedEntry,
+          'linked-topics': sharedEntry && linkTags && article.tags.length,
+        }"
+      >
         <text v-if="currentWish.privacy_review_required" class="content-text">内容暂不可查看</text>
         <template v-else-if="content">
-          <view class="article-heading">
+          <SharedByline
+            v-if="sharedEntry && !isOwner && publicContent"
+            label="校园心愿"
+            :avatar="publicContent.author?.avatar_url"
+            :date="publicContent.published_at || publicContent.first_published_at"
+            :author="publicContent.author?.nickname"
+            :unverified="currentWish.author_unverified || publicContent.author_unverified"
+          />
+          <view v-else class="article-heading">
             <navigator
               v-if="publicContent?.author?.id && publicContent.author.profile_available !== false"
               class="wish-author"
@@ -1086,7 +1169,11 @@ onPullDownRefresh(async () => {
           <view v-if="article.body" class="content-text whitespace-pre-wrap break-words">{{
             article.body
           }}</view>
-          <DetailTopics :tags="article.tags" :active="linkTags" />
+          <DetailTopics
+            :tags="article.tags"
+            :active="linkTags"
+            :article="sharedEntry && linkTags"
+          />
           <WishImages
             v-if="detailImages.length"
             :images="detailImages"
@@ -1098,7 +1185,10 @@ onPullDownRefresh(async () => {
             }}</text>
           </view>
           <text
-            v-if="publicContent?.first_published_at || publicContent?.published_at"
+            v-if="
+              (!sharedEntry || isOwner) &&
+              (publicContent?.first_published_at || publicContent?.published_at)
+            "
             class="content-text detail-time"
             >发布
             {{
@@ -1107,9 +1197,11 @@ onPullDownRefresh(async () => {
           >
 
           <text v-if="publicNotice" class="content-text">{{ publicNotice }}</text>
-          <text v-if="!isBox && currentWish.expires_at" class="content-text detail-time"
-            >截止时间 {{ displayTime(currentWish.expires_at) }}</text
-          >
+          <text v-if="!isBox && currentWish.expires_at" class="content-text detail-time">{{
+            sharedEntry
+              ? shareDate(currentWish.expires_at) + ' 截止'
+              : '截止时间 ' + displayTime(currentWish.expires_at)
+          }}</text>
           <view
             v-if="
               supportState ||
@@ -1120,6 +1212,7 @@ onPullDownRefresh(async () => {
             class="detail-statistics"
           >
             <ContentStats
+              :spread="sharedEntry"
               :comments="stats.comments"
               :applications="stats.applications"
               :views="stats.views"
@@ -1140,6 +1233,16 @@ onPullDownRefresh(async () => {
             v-if="sharedActions || applicationInProgress || showOwnerApplications"
             class="article-actions"
           >
+            <view v-if="sharedEntry && publicActionsAvailable" class="paired-favorite">
+              <FavoriteButton
+                paired
+                kind="wish"
+                :target-id="currentWish.id"
+                :favorited="favorited"
+                :browse-only="browseOnly"
+                :refresh-target="refreshInteractionTarget"
+              />
+            </view>
             <button
               v-if="applicationInProgress"
               class="primary-button"
@@ -1179,11 +1282,16 @@ onPullDownRefresh(async () => {
                 :disabled="busy || openingAction"
                 @click="toggleMoreActions"
               >
-                <AppIcon name="more" :size="32" /><text>更多操作</text>
+                <AppIcon v-if="!sharedEntry" name="more" :size="32" /><text>更多操作</text>
               </button>
             </view>
             <template v-if="publicActionsAvailable">
-              <view class="article-tool">
+              <view
+                v-if="
+                  !sharedEntry || !(sharedActions || applicationInProgress || showOwnerApplications)
+                "
+                class="article-tool"
+              >
                 <FavoriteButton
                   compact
                   kind="wish"
@@ -1193,7 +1301,7 @@ onPullDownRefresh(async () => {
                   :refresh-target="refreshInteractionTarget"
                 />
               </view>
-              <view class="article-tool">
+              <view class="article-tool share-tool">
                 <button
                   class="text-action share-action"
                   :aria-expanded="shareOpen"
@@ -1214,7 +1322,7 @@ onPullDownRefresh(async () => {
           :aria-expanded="menuOpen"
           @click="toggleMoreActions"
         >
-          <AppIcon name="more" :size="32" /><text>更多操作</text>
+          <AppIcon v-if="!sharedEntry" name="more" :size="32" /><text>更多操作</text>
         </button>
         <template v-if="!currentWish.privacy_review_required && currentWish.own_content">
           <text v-if="currentWish.review_result?.decision === 'rejected'" class="ui-copy"
@@ -1222,15 +1330,22 @@ onPullDownRefresh(async () => {
           >
         </template>
       </view>
+      <ShareActions
+        v-if="shareTarget"
+        kind="wish"
+        :content="shareTarget"
+        :open="shareOpen"
+        @close="closeActions"
+        @invalid="load(true, true)"
+        @cover="shareImage = $event"
+      />
       <WishActionPanel
-        v-if="(shareOpen && shareTarget) || (menuOpen && showMore)"
+        v-if="menuOpen && showMore"
         :sheet="isBox && publicAvailable"
-        :sharing="shareOpen && shareTarget ? shareTarget : undefined"
         :busy="writing || openingAction"
         @close="closeActions"
       >
         <template v-if="currentWish && content">
-          <ShareActions v-if="shareOpen && shareTarget" kind="wish" :content="shareTarget" />
           <view v-if="menuOpen && moderationAvailable" class="detail-menu">
             <button
               class="content-action"
@@ -1392,8 +1507,14 @@ onPullDownRefresh(async () => {
       </view>
       <AppNotice :message="notice" kind="info" />
       <AppNotice :message="actionError" kind="error" />
-      <text v-if="unavailable && !pendingAction" class="content-text notice">内容暂时不可见。</text>
-      <AppNotice v-else :message="error" :kind="pendingAction ? 'uncertain' : 'error'" />
+      <text v-if="!sharedEntry && unavailable && !pendingAction" class="content-text notice"
+        >内容暂时不可见。</text
+      >
+      <AppNotice
+        v-else-if="!sharedEntry || currentWish || pendingAction"
+        :message="error"
+        :kind="pendingAction ? 'uncertain' : 'error'"
+      />
       <button
         v-if="pendingAction"
         :disabled="writing || busy"
@@ -1509,6 +1630,13 @@ onPullDownRefresh(async () => {
   font-size: 24rpx;
   margin-top: 24rpx;
 }
+/* 话题按钮已包含 44px 点击区，避免与上下段落重复留白。 */
+.linked-topics .whitespace-pre-wrap {
+  margin-bottom: 0;
+}
+.linked-topics .article-meta {
+  margin-top: 0;
+}
 .article-meta + .detail-time {
   margin-top: 20rpx;
 }
@@ -1613,5 +1741,70 @@ onPullDownRefresh(async () => {
 .detail-actions button {
   margin: 0;
   flex: 1;
+}
+.wish-experience .landing {
+  padding: 30rpx;
+}
+.landing .wish-detail-title {
+  font-size: 42rpx;
+  line-height: 1.45;
+  margin: 24rpx 0;
+  font-weight: 750;
+}
+.landing .article-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  margin-top: 10rpx;
+}
+.landing .article-actions .primary-button,
+.paired-favorite {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+.landing .article-actions .primary-button {
+  background: #bd4c34;
+  color: #fff;
+  font-weight: 650;
+}
+.landing .article-tools {
+  margin-top: 13rpx;
+  padding: 0;
+  border: 0;
+  justify-content: space-between;
+}
+.landing .article-tool {
+  flex: 0 1 auto;
+}
+.share-tool {
+  margin-left: auto;
+}
+.landing .text-action text {
+  margin: 0;
+}
+.landing .text-action.share-action {
+  min-width: 144rpx;
+}
+.landing .text-action {
+  background: transparent;
+  color: var(--theme-teal);
+  font-weight: 600;
+  font-size: 26rpx;
+  padding: 0;
+}
+.landing .detail-statistics {
+  display: block;
+  margin-top: 23rpx;
+  padding-top: 0;
+}
+.landing .article-actions .primary-button,
+.paired-favorite {
+  flex-basis: 0;
+  box-sizing: border-box;
+  width: 0;
+}
+.landing .article-actions .primary-button {
+  padding: 0;
 }
 </style>

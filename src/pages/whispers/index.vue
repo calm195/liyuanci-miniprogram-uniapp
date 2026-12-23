@@ -12,7 +12,7 @@ import { useWhisperFeed } from '@/composables/use-whisper-feed'
 import { useLogin } from '@/composables/use-login'
 import { useUserStore } from '@/stores/user'
 import { config } from '@/config'
-import { brandFriendShare, nativeShareQuery, shareCover } from '@/utils/share'
+import { brandFriendShare, nativeShareQuery } from '@/utils/share'
 const user = useUserStore()
 const { requestLogin } = useLogin()
 const {
@@ -48,13 +48,14 @@ onShareAppMessage((event) => {
   const id = event.target?.dataset?.postId as unknown
   if (
     event.from !== 'button' ||
+    user.user?.penalty_notice ||
     typeof id !== 'string' ||
     !items.value.some((item) => item.id === id)
   )
     return brandFriendShare()
   return {
     title: '鲤愿池 · 一条悄悄话',
-    imageUrl: shareCover,
+    imageUrl: brandFriendShare().imageUrl,
     path: `/pages/whispers/detail?${nativeShareQuery(id)}`,
   }
 })

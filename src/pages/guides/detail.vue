@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SharedByline from '@/components/SharedByline.vue'
+import SharedReadState from '@/components/SharedReadState.vue'
 import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppNotice from '@/components/AppNotice.vue'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -11,12 +13,13 @@ import {
   onShow,
   onUnload,
 } from '@dcloudio/uni-app'
+import GuideShare from '@/components/GuideShare.vue'
+import { shareReference } from '@/utils/share'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPage from '@/components/AppPage.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import GuideComments from '@/components/GuideComments.vue'
 import GuideBody from '@/components/GuideBody.vue'
-import SharedContentNavigation from '@/components/SharedContentNavigation.vue'
 import UnverifiedBadge from '@/components/UnverifiedBadge.vue'
 import { getGuide, guideCategoryLabel, setGuideLike, type GuideDetail } from '@/api/guides'
 import { interactionKey } from '@/api/interactions'
@@ -29,7 +32,7 @@ import { guideImageUrl } from '@/utils/guide-images'
 import { session } from '@/utils/session'
 import { RequestError } from '@/utils/request'
 import { pendingOperationMessage } from '@/utils/operation-feedback'
-import { brandFriendShare, brandTimelineShare, nativeShareQuery, shareCover } from '@/utils/share'
+import { brandFriendShare, brandTimelineShare, nativeShareQuery } from '@/utils/share'
 import {
   isShareBrowseOnly,
   prepareSharedContentBackStack,
@@ -44,6 +47,8 @@ const busy = ref(false)
 const retryable = ref(false)
 const visible = ref(false)
 const sharedEntry = ref(false)
+const moreActions = ref(false)
+const sharing = ref(false)
 const browseOnly = ref(false)
 const error = ref('')
 const liking = ref(false)
@@ -61,7 +66,13 @@ let visibilityGeneration = 0
 const shareTarget = computed(() => {
   const item = entry.value
   // 只用公开接口已返回的攻略，加载和资格失效时回到品牌分享。
-  return visible.value && !browseOnly.value && !busy.value && item?.id === id.value ? item : null
+  return visible.value &&
+    !browseOnly.value &&
+    !busy.value &&
+    !user.user?.penalty_notice &&
+    item?.id === id.value
+    ? item
+    : null
 })
 
 onShareAppMessage(() => {
@@ -69,7 +80,7 @@ onShareAppMessage(() => {
   return item
     ? {
         title: item.title,
-        imageUrl: publicCover(item) || shareCover,
+        imageUrl: publicCover(item) || brandFriendShare().imageUrl,
         path: sharedContentPath('guide', item.id),
       }
     : brandFriendShare()
@@ -79,7 +90,7 @@ onShareTimeline(() => {
   return item
     ? {
         title: item.title,
-        imageUrl: publicCover(item) || shareCover,
+        imageUrl: publicCover(item) || brandFriendShare().imageUrl,
         query: nativeShareQuery(item.id),
       }
     : brandTimelineShare()
@@ -88,6 +99,7 @@ onShareTimeline(() => {
 function publicCover(item: GuideDetail) {
   return (
     item.cover &&
+    !missing.value.includes(item.cover.id) &&
     guideImageUrl(item.cover, 'thumbnail', { kind: 'public', guideId: item.id }, [item.cover.id])
   )
 }
@@ -249,6 +261,13 @@ function scrollToComments() {
 }
 
 watch(
+  shareTarget,
+  (current) => {
+    if (!current) sharing.value = false
+  },
+  { flush: 'sync' },
+)
+watch(
   () => session.getEpoch(),
   () => {
     entry.value = undefined
@@ -261,8 +280,13 @@ watch(
   { flush: 'sync' },
 )
 onLoad((query) => {
-  id.value = typeof query?.id === 'string' ? query.id : ''
-  sharedEntry.value = query?.shared === '1'
+  id.value =
+    query?.scene !== undefined
+      ? (shareReference(query) ?? '')
+      : typeof query?.id === 'string'
+        ? query.id
+        : ''
+  sharedEntry.value = query?.scene !== undefined || query?.shared === '1'
   browseOnly.value = isShareBrowseOnly()
   if (!id.value) error.value = '攻略链接不完整。'
 })
@@ -280,6 +304,8 @@ onShow(async () => {
   void load(true)
 })
 function leave() {
+  moreActions.value = false
+  sharing.value = false
   visible.value = false
   visibilityGeneration++
   generation++
@@ -300,12 +326,23 @@ onPullDownRefresh(async () => {
 </script>
 
 <template>
-  <AppPage responsive-padding :hide-entry-prompts="browseOnly" :hide-entry-guide="sharedEntry">
-    <SharedContentNavigation v-if="sharedEntry && !browseOnly" kind="guide" />
-    <view v-if="entry" class="ui-section detail-panel">
-      <text class="category-pill">{{ guideCategoryLabel(entry.category) }}</text>
+  <AppPage
+    :share-landing="sharedEntry"
+    responsive-padding
+    :hide-entry-prompts="browseOnly"
+    :hide-entry-guide="sharedEntry"
+  >
+    <view v-if="entry" class="ui-section detail-panel" :class="{ landing: sharedEntry }">
+      <view v-if="sharedEntry" class="shared-author"
+        ><SharedByline
+          :author="entry.author?.label"
+          :date="entry.first_published_at"
+          :unverified="entry.author_unverified"
+          label="校园攻略"
+      /></view>
+      <text v-else class="category-pill">{{ guideCategoryLabel(entry.category) }}</text>
       <text class="ui-section-title detail-title">{{ entry.title }}</text>
-      <view class="detail-author">
+      <view v-if="!sharedEntry" class="detail-author">
         <text class="ui-meta">{{ entry.author?.label || '同学' }}</text>
         <UnverifiedBadge v-if="entry.author_unverified" />
       </view>
@@ -322,6 +359,7 @@ onPullDownRefresh(async () => {
           @invalidated="readAfterImageFailure"
         />
       </view>
+      <text v-if="sharedEntry" class="ui-meta">{{ guideCategoryLabel(entry.category) }}</text>
       <view v-if="!browseOnly" class="post-interactions guide-interactions">
         <button
           class="post-action"
@@ -340,19 +378,27 @@ onPullDownRefresh(async () => {
         <button class="post-action" @click="scrollToComments">
           <AppIcon name="chat" :size="28" /><text>评论 {{ entry.comment_count }}</text>
         </button>
-        <view class="post-tools">
-          <FavoriteButton
-            ref="favorite"
-            kind="guide"
-            :target-id="entry.id"
-            :favorited="entry.favorited"
-            :count="entry.favorite_count"
-            compact
-            defer-login
-            @guest="favoriteAfterLogin"
-            @change="load()"
-          />
-          <button class="post-action post-share" open-type="share" :disabled="!shareTarget">
+        <view class="post-tools detail-tools">
+          <button
+            class="post-action more-actions"
+            :aria-expanded="moreActions"
+            @click="moreActions = !moreActions"
+          >
+            更多操作
+          </button>
+          <view v-show="moreActions" class="extra-actions">
+            <FavoriteButton
+              ref="favorite"
+              kind="guide"
+              :target-id="entry.id"
+              :favorited="entry.favorited"
+              :count="entry.favorite_count"
+              compact
+              defer-login
+              @guest="favoriteAfterLogin"
+              @change="load()"
+          /></view>
+          <button class="post-action post-share" :disabled="!shareTarget" @click="sharing = true">
             <AppIcon name="send" :size="32" /><text>分享</text>
           </button>
         </view>
@@ -360,6 +406,14 @@ onPullDownRefresh(async () => {
       <text v-if="browseOnly" class="ui-copy">点击微信的「前往小程序」继续操作。</text>
       <AppNotice :message="likeFeedback" :kind="pendingLike ? 'uncertain' : 'error'" />
     </view>
+    <GuideShare
+      v-if="shareTarget && sharing"
+      :entry="shareTarget"
+      :skip-cover="!!shareTarget.cover && missing.includes(shareTarget.cover.id)"
+      @close="sharing = false"
+      @invalid="load(true)"
+      @missing="readAfterImageFailure($event, 404)"
+    />
     <view v-if="entry && !browseOnly" id="guide-comments">
       <GuideComments
         ref="comments"
@@ -372,8 +426,15 @@ onPullDownRefresh(async () => {
         @login-compose="commentAfterLogin"
       />
     </view>
-    <text v-if="busy && !entry" class="ui-state">正在读取攻略…</text>
-    <AppNotice :message="error" kind="error" />
+    <SharedReadState
+      v-if="sharedEntry && !entry && (busy || error)"
+      kind="guide"
+      :busy="busy"
+      :retryable="retryable"
+      @retry="load(true)"
+    />
+    <text v-else-if="busy && !entry" class="ui-state">正在读取攻略…</text>
+    <AppNotice v-if="!sharedEntry || entry" :message="error" kind="error" />
     <AutomaticRead
       scope="guides/detail"
       :enabled="!!(error && id && retryable)"
@@ -434,5 +495,23 @@ onPullDownRefresh(async () => {
   height: 136rpx;
   border-radius: 12rpx;
   background: var(--theme-mint);
+}
+.detail-panel.landing {
+  margin: 0;
+  padding: 30rpx;
+  border-radius: 32rpx;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--theme-line);
+  background: var(--theme-surface);
+}
+.landing .detail-title {
+  font-size: 42rpx;
+  line-height: 1.45;
+  font-weight: 750;
+}
+.shared-author {
+  width: 100%;
+  margin-bottom: -14rpx;
 }
 </style>

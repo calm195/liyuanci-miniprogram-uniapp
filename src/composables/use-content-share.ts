@@ -1,4 +1,5 @@
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { session } from '@/utils/session'
 import { config } from '@/config'
 import { useUserStore } from '@/stores/user'
 import type { ShareKind } from '@/types/story'
@@ -7,7 +8,6 @@ import {
   brandFriendShare,
   brandTimelineShare,
   nativeShareQuery,
-  shareCover,
   sharePage,
   shareTitle,
 } from '@/utils/share'
@@ -15,16 +15,30 @@ import {
 export function useContentShare(kind: ShareKind, content: () => WishPublicContent | null) {
   const user = useUserStore()
   function currentTarget() {
-    return !config.useMock && user.validated && user.user?.verification === 'verified'
+    session.getEpoch()
+    return !config.useMock &&
+      user.validated &&
+      user.user?.id &&
+      !user.user.penalty_notice &&
+      session.getToken()
       ? content()
       : null
   }
+  const cover = ref('')
+  const target = computed(currentTarget)
+  watch(
+    [target, () => session.getEpoch(), () => user.user?.id],
+    () => {
+      cover.value = ''
+    },
+    { flush: 'sync' },
+  )
   function friendShare() {
     const item = currentTarget()
     return item
       ? {
           title: shareTitle(kind, item),
-          imageUrl: shareCover,
+          imageUrl: cover.value || brandFriendShare().imageUrl,
           path: `${sharePage(kind)}?${nativeShareQuery(item.id)}`,
         }
       : brandFriendShare()
@@ -32,8 +46,12 @@ export function useContentShare(kind: ShareKind, content: () => WishPublicConten
   function timelineShare() {
     const item = currentTarget()
     return item
-      ? { title: shareTitle(kind, item), imageUrl: shareCover, query: nativeShareQuery(item.id) }
+      ? {
+          title: shareTitle(kind, item),
+          imageUrl: cover.value || brandFriendShare().imageUrl,
+          query: nativeShareQuery(item.id),
+        }
       : brandTimelineShare()
   }
-  return { target: computed(currentTarget), friendShare, timelineShare }
+  return { target, cover, friendShare, timelineShare }
 }

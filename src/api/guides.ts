@@ -18,6 +18,7 @@ export type GuideImage = {
   status?: 'scanning' | 'ready' | 'approved' | 'rejected' | 'failed'
 }
 export type GuideCard = {
+  first_published_at?: string
   id: string
   public_revision: string | number
   title: string

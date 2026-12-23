@@ -1,3 +1,4 @@
+import { shareGlyphs } from './share-characters.ts'
 type Segmenter = new (
   locale: string,
   options: { granularity: 'grapheme' },
@@ -5,7 +6,7 @@ type Segmenter = new (
   segment: (value: string) => Iterable<{ segment: string }>
 }
 
-function glyphs(value: string): string[] {
+export function glyphs(value: string): string[] {
   const segmenter =
     typeof Intl === 'undefined' ? undefined : (Intl as { Segmenter?: Segmenter }).Segmenter
   if (segmenter)
@@ -14,11 +15,7 @@ function glyphs(value: string): string[] {
       (item) => item.segment,
     )
   // 旧基础库无 Segmenter 时，仍把组合标记、区域旗帜及连接表情留在同一组。
-  return (
-    value.match(
-      /\p{Regional_Indicator}{1,2}|[^\u200d][\p{M}\p{Emoji_Modifier}]*(?:\u200d[^\u200d][\p{M}\p{Emoji_Modifier}]*)*|\u200d/gu,
-    ) ?? []
-  )
+  return value.match(shareGlyphs) ?? []
 }
 
 export function whisperExcerpt(body: string): string {

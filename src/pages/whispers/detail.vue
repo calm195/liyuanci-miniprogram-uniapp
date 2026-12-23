@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SharedByline from '@/components/SharedByline.vue'
+import SharedReadState from '@/components/SharedReadState.vue'
 import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLogin, useLoginRefresh } from '@/composables/use-login'
 import CommentFeedback from '@/components/CommentFeedback.vue'
@@ -8,7 +10,6 @@ import { mergePublicComments } from '@/utils/comment-order'
 import WhisperCommentPanel from '@/components/WhisperCommentPanel.vue'
 import WhisperHugButton from '@/components/WhisperHugButton.vue'
 import AppPage from '@/components/AppPage.vue'
-import SharedContentNavigation from '@/components/SharedContentNavigation.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import WhisperContent from '@/components/WhisperContent.vue'
@@ -20,7 +21,9 @@ import { useWhisperPostEditor } from '@/composables/use-whisper-post-editor'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onShareAppMessage } from '@dcloudio/uni-app'
 import { useWhisperShare } from '@/composables/use-whisper-share'
-import { openWishActionGate, type WishActionReady } from '@/composables/use-wish-action-return'
+import SharePanel from '@/components/SharePanel.vue'
+import { shareSettings } from '@/api/share'
+import { openWishActionGate } from '@/composables/use-wish-action-return'
 import { useUserStore } from '@/stores/user'
 import {
   isShareBrowseOnly,
@@ -40,6 +43,7 @@ import type { OwnerPost, PublicPost, PublicComment } from '@/types/whispers'
 const { requestLogin } = useLogin()
 const user = useUserStore()
 let openingVerification = false
+let pendingShare: { id: string; version: number; owner: string; epoch: number } | undefined
 let pendingComment: { id?: string; rootId?: string; replyId?: string } | null = null
 const module = useWhispersStore()
 const publishingPolicy = useContentPublishingPolicyStore()
@@ -49,6 +53,7 @@ const editing = ref(false)
 const manage = ref(false)
 const browseOnly = ref(false)
 const sharedEntry = ref(false)
+const moreActions = ref(false)
 const editor = useWhisperPostEditor(() => openingVerification)
 const ownerPost = ref<OwnerPost | null>(null)
 const post = ref<PublicPost | null>(null)
@@ -96,6 +101,7 @@ function stopHugCelebration() {
   hugCelebrating.value = false
 }
 function clear() {
+  pendingShare = undefined
   stopHugCelebration()
   editing.value = false
   ownerPost.value = null
@@ -129,18 +135,20 @@ watch(readStatus, (status) => {
 })
 const actionsLocked = computed(() => busy.value || writing.value || retryReady.value)
 const share = useWhisperShare(() =>
-  browseOnly.value || editing.value || manage.value || actionsLocked.value ? null : post.value,
+  browseOnly.value ||
+  editing.value ||
+  manage.value ||
+  actionsLocked.value ||
+  module.workspace?.write_restricted
+    ? null
+    : post.value,
 )
 onShareAppMessage(share.friendShare)
-let shareReturn: { id: string; ready?: WishActionReady } | null = null
-const pendingShare = ref<{ id: string; owner: string; epoch: number } | null>(null)
-watch([post, actionsLocked, pendingShare], () => {
-  const intent = pendingShare.value
-  if (!intent || actionsLocked.value || post.value?.id !== intent.id) return
-  pendingShare.value = null
-  if (intent.owner === user.user?.id && intent.epoch === session.getEpoch()) void requestShare()
-})
 
+function reloadShareSource() {
+  clearPublic()
+  void load()
+}
 async function requestShare() {
   const target = post.value
   if (!target || browseOnly.value || editing.value || manage.value || actionsLocked.value) return
@@ -149,32 +157,21 @@ async function requestShare() {
     return
   }
   if (!user.validated || !user.user?.id || !session.getToken()) {
-    requestLogin(async () => {
+    requestLogin(() => {
       const account = user.user?.id
       if (!account) return
-      pendingShare.value = { id: target.id, owner: account, epoch: session.getEpoch() }
-      if (!post.value) await load()
+      // 登录完成会统一触发刷新，等刷新后再续接，避免重复加载清掉刚打开的分享面板。
+      pendingShare = {
+        id: target.id,
+        version: target.content_version,
+        owner: account,
+        epoch: session.getEpoch(),
+      }
     })
     return
   }
-  if (user.user.verification !== 'verified') {
-    const owner = user.user.id
-    const epoch = session.getEpoch()
-    const intent: NonNullable<typeof shareReturn> = { id: target.id }
-    shareReturn = intent
-    try {
-      await openWishActionGate(
-        'verification',
-        (ready) => {
-          if (shareReturn === intent && ready?.owner === owner && ready.epoch === epoch)
-            intent.ready = ready
-        },
-        'whisper',
-      )
-    } catch {
-      if (shareReturn === intent) shareReturn = null
-      error.value = '无法打开学生认证，请重试。'
-    }
+  if (user.user.penalty_notice || module.workspace?.write_restricted) {
+    uni.$emit('app:notice', { kind: 'error', message: '当前账号暂时无法分享这条内容。' })
     return
   }
   await share.prepare()
@@ -446,9 +443,6 @@ onShow(async () => {
     (await prepareSharedContentBackStack(sharedContentPath('whisper', id.value)))
   )
     return
-  const returned = shareReturn
-  shareReturn = null
-  if (returned?.ready) pendingShare.value = { id: returned.id, ...returned.ready }
   void load().then(async () => {
     if (returningToDraft && commentEditor.expanded.value) await commentEditor.load(true)
     const pending = pendingComment
@@ -456,12 +450,38 @@ onShow(async () => {
     if (pending && post.value) await openComment(pending.rootId, pending.replyId, pending.id)
   })
 })
-useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
+useLoginRefresh(async () => {
+  const intent = pendingShare
+  pendingShare = undefined
+  if (editing.value) return editor.load(true)
+  await load()
+  if (
+    intent &&
+    intent.owner === user.user?.id &&
+    intent.epoch === session.getEpoch() &&
+    intent.id === post.value?.id &&
+    intent.version === post.value.content_version &&
+    user.validated &&
+    session.getToken()
+  )
+    await requestShare()
+})
 </script>
 <template>
-  <AppPage responsive-padding :hide-entry-prompts="browseOnly">
-    <SharedContentNavigation v-if="sharedEntry && !browseOnly && !editing" kind="whisper" />
-    <canvas v-if="!browseOnly" :canvas-id="share.canvasId" class="share-canvas" />
+  <AppPage :share-landing="sharedEntry" responsive-padding :hide-entry-prompts="browseOnly">
+    <SharePanel
+      v-if="share.item.value"
+      :open="share.open.value"
+      :item="share.item.value"
+      :get-code="share.getCode"
+      :validate="share.validate"
+      :enabled="shareSettings.posters.whisper"
+      :path="share.path.value"
+      :timeline="false"
+      @invalid="reloadShareSource"
+      @close="share.close"
+      @cover="share.covered"
+    />
     <view v-if="hugCelebrating" class="hug-firework" aria-hidden="true">
       <text class="hug-firework-center">♥</text>
       <text
@@ -491,8 +511,14 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
     </view>
     <view v-else class="whisper-detail">
       <template v-if="post">
-        <view class="whisper-detail-card">
-          <WhisperContent :content="post" :linked-tags="!browseOnly" />
+        <view class="whisper-detail-card" :class="{ landing: sharedEntry }">
+          <SharedByline
+            v-if="sharedEntry"
+            label="悄悄话"
+            :date="post.published_at"
+            :author="post.identity.label"
+          />
+          <WhisperContent :byline-shown="sharedEntry" :content="post" :linked-tags="!browseOnly" />
           <WishImages
             v-if="post.images?.length"
             :images="post.images"
@@ -504,13 +530,25 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
             <button class="post-action" @click="scrollToComments">
               <AppIcon name="chat" :size="28" /><text>评论 {{ post.comment_count }}</text>
             </button>
-            <view class="post-tools">
-              <FavoriteButton
-                kind="whisper_post"
-                :target-id="post.id"
-                :favorited="post.favorited"
-                compact
-              />
+            <view v-if="sharedEntry && post.view_count !== undefined" class="post-view-count"
+              ><AppIcon name="eye" :size="26" />浏览 {{ post.view_count }}</view
+            >
+            <view class="post-tools" :class="{ 'detail-tools': !manage }">
+              <button
+                v-if="!manage"
+                class="post-action more-actions"
+                :aria-expanded="moreActions"
+                @click="moreActions = !moreActions"
+              >
+                更多操作
+              </button>
+              <view v-show="manage || moreActions" :class="{ 'extra-actions': !manage }">
+                <FavoriteButton
+                  kind="whisper_post"
+                  :target-id="post.id"
+                  :favorited="post.favorited"
+                  compact
+              /></view>
               <button
                 v-if="!manage"
                 class="post-action post-share"
@@ -522,31 +560,6 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
                 <AppIcon name="send" :size="32" /><text>分享</text>
               </button>
             </view>
-          </view>
-          <view v-if="!browseOnly && !manage && share.open.value" class="whisper-share-actions">
-            <button
-              open-type="share"
-              class="ui-button"
-              :disabled="!share.landscape.value || share.preparing.value"
-            >
-              转发给好友
-            </button>
-            <button
-              class="ui-button"
-              :disabled="!share.landscape.value || isPageActionPending('whisper-share-poster')"
-              :loading="isPageActionPending('whisper-share-poster')"
-              @click="runPageAction(share.sharePoster, 'whisper-share-poster')"
-            >
-              分享带码卡片
-            </button>
-            <text v-if="share.preparing.value" class="ui-meta">正在准备分享卡片…</text>
-            <text v-if="share.error.value" class="ui-copy">{{ share.error.value }}</text>
-            <AutomaticRead
-              scope="whisper-share"
-              :enabled="!!share.error.value && !share.landscape.value"
-              :busy="actionsLocked || share.preparing.value"
-              @read="share.prepare()"
-            />
           </view>
         </view>
         <text v-if="browseOnly" class="ui-copy">点击微信的「前往小程序」可继续浏览。</text>
@@ -615,8 +628,15 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
           >你发布的内容含有违规信息</text
         >
       </view>
+      <SharedReadState
+        v-else-if="sharedEntry && (busy || error || unavailable)"
+        kind="whisper"
+        :busy="busy"
+        :retryable="!unavailable"
+        @retry="load()"
+      />
       <template v-else-if="unavailable">
-        <view class="whisper-detail-card">
+        <view class="whisper-detail-card" :class="{ landing: sharedEntry }">
           <text class="whisper-status-title" role="heading">内容暂时不可见</text>
         </view>
         <navigator
@@ -632,7 +652,7 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
         <text class="ui-state">正在加载这条悄悄话…</text>
       </view>
       <template v-else-if="error || notice">
-        <view class="whisper-detail-card">
+        <view class="whisper-detail-card" :class="{ landing: sharedEntry }">
           <text class="whisper-status-title" role="heading">暂时无法打开这条悄悄话</text>
         </view>
         <AutomaticRead
@@ -674,26 +694,16 @@ useLoginRefresh(() => (editing.value ? editor.load(true) : load()))
       核实本次操作
     </button>
     <AppNotice :message="notice" kind="info" />
-    <AppNotice v-if="!unavailable" :message="error" :kind="retryReady ? 'uncertain' : 'error'" />
+    <AppNotice
+      v-if="!unavailable && (!sharedEntry || post || retryReady)"
+      :message="error"
+      :kind="retryReady ? 'uncertain' : 'error'"
+    />
   </AppPage>
 </template>
 <style scoped lang="scss">
 @use '@/styles/content-detail-actions.scss';
 
-.whisper-share-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  margin-top: 16rpx;
-}
-.share-canvas {
-  position: fixed;
-  left: -1000px;
-  top: -1000px;
-  width: 400px;
-  height: 400px;
-  pointer-events: none;
-}
 .whisper-detail,
 .whisper-detail-status {
   display: flex;

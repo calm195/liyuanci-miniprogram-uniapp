@@ -48,8 +48,3 @@ export const createShare = (kind: ShareKind, id: string, key: string) =>
   })
 export const resolveShare = (reference: string) =>
   request<ShareTarget>({ url: `/share-links/${encodeURIComponent(reference)}`, auth: false })
-
-export const getShareCode = (reference: string, version: 'develop' | 'trial' | 'release') =>
-  request<{ image_base64: string }>({
-    url: `/share-links/${encodeURIComponent(reference)}/code?env_version=${version}`,
-  })

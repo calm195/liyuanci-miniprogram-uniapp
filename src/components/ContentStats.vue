@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import AppIcon from '@/components/AppIcon.vue'
-defineProps<{ views?: number; comments?: number; applications?: number; detail?: boolean }>()
+defineProps<{
+  spread?: boolean
+  views?: number
+  comments?: number
+  applications?: number
+  detail?: boolean
+}>()
 function count(value: number) {
   return value >= 10000 ? `${(value / 10000).toFixed(1)}万` : String(value)
 }
@@ -9,7 +15,7 @@ function count(value: number) {
   <view
     v-if="detail || applications !== undefined || comments !== undefined || views !== undefined"
     class="content-stats"
-    :class="{ detail }"
+    :class="{ detail, spread }"
   >
     <slot />
     <view v-if="applications !== undefined" class="stat-item" :aria-label="`应愿 ${applications}`">
@@ -48,5 +54,8 @@ function count(value: number) {
   gap: 4rpx 20rpx;
   font-variant-numeric: tabular-nums;
   min-height: 0;
+}
+.content-stats.spread {
+  justify-content: space-between;
 }
 </style>

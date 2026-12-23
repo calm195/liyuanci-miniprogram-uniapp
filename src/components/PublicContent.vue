@@ -13,6 +13,13 @@ const props = defineProps<{
   readOnly?: boolean
   previewUrl?: string
 }>()
+const storyDetail = computed(() => props.kind === 'story' && !props.compact)
+const showAuthorMeta = computed(() => {
+  const author = props.content.author
+  if (!author || (props.readOnly && props.kind === 'story')) return false
+  const tags = author.identity_tags
+  return !storyDetail.value || !!(tags?.campus || tags?.gender || tags?.grade)
+})
 const storyFeed = computed(
   () => props.compact && props.kind === 'story' && !props.readOnly && !!props.previewUrl,
 )
@@ -30,7 +37,7 @@ const displayedBody = computed(() =>
 )
 </script>
 <template>
-  <view class="content">
+  <view class="content" :class="{ article: storyDetail }">
     <navigator
       v-if="storyFeed && displayedBody"
       class="content-body content-preview"
@@ -44,7 +51,7 @@ const displayedBody = computed(() =>
       :class="{ 'content-preview': compact }"
       >{{ displayedBody }}</view
     >
-    <DetailTopics v-if="kind === 'story' && !compact" :tags="article.tags" :active="!readOnly" />
+    <DetailTopics v-if="storyDetail" :tags="article.tags" :active="!readOnly" article />
     <HashtagChips
       v-if="topics.length"
       :tags="topics"
@@ -55,14 +62,20 @@ const displayedBody = computed(() =>
     <view v-if="content.notice_text" class="content-notices">
       <text>{{ content.notice_text }}</text>
     </view>
-    <view v-if="content.author" class="content-meta">
+    <slot name="summary" />
+    <view v-if="content.author && showAuthorMeta" class="content-meta">
       <navigator
-        v-if="!readOnly && content.author.id && content.author.profile_available !== false"
+        v-if="
+          !storyDetail &&
+          !readOnly &&
+          content.author.id &&
+          content.author.profile_available !== false
+        "
         class="content-author"
         :url="`/pages/public-profile/index?id=${encodeURIComponent(content.author.id)}`"
         >{{ content.author.nickname || '查看公开主页' }}</navigator
       >
-      <text v-else-if="content.author.nickname">{{ content.author.nickname }}</text>
+      <text v-else-if="!storyDetail && content.author.nickname">{{ content.author.nickname }}</text>
       <text v-if="content.author.identity_tags?.campus"
         >校区：{{
           campuses.find((item) => item.value === content.author?.identity_tags?.campus)?.label
@@ -77,7 +90,7 @@ const displayedBody = computed(() =>
         >年级：{{ content.author.grade_label || content.author.identity_tags.grade }}</text
       >
     </view>
-    <view v-if="kind && !readOnly" class="content-actions">
+    <view v-if="kind && !readOnly && !storyDetail" class="content-actions">
       <navigator
         class="moderation-link"
         :url="`/pages/report/index?kind=${kind}&id=${encodeURIComponent(content.id)}`"
@@ -102,6 +115,9 @@ const displayedBody = computed(() =>
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.article .content-body {
+  line-height: 1.8;
 }
 .content-preview {
   display: -webkit-box;

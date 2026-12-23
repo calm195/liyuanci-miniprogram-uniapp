@@ -13,6 +13,7 @@ const props = defineProps<{
   targetId: string
   favorited?: boolean
   count?: number
+  paired?: boolean
   compact?: boolean
   taskBox?: boolean
   browseOnly?: boolean
@@ -122,7 +123,7 @@ async function toggle(chosen?: boolean) {
 defineExpose({ toggle })
 </script>
 <template>
-  <view class="favorite-control" :class="{ compact, taskBox }"
+  <view class="favorite-control" :class="{ compact, taskBox, paired }"
     ><button
       class="favorite-button"
       :disabled="busy"
@@ -130,7 +131,7 @@ defineExpose({ toggle })
       :aria-pressed="active"
       @click.stop="runPageAction(toggle, 'favorite-toggle')"
     >
-      <AppIcon name="star" :active="active" :size="taskBox ? 25 : 32" /><text
+      <AppIcon v-if="!paired" name="star" :active="active" :size="taskBox ? 25 : 32" /><text
         >{{ pending ? '核实收藏' : active ? '已收藏' : '收藏'
         }}{{ !pending && count !== undefined ? ' ' + count : '' }}</text
       ></button
@@ -173,8 +174,8 @@ button.favorite-button {
   white-space: nowrap;
 }
 .taskBox button.favorite-button {
-  width: 184rpx;
-  height: 80rpx;
+  width: var(--box-favorite-width, 184rpx);
+  height: var(--box-favorite-height, 80rpx);
   padding: 0;
   justify-content: center;
   border: 2rpx solid #ede4da;
@@ -184,5 +185,19 @@ button.favorite-button {
 }
 .taskBox button[aria-pressed='true'] {
   color: #c95137;
+}
+.paired button.favorite-button {
+  color: var(--theme-ink);
+  font-weight: 600;
+  font-size: 28rpx;
+  border-radius: 24rpx;
+  border: 1px solid var(--theme-line);
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.paired button[aria-pressed='true'] {
+  color: var(--theme-teal);
 }
 </style>

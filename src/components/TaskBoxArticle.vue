@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import SharedByline from './SharedByline.vue'
+import { shareDate } from '@/utils/share-content'
 import AppIcon from './AppIcon.vue'
 import AppSheet from './AppSheet.vue'
 import FavoriteButton from './FavoriteButton.vue'
@@ -22,6 +24,7 @@ const props = defineProps<{
   event?: BoxEvent
   summary?: BoxProgress
   opened: boolean
+  landing?: boolean
   owner: boolean
   support?: WishSupport
   favorited?: boolean
@@ -57,8 +60,16 @@ async function visitPlaza() {
 }
 </script>
 <template>
-  <view class="post">
-    <view class="who">
+  <view class="post" :class="{ landing }">
+    <SharedByline
+      v-if="landing"
+      label="任务盒"
+      :date="published"
+      :author="author?.nickname"
+      :unverified="unverified"
+      :avatar="author?.avatar_url"
+    />
+    <view v-else class="who">
       <navigator
         v-if="author?.id && author.profile_available !== false"
         class="who person"
@@ -101,7 +112,11 @@ async function visitPlaza() {
       :can-share="owner && !browseOnly && event?.phase === 'collecting'"
       @share="emit('share')"
     />
-    <view class="meta">
+    <view v-if="landing" class="when"
+      >{{ shareDate(opens) }}{{ opened ? ' 已开盒' : ' 开盒'
+      }}{{ (event?.phase || post.task_box_phase) === 'paused' ? ' · 已停收' : '' }}</view
+    >
+    <view v-else class="meta">
       <view
         >{{ (event?.category || post.task_box_category)?.trim() }}&#x3000;{{ campus }}&#x3000;{{
           opened ? '已开盒' : event?.phase === 'paused' ? '已停收' : '截止 ' + boxDate(opens).date
@@ -141,13 +156,14 @@ async function visitPlaza() {
         :refresh-target="refreshTarget"
       />
       <button class="tool share" :disabled="busy" @click="emit('share')">
-        <view class="symbol"><view class="node" /><view class="node" /><view class="node" /></view
+        <AppIcon v-if="landing" name="send" :size="32" /><view v-else class="symbol"
+          ><view class="node" /><view class="node" /><view class="node" /></view
         >分享心愿
       </button>
     </view>
     <view class="links">
-      <button class="link" @click="rules = true">活动规则</button>
       <button v-if="more" class="link" :disabled="busy" @click="emit('more')">更多操作</button>
+      <button class="link rules-link" @click="rules = true">活动规则</button>
     </view>
   </view>
   <view v-if="owner && !opened && event?.phase === 'collecting'" class="hint">
@@ -351,6 +367,9 @@ async function visitPlaza() {
   justify-content: space-between;
   margin-top: 11rpx;
 }
+.links .rules-link {
+  margin-left: auto;
+}
 .link {
   height: 68rpx;
   color: #c94b31;
@@ -398,5 +417,53 @@ async function visitPlaza() {
 .counter {
   font-size: 23rpx;
   color: #909aa3;
+}
+.landing.post {
+  padding: 30rpx;
+  background: var(--theme-surface);
+  color: var(--theme-ink);
+  border: 1px solid var(--theme-line);
+  border-radius: 32rpx;
+}
+.landing .body {
+  color: var(--theme-ink);
+  font-size: 28rpx;
+  line-height: 1.8;
+}
+.landing .headline {
+  margin: 0 0 18rpx;
+  line-height: 1.45;
+}
+.when {
+  margin: 14rpx 0 22rpx;
+  font-size: 24rpx;
+  color: var(--theme-muted);
+}
+.landing .stats {
+  justify-content: space-between;
+  color: var(--theme-muted);
+}
+.landing .link {
+  min-height: 44px;
+  color: var(--theme-teal);
+  font-size: 26rpx;
+  padding: 0;
+  font-weight: 600;
+}
+.landing .buttons {
+  --box-favorite-width: 256rpx;
+  --box-favorite-height: max(44px, 88rpx);
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+.landing .links {
+  margin-top: 13rpx;
+}
+.landing .share {
+  min-height: max(44px, 88rpx);
+  font-size: 29rpx;
+  border-color: var(--theme-line);
+  color: var(--theme-ink);
+  font-weight: 600;
 }
 </style>

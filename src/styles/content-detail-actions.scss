@@ -42,3 +42,41 @@ button.post-action::after {
   color: var(--theme-teal);
   line-height: 1.5;
 }
+
+.landing .post-interactions {
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 16rpx;
+}
+.post-tools.detail-tools {
+  margin: 0;
+  box-sizing: border-box;
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.post-tools.detail-tools .post-share {
+  font-size: 26rpx;
+  padding: 0;
+}
+
+.post-tools.detail-tools button.more-actions {
+  color: var(--theme-teal);
+  font-size: 26rpx;
+  font-weight: 600;
+  padding: 0;
+}
+.detail-tools .extra-actions {
+  order: 1;
+  width: 100%;
+  border-top: 1px solid var(--theme-line);
+}
+.post-view-count {
+  display: flex;
+  gap: 6rpx;
+  align-items: center;
+  min-height: 44px;
+  font-size: 24rpx;
+  color: var(--theme-muted);
+}

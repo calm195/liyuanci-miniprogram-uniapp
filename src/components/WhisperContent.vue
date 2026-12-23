@@ -10,6 +10,7 @@ const props = defineProps<{
   preview?: boolean
   feed?: boolean
   linkedTags?: boolean
+  bylineShown?: boolean
 }>()
 const article = computed(() =>
   articleTopics(props.content.title || '', props.content.body || '', props.content.topics),
@@ -37,14 +38,18 @@ const displayedBody = computed(() =>
       <text v-if="!('identity' in content) || content.viewer_is_author" class="author-tag"
         >帖主</text
       >
-      <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
+      <text v-if="!bylineShown && 'identity' in content" class="whisper-byline">{{
+        content.identity.label
+      }}</text>
       <IdentityTags v-if="'identity' in content" :tags="content.identity.tags" compact />
     </view>
     <template v-else>
       <view class="whisper-post-title detail-title" role="heading">{{
         article.title || '未命名悄悄话'
       }}</view>
-      <text v-if="'identity' in content" class="whisper-byline">{{ content.identity.label }}</text>
+      <text v-if="!bylineShown && 'identity' in content" class="whisper-byline">{{
+        content.identity.label
+      }}</text>
     </template>
     <UnverifiedBadge v-if="content.author_unverified" />
     <view v-if="displayedBody" class="whisper-body" :class="{ 'whisper-preview-body': preview }">{{
