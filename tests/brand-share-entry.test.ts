@@ -2,12 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive } from 'vue'
-import { loadRuntime, pageScript } from './support/page-runtime.ts'
+import { loadRuntime, pageScript, settle } from './support/page-runtime.ts'
 
 type Query = Record<string, string>
 
-async function setupApp(weixin = true) {
-  const state = { token: '测试会话', browseOnly: false }
+class SessionFailure extends Error {
+  statusCode = 503
+}
+async function setupApp(weixin = true, failures: SessionFailure[] = []) {
+  const state = { token: '测试会话', browseOnly: false, epoch: 1 }
   const calls: string[] = []
   const deletion = reactive({ submitting: false, uncertain: false })
   const events: Record<string, (visit: unknown) => void> = {}
@@ -34,13 +37,19 @@ async function setupApp(weixin = true) {
   )
   await loadRuntime(source, {
     config: { useMock: false },
-    session: { getToken: () => state.token },
+    RequestError: SessionFailure,
+    session: { getToken: () => state.token, getEpoch: () => state.epoch },
     isShareBrowseOnly: () => state.browseOnly,
     useThemeStore: () => ({ updateSystemMode() {} }),
     useDeletionStore: () => deletion,
     useUnreadStore: () => ({ start: () => calls.push('start'), stop: () => calls.push('stop') }),
     useEntryStore: () => entry,
-    useUserStore: () => ({ refresh: async () => calls.push('refresh') }),
+    useUserStore: () => ({
+      refresh: async () => {
+        calls.push('refresh')
+        if (failures.length) throw failures.shift()
+      },
+    }),
     refreshDictionaries: async () => calls.push('dictionaries'),
     onThemeChange() {},
     onAppShow: (hook: typeof appShow) => (appShow = hook),
@@ -209,4 +218,30 @@ test('注销提交和结果未知期间停止未读轮询，恢复前台也不�
   assert.equal(calls.includes('refresh'), false)
   deletion.uncertain = false
   assert.equal(calls.at(-1), 'start')
+})
+
+test('前台会话校验仅重试暂时错误，重试有上限且切后台、换号、权限失效均停止', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const mode of ['success', 'hide', 'change', 'denied', 'limit']) {
+    const failures = Array.from({ length: mode === 'limit' ? 6 : 1 }, () => new SessionFailure())
+    if (mode === 'denied') failures[0]!.statusCode = 403
+    const app = await setupApp(true, failures)
+    const home = await app.page('pages/index/index', {})
+    app.appShow()
+    home()
+    await settle()
+    if (mode === 'hide') app.appHide()
+    if (mode === 'change') app.state.epoch++
+    for (const ms of [2000, 5000, 15000, 60000]) {
+      t.mock.timers.tick(ms)
+      await settle()
+    }
+    assert.equal(
+      app.calls.filter((v) => v === 'refresh').length,
+      mode === 'limit' ? 4 : mode === 'success' ? 2 : 1,
+      mode,
+    )
+    assert.equal(app.calls.includes('login'), false)
+    app.appHide()
+  }
 })

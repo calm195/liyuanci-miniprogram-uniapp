@@ -155,3 +155,23 @@ test('带码卡片使用当前公开投影绘制并打开原生图片菜单，�
   assert.equal(calls.filter((value) => value === 'open').length, 2)
   assert.equal(calls.filter((value) => value === 'unlink').length, 2)
 })
+
+test('任务盒分享只带公开题目和开盒时间，不带卡面、任务正文或本人定位', () => {
+  const projection = {
+    id: ref,
+    title: '秋日计划',
+    task_box_event_id: 'event',
+    task_box_opens_at: '2026-12-31T16:00:00Z',
+    task_box_phase: 'collecting',
+    body: '保密的内容',
+    card_kinds: ['学习'],
+    author: { nickname: '测试昵称' },
+  }
+  const title = shareTitle('wish', projection as never)
+  assert.equal(title, '秋日计划 · 2027-01-01 00:00 开盒 · 来挂一张任务卡')
+  assert.deepEqual(
+    shareCard({ target_kind: 'wish', target: projection as never, grade_label: '年级' }).tags,
+    ['任务盒'],
+  )
+  assert.equal(nativeShareQuery(ref), 'id=' + ref + '&shared=1')
+})

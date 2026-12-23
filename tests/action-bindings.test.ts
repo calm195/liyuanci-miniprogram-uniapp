@@ -154,3 +154,29 @@ test('两个广场复用悬浮发布按钮，换批入口及箭头进度跟随�
     })
   }
 })
+
+test('业务按钮及无障碍标签不暴露手动刷新，模板没有遗留的标签分隔符', () => {
+  for (const file of vueFiles(sourceRoot)) {
+    const ast = parse(readFileSync(file, 'utf8')).descriptor.template?.ast
+    if (!ast) continue
+    function check(node: RootNode | TemplateChildNode) {
+      const where = relative(sourceRoot, file) + ':' + node.loc.start.line
+      if (node.type === NodeTypes.TEXT) assert.notEqual(node.content.trim(), '>', where)
+      if (node.type === NodeTypes.ELEMENT) {
+        const attrs = node.props
+          .filter((p) => /^(?::)?(?:aria-label|label|title)=/.test(p.loc.source))
+          .map((p) => p.loc.source)
+        if (['button', 'navigator', 'FloatingActionButton'].includes(node.tag))
+          attrs.push(...node.children.map((child) => child.loc.source))
+        assert.doesNotMatch(
+          attrs.join(' '),
+          /手动刷新|刷新列表|刷新状态|重新加载|重新读取|重新获取|核对服务端确认时间|(?:^|[\s"'])刷新(?:$|[\s"'])/,
+          where,
+        )
+      }
+      if (node.type === NodeTypes.ELEMENT || node.type === NodeTypes.ROOT)
+        for (const child of node.children) check(child)
+    }
+    check(ast)
+  }
+})

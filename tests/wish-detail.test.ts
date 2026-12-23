@@ -32,7 +32,7 @@ async function moduleFrom(source: string) {
 const strip = (source: string) =>
   source.replace(/^import\s[\s\S]*?from\s+'([^']+)'\n/gm, (_all, name) =>
     name === 'vue'
-      ? `import { computed, nextTick, ref, watch } from '${import.meta.resolve('vue')}'\n`
+      ? `import { computed, getCurrentInstance, nextTick, ref, watch } from '${import.meta.resolve('vue')}'\n`
       : '',
   )
 const shareRef = '01234567-89ab-cdef-0123-456789abcdef'
@@ -236,8 +236,9 @@ async function setup(
   const commentsRef = /<WishComments\b[^>]*\bref="(\w+)"/u.exec(file)?.[1]
   const source = file.split('<script setup lang="ts">')[1]!.split('</script>')[0]!
   const page = await moduleFrom(
-    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, useWishCommentCommands, discardCommentLocation, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedContentBackStack, sharedContentPath, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, isOwner, detailImages, favorited, supportState, stats };` +
-      `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }`,
+    `const { useLogin, useContentView, useUserStore, useContentPublishingPolicyStore, useWishStore, useActionRecoveryStore, useHiddenWishes, useWishCommentCommands, discardCommentLocation, config, canWishAction, canApplyToWish, isShareBrowseOnly, prepareSharedContentBackStack, sharedContentPath, openWishActionGate, RequestError, session, categories, campuses, rewards, wishStateLabels, wishContentNotice, getWish, getPublicWish, changeWishState, useContentShare, shareReference, resolveShare, isPublicContent, onShareAppMessage, onShareTimeline, onPullDownRefresh, onPageScroll, onLoad, onShow, onHide, onUnload } = globalThis.__detail;\n${strip(source)}\nexport { act, retryAction, pendingAction, load, wish, content, publicContent, currentWish, notice, error, actionError, writing, refreshExpiry, allowed, openSharedAction, sharedActions, applicationInProgress, toggleContentVisibility, contentHidden, openComments, commentsAvailable, shareOpen, menuOpen, toggleMoreActions, isOwner, detailImages, favorited, supportState, stats, isBox };` +
+      `\nexport function mountComments(component) { ${commentsRef ? commentsRef + '.value = component' : ''} }` +
+      '\nexport function mountTaskPanel(component) { taskPanel.value = component }',
   )
   hooks.load!(query)
   hooks.show!()
@@ -485,6 +486,23 @@ test('分享心愿个性化读取短暂失败仍可阅读本轮公开正文，�
   assert.equal(s.page.applicationInProgress.value, false)
 })
 
+test('详情工具栏依次提供更多、收藏和分享，两处菜单互斥且评论仍能定位', async () => {
+  const file = readFileSync(new URL('../src/pages/wish-detail/index.vue', import.meta.url), 'utf8')
+  const toolbar = file.slice(file.indexOf('class="article-tools"'), file.indexOf('<ShareActions'))
+  assert.match(toolbar, /更多操作[\s\S]*<FavoriteButton\b[\s\S]*分享心愿/)
+  assert.doesNotMatch(file, /class="article-secondary"|wish-open-comments/)
+  const { page, scrolls } = await setup({ id: sample.id, section: 'comments' }, actionableWish)
+  assert.equal(scrolls[0]?.selector, '#wish-comments')
+  await page.openSharedAction('share')
+  assert.equal(page.shareOpen.value, true)
+  page.toggleMoreActions()
+  assert.equal(page.shareOpen.value, false)
+  assert.equal(page.menuOpen.value, true)
+  await page.openSharedAction('share')
+  assert.equal(page.menuOpen.value, false)
+  assert.equal(page.shareOpen.value, true)
+})
+
 async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: boolean) {
   const props = reactive({
     wishId: sample.id,
@@ -492,6 +510,8 @@ async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: b
     contentVersion: 1,
     commentsEpoch: 1,
     commentsOpen: true,
+    taskBox: false,
+    commentCount: undefined as number | undefined,
     browseOnly,
   })
   // 模拟父模板对子组件标量 props 的更新，并让 Vue 按实际调度次序运行其侦听器。
@@ -499,6 +519,8 @@ async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: b
     const wish = s.page.currentWish.value
     const publicContent = s.page.publicContent.value
     if (wish) {
+      props.taskBox = s.page.isBox.value
+      props.commentCount = s.page.stats.value.comments
       props.contentVersion = wish.content_version ?? publicContent?.content_version
       props.commentsEpoch = wish.comments_epoch ?? publicContent?.comments_epoch
     }
@@ -513,7 +535,7 @@ async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: b
   let supplementReads = 0
   const comments = await loadRuntime(
     pageScript(new URL('../src/components/WishComments.vue', import.meta.url)) +
-      '\nexport { roots, more, body, composerOpen, toggleComposer }',
+      '\nexport { roots, more, body, composerOpen, toggleComposer, discussion }',
     {
       defineProps: () => props,
       defineEmits: () => () => {},
@@ -563,6 +585,44 @@ async function mountComments(s: Awaited<ReturnType<typeof setup>>, browseOnly: b
     supplementReads: () => supplementReads,
   }
 }
+
+test('开盒只有一条任务时页头保留总数，空的普通讨论区不重复显示该总数', async () => {
+  for (const phase of ['open', 'closed'] as const) {
+    const s = await setup(
+      { id: sample.id },
+      {
+        ...actionableWish,
+        public: {
+          ...publicWish,
+          category: 'task_box',
+          task_box_event_id: 'winter',
+          task_box_phase: phase,
+          comment_count: 1,
+        },
+      },
+    )
+    const list = await mountComments(s, false)
+    list.listing.first = []
+    await s.hooks.pull!()
+    assert.equal(s.page.stats.value.comments, 1)
+    assert.deepEqual(list.ids(), [])
+    assert.deepEqual(list.comments.discussion.value, {
+      title: '普通讨论',
+      count: undefined,
+      empty: '暂无公开的普通评论',
+    })
+  }
+  const normal = await setup(
+    { id: sample.id },
+    { ...actionableWish, public: { ...publicWish, comment_count: 0 } },
+  )
+  const list = await mountComments(normal, false)
+  assert.deepEqual(list.comments.discussion.value, {
+    title: '评论',
+    count: 0,
+    empty: '还没有公开评论',
+  })
+})
 
 test('游客和朋友圈只读详情下拉同步评论数和楼层，后续分页去重且不读取本人记录', async () => {
   for (const browseOnly of [false, true]) {
@@ -840,6 +900,37 @@ test('评论入口在公开详情加载后定位一次，刷新不打断阅读�
   assert.equal(s.page.actionError.value, '')
 })
 
+test('任务盒的普通评论深链等待展开任务列表后定位一次', async () => {
+  const published: WishResult = {
+    ...sample,
+    current_state: 'published',
+    own_content: undefined,
+    public: {
+      ...publicWish,
+      category: 'task_box',
+      task_box_event_id: 'synthetic-event',
+      task_box_phase: 'open',
+    },
+  }
+  const current = await setup({ id: sample.id, section: 'comments' }, published)
+  const panel = reactive({ settled: false, refresh: async () => {} })
+  current.page.mountTaskPanel(panel)
+  for (let i = 0; i < 25; i++) await Promise.resolve()
+  assert.equal(current.page.commentsAvailable.value, true)
+  assert.equal(current.scrolls.length, 0)
+  panel.settled = true
+  await settle()
+  assert.deepEqual(
+    current.scrolls.map((scroll) => scroll.selector),
+    ['#wish-comments'],
+  )
+  panel.settled = false
+  await settle()
+  panel.settled = true
+  await settle()
+  assert.equal(current.scrolls.length, 1)
+})
+
 test('评论定位遵循当前状态和隐私屏障，不向不可展示的内容滚动', async () => {
   for (const row of [
     sample,
@@ -897,4 +988,29 @@ test('朋友圈单页保留详情与评论定位，交互提示先前往小程�
   assert.equal(s.shareHooks.friend!(), null)
   assert.deepEqual(s.pages, [])
   assert.equal(s.calls.length, 1)
+})
+
+test('任务盒正文操作与评论统计按开盒阶段切换，预告卡不增加评论数', async () => {
+  const row: WishResult = {
+    ...actionableWish,
+    public: {
+      ...publicWish,
+      category: 'task_box',
+      task_box_phase: 'collecting',
+      task_box_event_id: 'winter',
+      task_count: 2,
+      comment_count: 0,
+    },
+  }
+  const s = await setup({ id: row.id }, row)
+  assert.equal(s.page.stats.value.comments, undefined)
+  assert.equal(s.page.commentsAvailable.value, false)
+  s.page.toggleMoreActions()
+  await s.page.openSharedAction('share')
+  assert.equal(s.page.menuOpen.value, false)
+  assert.equal(s.page.shareOpen.value, true)
+  s.setRow({ ...row, public: { ...row.public!, task_box_phase: 'open', comment_count: 4 } })
+  await s.page.load()
+  assert.equal(s.page.stats.value.comments, 4)
+  assert.equal(s.page.commentsAvailable.value, true)
 })

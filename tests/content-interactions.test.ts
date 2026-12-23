@@ -295,7 +295,7 @@ test('半匿名标签可从已选性别改为不公开，保留其他已选标�
   assert.deepEqual(events, [['update:tags', { campus: 'wushan', gender: '', grade: '' }]])
 })
 
-test('许愿沿用两档身份，半匿名可从个人资料选标签并即时预览隐藏结果', async () => {
+test('许愿沿用两档身份，半匿名选标签仍显示本愿别名，隐藏不影响别名', async () => {
   const props = reactive({
     mode: 'named',
     tags: whisperTagsDraft(),
@@ -304,7 +304,7 @@ test('许愿沿用两档身份，半匿名可从个人资料选标签并即时�
       semi_available: true,
       grade_dictionary: { version: 2, items: [{ code: 'first', label: '大一' }] },
     },
-    wish: { namedPreview: '公开主页', locked: false },
+    wish: { namedPreview: '小鲤鱼00370126', locked: false, alias: '' },
     profileDefaults: true,
     nickname: null,
   })
@@ -315,7 +315,7 @@ test('许愿沿用两档身份，半匿名可从个人资料选标签并即时�
   })
   const runtime = await loadRuntime(
     pageScript(new URL('../src/components/WhisperIdentity.vue', import.meta.url)) +
-      '\nexport { availableModes, choose, toggleTag, preview }',
+      '\nexport { availableModes, choose, toggleTag, candidate }',
     {
       ...identity,
       campuses,
@@ -332,18 +332,19 @@ test('许愿沿用两档身份，半匿名可从个人资料选标签并即时�
     runtime.availableModes.value.map((item: { value: string }) => item.value),
     ['named', 'semi'],
   )
-  assert.equal(runtime.preview.value, '公开主页')
+  assert.equal(runtime.candidate('named'), '小鲤鱼00370126')
   runtime.choose('semi')
   assert.deepEqual(props.tags, { campus: 'wushan', gender: 'female', grade: '' })
   runtime.toggleTag('gender', { detail: { value: false } })
-  assert.equal(runtime.preview.value, campuses.find((item) => item.value === 'wushan')?.label)
+  assert.equal(runtime.candidate('semi'), '发布后生成')
   assert.deepEqual(identity.semiIdentityFor(props.tags, props.config as never), {
     mode: 'semi',
     tags: { campus: 'wushan' },
     dictionary_version: 2,
   })
   profile.hide_identity_tags = true
-  assert.equal(runtime.preview.value, '心愿匿名编号 · 全局隐藏已开启')
+  props.wish.alias = '心愿同学-002'
+  assert.equal(runtime.candidate('semi'), '心愿同学-002')
   props.wish.locked = true
   runtime.choose('named')
   assert.equal(props.mode, 'semi')

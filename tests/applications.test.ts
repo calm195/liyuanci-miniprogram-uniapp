@@ -409,7 +409,7 @@ test('REQ-018：403/404读取及写失败清空授权依据，失败后不能沿
   await s.page.accept(s.page.rows.value[0])
   assert.equal(s.page.currentWish.value, null)
   assert.equal(s.page.rows.value.length, 0)
-  assert.match(s.page.error.value, /刷新/)
+  assert.match(s.page.error.value, /核对当前资格/)
 })
 test('REQ-008/018：公开主页按本人目标分页，404与离开清除正文及标签', async () => {
   const hooks: Record<string, (query?: { id: string }) => void> = {}

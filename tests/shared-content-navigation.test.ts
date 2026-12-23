@@ -123,3 +123,27 @@ test('三类分享重建首页回退栈，连续分享打开最新目标，单�
   await runtime.openSharedContentDestination('story')
   assert.equal(notices.at(-1), '页面跳转失败，请重试。')
 })
+
+test('旧期次筛选只在切换心愿池后消费一次，失败清除意图', async () => {
+  let failed = false
+  const router = await loadRuntime(
+    readFileSync(new URL('../src/utils/navigation.ts', import.meta.url), 'utf8'),
+    {
+      uni: {
+        switchTab: (input: { url: string; success: () => void; fail: () => void }) => {
+          assert.equal(input.url, '/pages/wishes/index')
+          if (failed) input.fail()
+          else input.success()
+        },
+      },
+    },
+  )
+  await router.openBoxPlaza('往期 #1')
+  assert.deepEqual(router.takeMainQuery(), { category: 'task_box', event: '往期 #1' })
+  assert.equal(router.takeMainQuery(), null)
+  await router.openBoxPlaza()
+  assert.deepEqual(router.takeMainQuery(), { category: 'task_box' })
+  failed = true
+  await assert.rejects(router.openBoxPlaza('无效'))
+  assert.equal(router.takeMainQuery(), null)
+})

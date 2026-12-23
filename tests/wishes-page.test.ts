@@ -11,9 +11,12 @@ import {
   emptyWish,
   validateWish,
   wishStateLabels,
+  reviewLabel,
   publicWishBody,
   ownWishBody,
 } from '../src/utils/wish.ts'
+import { openBoxWishEditor, takeBoxWishEntry } from '../src/utils/navigation.ts'
+import { wishPayload } from '../src/utils/task-box.ts'
 import * as feedRound from '../src/utils/feed-round.ts'
 import type { WishResult } from '../src/types/wish.ts'
 import { loadRuntime } from './support/page-runtime.ts'
@@ -53,7 +56,18 @@ function stripImports(source: string) {
       : '',
   )
 }
-async function setup() {
+async function setup(mainTab = true) {
+  const activity = {
+    id: 'winter',
+    version: 3,
+    phase: 'collecting',
+    enabled: true,
+    tag: '#冬日',
+    category: '冬日',
+    opens_at: '2026-12-25T12:00:00Z',
+  }
+  let occupied = ''
+  let url = ''
   const hooks: Record<string, () => void> = {}
   const epoch = ref(1)
   let token = 'synthetic-session'
@@ -80,9 +94,9 @@ async function setup() {
   let nextCursor: string | null = null
   let publicFeed: ((input: Transport) => Promise<unknown>) | undefined
   let publicCard: ((id: string) => Promise<unknown>) | undefined
-  let command: (options: Transport) => Promise<unknown> = async () => ({
+  let command: (options: Transport) => Promise<unknown> = async (req) => ({
     ...sample,
-    current_state: 'pending_review',
+    current_state: req.url.endsWith('/submit-review') ? 'pending_review' : 'draft',
   })
   class RequestError extends Error {
     code: number
@@ -129,10 +143,18 @@ async function setup() {
   }
   Object.assign(globalThis, {
     __wishRequest: request,
-    uni: { stopPullDownRefresh() {}, pageScrollTo() {} },
+    __wishPayload: wishPayload,
+    uni: {
+      navigateBack() {},
+      stopPullDownRefresh() {},
+      pageScrollTo() {},
+      navigateTo: async (options: { url: string }) => {
+        url = options.url
+      },
+    },
   })
   const api = await moduleFrom(
-    `const request = globalThis.__wishRequest;\n${stripImports(readFileSync(new URL('../src/api/wishes.ts', import.meta.url), 'utf8'))}`,
+    `const request = globalThis.__wishRequest, wishPayload = globalThis.__wishPayload;\n${stripImports(readFileSync(new URL('../src/api/wishes.ts', import.meta.url), 'utf8'))}`,
   )
   const draftStorage = new Map<string, unknown>()
   let draftStorageUnavailable = false
@@ -192,7 +214,14 @@ async function setup() {
       wishStateLabels,
       publicWishBody,
       ownWishBody,
-      defineProps: () => ({ mainTab: true }),
+      takeBoxWishEntry,
+      readBoxEvent: async () => ({ ...activity }),
+      myBoxHome: async () => ({
+        event: { ...activity },
+        can_create: !occupied && activity.enabled && activity.phase === 'collecting',
+        box: occupied ? { wish_id: occupied } : null,
+      }),
+      defineProps: () => ({ mainTab }),
       defineExpose: () => {},
     },
   })
@@ -200,9 +229,9 @@ async function setup() {
     .split('<script setup lang="ts">')[1]!
     .split('</script>')[0]!
   const names =
-    'restoreFeedHashtagOrigin, useLogin, useLoginRefresh, useContentDraft, emptyFeedRound, FeedRecheckError, FeedCursorError, feedCursor, takeFeedBatch, recheckFeedRows, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, recheckPublicWishCard, getOwnWish, config, useUserStore, useContentPublishingPolicyStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, pendingOperationMessage, operationWasNotSent, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
+    'takeBoxWishEntry,myBoxHome, readBoxEvent, restoreFeedHashtagOrigin, useLogin, useLoginRefresh, useContentDraft, emptyFeedRound, FeedRecheckError, FeedCursorError, feedCursor, takeFeedBatch, recheckFeedRows, listWishes, createWish, updateWish, deleteWishDraft, submitWishReview, publishWish, recheckPublicWishCard, getOwnWish, config, useUserStore, useContentPublishingPolicyStore, useWishStore, useHiddenWishes, canMeAction, canWishAction, session, RequestError, contentSafetyMessage, pendingOperationMessage, operationWasNotSent, categories, campuses, rewards, genders, editableArticle, emptyWish, validateWish, wishStateLabels, publicWishBody, ownWishBody, defineProps, defineExpose'
   const page = await moduleFrom(
-    `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { own, load, search, nextBatch, showBatchAction, items, edit, save, act, form, selectFormOption, selectFilter, tab, retryBatchRead, error, editing, writing, rows, category, campus, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking, draftMessage, confirmDraftReturn, requestDraftReturn, finishDraftReturn, composeWish };`,
+    `const { ${names} } = globalThis.__wishPage;\n${stripImports(script)}\nexport { existingBox,chooseRange,leaveEditor, reviewing,writeAnother,chooseDraft,draftChoice,progressNotice,recoverList,own,load, search, nextBatch, showBatchAction, items, edit, save, act, form, selectFormOption, selectFilter, tab, retryBatchRead, error, editing, writing, rows, category, campus, state, show, leave, refresh, pendingWrite, retryWrite, cancelEdit, imagesBusy, imagesPicking, draftMessage, confirmDraftReturn, requestDraftReturn, finishDraftReturn, composeWish };`,
   )
   let query: Record<string, string> | undefined
   hooks.load = ((next: Record<string, string>) => {
@@ -226,6 +255,15 @@ async function setup() {
     policy,
     hooks,
     calls,
+    activity,
+    occupy: (id: string) => {
+      occupied = id
+    },
+    enterBox: async () => {
+      await openBoxWishEditor(activity.id, user.user.id, session.getEpoch())
+      assert.match(url, /^\/pages\/wishes\/shortcut\?compose=1&box=/)
+      return page.show(Object.fromEntries(new URL(url, config.apiBaseUrl).searchParams))
+    },
     completeLogin: () => afterLogin?.(),
     RequestError,
     setCursor: (value: string | null) => {
@@ -304,6 +342,8 @@ test('资格读取暂时失败后恢复同一账号草稿，删除失败保留�
   s.page.requestDraftReturn()
   await s.page.finishDraftReturn(true)
   s.page.edit()
+  assert.ok(s.page.draftChoice.value)
+  await s.page.chooseDraft()
   assert.equal(s.page.form.value.title, '第二版')
   s.setDraftRemovalUnavailable(true)
   s.page.requestDraftReturn()
@@ -357,6 +397,8 @@ test('未写完的心愿自动保存，返回编辑可恢复并一次提交', as
   assert.match(s.page.draftMessage.value, /自动保存/)
   s.page.cancelEdit()
   s.page.edit()
+  assert.ok(s.page.draftChoice.value)
+  await s.page.chooseDraft()
   assert.equal(s.page.form.value.body, '尚未填写标题的心愿')
   assert.equal(writes(s.calls).length, 0)
   s.page.form.value.title = '继续编辑的标题'
@@ -386,6 +428,8 @@ test('新建心愿点底栏心愿池时可继续编辑、保留本机草稿或�
   assert.equal(page.editing.value, false)
   assert.equal(page.own.value, false)
   page.edit()
+  assert.ok(page.draftChoice.value)
+  await page.chooseDraft()
   assert.equal(page.form.value.title, '只有标题也可以保留')
   await page.requestDraftReturn()
   await page.finishDraftReturn(false)
@@ -413,6 +457,7 @@ test('本机草稿保存失败时留在新建心愿页并保留输入', async ()
   await page.requestDraftReturn()
   await page.finishDraftReturn(true)
   page.edit()
+  await page.chooseDraft()
   assert.equal(page.form.value.body, '不要丢掉这次输入')
 })
 
@@ -429,12 +474,14 @@ test('心愿本机草稿按账号恢复，送审响应丢失时复用原草稿�
   s.page.cancelEdit()
   s.user.user.id = owner
   s.page.edit()
+  assert.ok(s.page.draftChoice.value)
+  await s.page.chooseDraft()
   assert.equal(s.page.form.value.body, '原账号私有草稿')
   let submits = 0
   s.setCommand(async (call) => {
     if (call.url === '/wishes') return sample
     if (++submits === 1) throw new s.RequestError(503)
-    return sample
+    return { ...sample, current_state: 'pending_review' }
   })
   await s.page.save(true)
   assert.ok(s.page.pendingWrite.value)
@@ -457,6 +504,8 @@ test('允许列表确认免认证后的心愿草稿创建与送审', async () =>
   s.page.form.value = { ...emptyWish(), title: '合成新标题', body: '合成新正文' }
   await s.page.save()
   assert.equal(writes(s.calls).at(-1)?.url, '/wishes')
+  assert.equal(s.page.own.value, false)
+  await s.page.tab(true)
   await s.page.act(s.page.items.value[0], 'submit')
   assert.equal(writes(s.calls).at(-1)?.url, `/wishes/${sample.id}/submit-review`)
 })
@@ -888,9 +937,10 @@ test('心愿换批遇登录失效后只按旧公共条件读取游客首批，�
   assert.deepEqual(cursorReads, [null, '20', null])
   assert.equal(s.page.rows.value.length, 0)
   assert.equal(s.page.retryBatchRead.value, 'first')
-  assert.match(s.page.error.value, /重试/)
+  assert.match(s.page.error.value, /加载失败/)
+  assert.equal(s.page.showBatchAction.value, true)
   guestFailure = false
-  await s.page.load()
+  await s.page.recoverList()
   assert.equal(s.page.showBatchAction.value, true)
   assert.equal(s.page.rows.value[0]?.id, 'wish-fixture-11')
   assert.deepEqual(cursorReads, [null, '20', null, null])
@@ -1037,4 +1087,366 @@ test('选图恢复时同账号资格刷新保留编辑草稿，换号仍立即�
   s.user.user = { ...s.user.user, id: 'other-student' }
   assert.equal(s.page.editing.value, false)
   assert.deepEqual(s.page.form.value.image_ids ?? [], [])
+})
+
+test('新建入口各自绑定类型，分别恢复普通和本期草稿，错期回执不自动送审', async () => {
+  const s = await setup(false)
+  s.config.wishWritesReady = true
+  const { page } = s
+  page.composeWish()
+  page.form.value.title = '普通心愿'
+  page.form.value.body = '请帮忙'
+  page.leave()
+  await s.enterBox()
+  assert.equal(page.form.value.task_box_event_id, 'winter')
+  assert.equal(page.form.value.title, '')
+  assert.equal(page.form.value.body, '')
+  page.form.value.title = '周末的挑战'
+  page.form.value.body = '给我一项任务'
+  page.selectFormOption('category', { detail: { value: 0 } })
+  page.composeWish()
+  assert.equal(page.form.value.category, 'task_box')
+  page.leave()
+  await page.show({ compose: '1' })
+  assert.ok(page.draftChoice.value)
+  await page.chooseDraft()
+  assert.equal(page.form.value.title, '普通心愿')
+  assert.equal(page.form.value.body, '请帮忙')
+  assert.equal(page.form.value.task_box_event_id, undefined)
+  page.leave()
+  s.activity.version = 4
+  await s.enterBox()
+  assert.ok(page.draftChoice.value)
+  await page.chooseDraft()
+  assert.equal(page.form.value.title, '周末的挑战')
+  assert.equal(page.form.value.expected_task_box_event_version, 4)
+  s.setCommand(async () => ({ ...sample, task_box_event_id: 'other' }))
+  await page.save(true)
+  const posts = s.calls.filter((c) => c.method === 'POST')
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0]?.data?.task_box_event_id, 'winter')
+  assert.equal(posts[0]?.data?.duration_days, undefined)
+  assert.equal(page.editing.value, false)
+  assert.match(page.error.value, /未继续送审/)
+})
+
+test('直接打开、复用任务盒新建链接或活动失效都不能创建，也不回落到普通心愿', async () => {
+  const s = await setup(false)
+  s.config.wishWritesReady = true
+  for (const box of ['winter', '']) {
+    await s.page.show({ compose: '1', box })
+    assert.equal(s.page.editing.value, false)
+    assert.match(s.page.error.value, /首页/)
+  }
+  s.activity.enabled = false
+  await s.enterBox()
+  assert.equal(s.page.editing.value, false)
+  s.activity.enabled = true
+  s.activity.phase = 'open'
+  await s.enterBox()
+  assert.equal(s.page.editing.value, false)
+  s.activity.phase = 'collecting'
+  await s.enterBox()
+  assert.equal(s.page.editing.value, true)
+  s.page.leave()
+  await s.page.show({ compose: '1', box: 'winter' })
+  assert.equal(s.page.editing.value, false)
+  assert.equal(writes(s.calls).length, 0)
+})
+
+test('普通心愿和任务盒新建表单没有跨类型选择，首页复核占位后直接创建，旧链接转广场', () => {
+  const pond = readFileSync(new URL('../src/components/WishPond.vue', import.meta.url), 'utf8')
+  const cards = readFileSync(
+    new URL('../src/components/TaskBoxEntries.vue', import.meta.url),
+    'utf8',
+  )
+  const list = readFileSync(new URL('../src/pages/task-box/index.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(pond, /TaskBoxEntries|改为普通心愿|选择限时分类/)
+  assert.match(cards, /myBoxHome/)
+  assert.match(cards, /openBoxWishEditor/)
+  assert.match(list, /openBoxPlaza/)
+  assert.doesNotMatch(list, /openBoxWishEditor/)
+})
+
+test('任务盒旧回执仅核对同一编号、正文、版本、权限与收集状态，连击不重复提交', async () => {
+  const confirmed: WishResult = {
+    ...sample,
+    task_box_event_id: 'winter',
+    task_box_phase: 'collecting',
+    own_content: { ...sample.own_content!, category: 'task_box', task_box_event_id: 'winter' },
+  }
+  for (const [overrides, expected] of [
+    [{}, 2],
+    [{ version: 10 }, 1],
+    [{ content_version: 4 }, 1],
+    [{ task_box_phase: 'paused' }, 1],
+    [{ task_box_event_version: 4 }, 1],
+    [{ own_content: { ...confirmed.own_content, task_box_event_id: 'other' } }, 1],
+    [{ own_content: sample.own_content }, 1],
+    [{ allowed_actions: [] }, 1],
+    [{ current_state: 'pending_review' }, 1],
+  ] as const) {
+    const s = await setup(false)
+    s.config.wishWritesReady = true
+    s.setRows([{ ...confirmed, ...overrides } as WishResult])
+    await s.enterBox()
+    s.page.form.value.title = '合成任务盒'
+    s.page.form.value.body = '合成挑战'
+    await Promise.all([s.page.save(true), s.page.save(true)])
+    const posts = writes(s.calls)
+    assert.equal(posts.length, expected)
+    assert.equal(posts[0]?.url, '/wishes')
+    assert.equal(s.calls.filter((c) => c.url === '/me/wishes/' + sample.id).length, 1)
+    if (expected === 2) {
+      assert.equal(posts[1]?.url, '/wishes/' + sample.id + '/submit-review')
+      assert.deepEqual(posts[1]?.data, {
+        expected_version: sample.version,
+        content_version: sample.content_version,
+        publish_intent: true,
+      })
+      assert.equal(s.page.pendingWrite.value, null)
+    }
+  }
+})
+test('任务盒新版回执直送同一编号，普通草稿保留到本人明确选择，放弃需二次确认', async () => {
+  const s = await setup(false)
+  s.config.wishWritesReady = true
+  s.page.edit()
+  s.page.form.value.title = '保留普通草稿'
+  s.page.leave()
+  await s.enterBox()
+  s.page.form.value.title = '合成任务盒'
+  s.page.form.value.body = '合成挑战'
+  s.setCommand(async (req) => ({
+    ...sample,
+    task_box_event_id: 'winter',
+    current_state: req.url === '/wishes' ? 'draft' : 'pending_review',
+  }))
+  await s.page.save(true)
+  assert.equal(s.page.pendingWrite.value, null)
+  assert.deepEqual(
+    writes(s.calls).map((row) => row.url),
+    ['/wishes', '/wishes/' + sample.id + '/submit-review'],
+  )
+  assert.equal(
+    s.calls.some((c) => c.url === '/me/wishes/' + sample.id),
+    false,
+  )
+  await s.page.show({ compose: '1' })
+  assert.equal(s.page.form.value.title, '')
+  assert.ok(s.page.draftChoice.value)
+  await s.page.chooseDraft(true)
+  assert.ok(s.page.draftChoice.value.deleting)
+  await s.page.chooseDraft(true)
+  assert.equal(s.page.draftChoice.value, null)
+  assert.equal(s.page.form.value.title, '')
+})
+test('送审超时后核对已送审状态，不重复写；清理失败不自动回填或重投', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  await s.page.tab(false)
+  s.page.edit()
+  s.page.form.value = { ...emptyWish(), title: '合成标题', body: '合成正文' }
+  s.setCommand(async (req) => {
+    if (req.url === '/wishes') return sample
+    throw new s.RequestError(503)
+  })
+  await s.page.save(true)
+  s.setRows([{ ...sample, current_state: 'pending_review', version: 10 }])
+  s.setDraftRemovalUnavailable(true)
+  await s.page.retryWrite()
+  assert.equal(s.page.pendingWrite.value, null)
+  assert.equal(s.page.own.value, false)
+  assert.ok(s.page.progressNotice.value)
+  s.page.edit()
+  assert.equal(s.page.draftChoice.value.cloud, true)
+  assert.equal(s.page.form.value.title, '')
+  await s.page.save(true)
+  assert.equal(writes(s.calls).length, 2)
+})
+test('本人安全阶段、旧响应、停收与普通请求白名单', () => {
+  assert.equal(reviewLabel('pending_review'), '审核中')
+  assert.equal(reviewLabel('pending_review', 'other'), '审核中')
+  assert.equal(reviewLabel('pending_review', 'human_required'), '待人工复核')
+  assert.match(reviewLabel('pending_review', 'delayed'), /处理延迟/)
+  assert.match(reviewLabel('ready', undefined, 'paused'), /尚未发布/)
+  const ordinary = emptyWish()
+  assert.deepEqual(
+    wishPayload({ ...ordinary, task_box_event_id: 'other', expected_task_box_event_version: 5 }),
+    ordinary,
+  )
+  const template = readFileSync(new URL('../src/pages/task-box/index.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(template, /本期心愿<|box-list-heading|重新读取/)
+  assert.match(template, /原活动暂不可用/)
+})
+
+test('同一期任务盒本机稿不能另写，仍能继续带图原稿', async () => {
+  const s = await setup(false)
+  s.config.wishWritesReady = true
+  await s.enterBox()
+  s.page.form.value.title = '原有标题'
+  s.page.form.value.body = '原有正文'
+  s.page.form.value.image_ids = ['photo1']
+  s.page.leave()
+  await s.enterBox()
+  assert.ok(s.page.draftChoice.value)
+  s.page.writeAnother()
+  assert.equal(s.page.draftChoice.value.alternate, false)
+  await s.page.chooseDraft()
+  assert.equal(s.page.form.value.title, '原有标题')
+  assert.equal(s.page.form.value.body, '原有正文')
+  assert.deepEqual(s.page.form.value.image_ids, ['photo1'])
+  assert.equal(writes(s.calls).length, 0)
+})
+test('仅续办我的心愿中选中的云稿，送审后只解绑对应编号与版本', async () => {
+  const s = await setup()
+  s.config.wishWritesReady = true
+  s.page.edit()
+  s.page.form.value = { ...emptyWish(), title: '云端草稿', body: '本人内容' }
+  await s.page.save()
+  s.page.edit()
+  assert.equal(s.page.draftChoice.value.cloud, true)
+  await s.page.chooseDraft()
+  const another = { ...sample, id: 'another-draft' }
+  s.setRows([another, sample])
+  await s.page.load()
+  s.setCommand(async (req) => ({
+    ...sample,
+    id: req.url.split('/')[2],
+    current_state: 'pending_review',
+  }))
+  await s.page.act(s.page.items.value[0], 'submit')
+  s.page.edit()
+  assert.equal(s.page.draftChoice.value.cloud, true)
+  await s.page.chooseDraft()
+  await s.page.act(s.page.items.value[1], 'submit')
+  s.page.edit()
+  assert.equal(s.page.draftChoice.value, null)
+  assert.equal(s.page.form.value.body, '')
+  assert.deepEqual(
+    writes(s.calls).map((req) => req.url),
+    ['/wishes', '/wishes/another-draft/submit-review', '/wishes/' + sample.id + '/submit-review'],
+  )
+})
+
+test('本人列表续办丢回执，先核对原稿，已受理或版本不同禁止重放', async () => {
+  for (const [value, count] of [
+    [{ current_state: 'pending_review', version: 10 }, 1],
+    [{ version: 10 }, 1],
+    [{}, 2],
+  ] as const) {
+    const s = await setup()
+    s.config.wishWritesReady = true
+    s.setCommand(async () => {
+      throw new s.RequestError(503)
+    })
+    await s.page.act(s.page.items.value[0], 'submit')
+    assert.ok(s.page.pendingWrite.value)
+    s.setRows([{ ...sample, ...value }])
+    s.setCommand(async () => ({ ...sample, current_state: 'pending_review' }))
+    await s.page.retryWrite()
+    assert.equal(s.calls.filter((c) => c.url === '/me/wishes/' + sample.id).length, 1)
+    const posts = writes(s.calls)
+    assert.equal(posts.length, count)
+    if (count === 2) assert.deepEqual(posts[0], posts[1])
+    assert.equal(s.page.pendingWrite.value, null)
+  }
+})
+test('续办任务盒退出遇存储故障时保留输入', async () => {
+  const s = await setup(false)
+  s.config.wishWritesReady = true
+  await s.enterBox()
+  s.page.form.value.body = '原稿'
+  s.page.leaveEditor()
+  s.page.leave()
+  await s.enterBox()
+  await s.page.chooseDraft()
+  s.setDraftStorageUnavailable(true)
+  s.page.form.value.body = '备用稿'
+  s.page.leaveEditor()
+  assert.equal(s.page.editing.value, true)
+  assert.equal(s.page.form.value.body, '备用稿')
+  assert.match(s.page.error.value, /保存失败/)
+  s.setDraftStorageUnavailable(false)
+  s.page.leaveEditor()
+  s.page.leave()
+  await s.enterBox()
+  assert.equal(s.page.draftChoice.value.alternate, false)
+  await s.page.chooseDraft()
+  assert.equal(s.page.form.value.body, '备用稿')
+  assert.equal(writes(s.calls).length, 0)
+})
+test('本人心愿翻页后只复核待审编号，不改变批次与位置', async () => {
+  const s = await setup()
+  const first = Array.from({ length: 20 }, (_, i) => ({ ...sample, id: 'prior-' + i }))
+  s.setRows(first)
+  s.setCursor('next')
+  await s.page.load()
+  s.setRows([{ ...sample, current_state: 'pending_review' }])
+  await s.page.load(true)
+  assert.ok(s.page.reviewing.value)
+  s.setRows([{ ...sample, current_state: 'published', version: 11 }])
+  const before = s.calls.length
+  await s.page.recoverList()
+  assert.deepEqual(
+    s.calls.slice(before).map((c) => c.url),
+    ['/me/wishes/' + sample.id],
+  )
+  assert.equal(s.page.rows.value.length, 21)
+  assert.equal(s.page.rows.value[20].current_state, 'published')
+  assert.equal(s.page.reviewing.value, false)
+})
+
+test('同一期建稿冲突或建稿丢回执只读指定原稿，保留本地输入，不重建、不送审', async () => {
+  for (const status of [409, 503]) {
+    const s = await setup(false)
+    s.config.wishWritesReady = true
+    await s.enterBox()
+    s.page.form.value.title = '我写的题目'
+    s.page.form.value.body = '本机不同的内容'
+    const occupied = {
+      ...sample,
+      id: 'remote',
+      task_box_event_id: 'winter',
+      own_content: {
+        ...sample.own_content!,
+        task_box_event_id: 'winter',
+        category: 'task_box' as const,
+      },
+    }
+    s.occupy(occupied.id)
+    s.setRows([occupied])
+    s.setCommand(async () => {
+      throw Object.assign(new s.RequestError(status), {
+        error_code: status === 409 ? 'TASK_BOX_ALREADY_CREATED' : 'UNAVAILABLE',
+      })
+    })
+    await s.page.save(true)
+    if (status === 503) await s.page.retryWrite()
+    assert.equal(s.page.form.value.body, '本机不同的内容')
+    assert.equal(s.page.existingBox.value, occupied.id)
+    assert.equal(s.calls.at(-1)?.url, '/me/wishes/remote')
+    assert.deepEqual(
+      writes(s.calls).map((req) => req.url),
+      ['/wishes'],
+    )
+  }
+})
+test('广场从指定期切换同名类别后销毁旧游标，保留校区关键词和排序', async () => {
+  const s = await setup()
+  await s.page.show({ category: 'task_box', event: 'winter' })
+  assert.match(s.calls.at(-1)?.url || '', /task_box_event_id=winter/)
+  s.page.campus.value = 'wushan'
+  await s.page.search('手账', 'hot')
+  await s.page.chooseRange('task_box', '校园生活')
+  const query = new URL(s.calls.at(-1)!.url, 'https://example.invalid').searchParams
+  assert.equal(query.get('task_box_category'), '校园生活')
+  assert.equal(query.get('category'), 'task_box')
+  assert.equal(query.get('task_box_event_id'), null)
+  assert.equal(query.get('campus'), 'wushan')
+  assert.equal(query.get('keyword'), '手账')
+  assert.equal(query.get('sort'), 'hot')
+  assert.equal(query.get('cursor'), null)
+  await s.page.chooseRange('', '')
+  assert.doesNotMatch(s.calls.at(-1)!.url, /category=|task_box_event_id/)
 })
