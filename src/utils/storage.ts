@@ -10,7 +10,7 @@ export const storage = {
     const item: StorageItem<T> = { value, expiresAt: ttl === undefined ? null : Date.now() + ttl }
     uni.setStorageSync(PREFIX + key, JSON.stringify(item))
   },
-  get<T>(key: string): T | null {
+  get<T>(key: string, preserveOnFailure = false): T | null {
     try {
       const raw = uni.getStorageSync(PREFIX + key)
       if (!raw) return null
@@ -21,6 +21,7 @@ export const storage = {
         !('value' in item) ||
         (item.expiresAt !== null && typeof item.expiresAt !== 'number')
       ) {
+        if (preserveOnFailure) throw new Error('草稿格式不可读取')
         this.remove(key)
         return null
       }
@@ -29,7 +30,8 @@ export const storage = {
         return null
       }
       return item.value
-    } catch {
+    } catch (failure) {
+      if (preserveOnFailure) throw failure
       this.remove(key)
       return null
     }

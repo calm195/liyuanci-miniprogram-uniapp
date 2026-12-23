@@ -56,6 +56,8 @@ type RequestOptions = Omit<UniApp.RequestOptions, 'success' | 'fail' | 'complete
   url: string
   auth?: boolean
   legacyComment?: boolean
+  // 仅约定的任务盒 GET 请求声明新读取能力。公开混排缺少回显时仅保留旧版基础内容。
+  boxRead?: 'required' | 'compatible'
   // 只有服务端允许匿名读取的 GET 才可开启，保留有效会话下的个性化投影。
   publicRead?: boolean
   silent?: boolean
@@ -125,6 +127,27 @@ export function isAllowedApiBaseUrl(value: string): boolean {
 // 同一过期会话的并发公开读取均可回到游客态；手动退出或换号后旧请求仍失效。
 let lastExpiration: { before: number; after: number } | undefined
 
+// 缺少回显时不能接受新版字段，也不重复请求带浏览记录的详情。旧包已支持的核实、撤回仍可使用。
+function compatibleBoxData(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compatibleBoxData)
+  if (!value || typeof value !== 'object') return value
+  const row: Record<string, unknown> = { ...value }
+  for (const key of [
+    'task_count',
+    'completed_count',
+    'card_kinds',
+    'sealed_preview_version',
+    'sealed_cards',
+    'legacy_sealed_count',
+    'quota',
+    'list_version',
+    'has_more',
+  ])
+    delete row[key]
+  for (const key of ['items', 'public', 'mine'])
+    if (key in row) row[key] = compatibleBoxData(row[key])
+  return row
+}
 // 仅向配置的接口地址发送内存会话令牌；不记录请求正文或凭据。
 export async function request<T>(options: RequestOptions): Promise<T> {
   const epoch = session.getEpoch()
@@ -165,6 +188,8 @@ export async function request<T>(options: RequestOptions): Promise<T> {
     if (!/^\/(?!\/)[a-zA-Z0-9/_?=&%~.!'()*-]*$/.test(options.url) || invalidPath)
       throw new RequestError('接口路径无效', -1, 'REQUEST_NOT_SENT')
     const token = session.getToken()
+    const boxRead =
+      (!options.method || options.method === 'GET') && !options.filePath && options.boxRead
     const canRetryPublic =
       options.publicRead &&
       options.auth !== false &&
@@ -182,6 +207,10 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         timeout: options.timeout ?? 15000,
         header: {
           'X-Wish-Identity-Version': '2',
+          ...(!options.filePath || pathname.startsWith('/task-box-')
+            ? { 'X-Task-Box-Version': '1' }
+            : {}),
+          ...(boxRead ? { 'X-Task-Box-Read-Version': '2' } : {}),
           ...(options.legacyComment ? {} : { 'X-Comment-Experience-Version': '1' }),
           'X-Content-Notice-Version': '2',
           'X-Content-Topics-Version': '2',
@@ -266,7 +295,7 @@ export async function request<T>(options: RequestOptions): Promise<T> {
       }
     }
     if (options.validateResponse && !options.validateResponse(response))
-      throw new RequestError('接口返回格式不符合约定，请刷新后重试', -3)
+      throw new RequestError('接口返回格式不符合约定', -3)
     if (response.statusCode === 204) return undefined as T
     if (
       response.statusCode >= 200 &&
@@ -306,6 +335,19 @@ export async function request<T>(options: RequestOptions): Promise<T> {
         body.request_id,
         response.statusCode,
       )
+    if (boxRead) {
+      const echoes = Object.entries(response.header || {}).filter(
+        ([k]) => k.toLowerCase() === 'x-task-box-read-version',
+      )
+      if (echoes.length !== 1 || echoes[0]?.[1] !== '2') {
+        if (boxRead === 'compatible' && !echoes.length) return compatibleBoxData(body.data) as T
+        throw new RequestError(
+          '任务盒读取能力暂不可用，请稍后重试。',
+          -3,
+          'BOX_VERSION_UNCONFIRMED',
+        )
+      }
+    }
     return body.data
   } catch (error) {
     if (feedbackEpoch !== session.getEpoch())

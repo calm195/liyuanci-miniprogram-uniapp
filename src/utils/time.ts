@@ -44,7 +44,7 @@ function clock(parts: ReturnType<typeof beijingParts>): string {
 // 严格版：时间不可用时抛错，供需要中断流程的校验场景使用。
 export function beijingTime(utc: string): string {
   const instant = toInstant(utc)
-  if (instant === null) throw new Error('服务端时间不可用，请刷新。')
+  if (instant === null) throw new Error('服务端时间不可用。')
   const parts = beijingParts(instant)
   return `${parts.year}-${pad(parts.month)}-${pad(parts.day)} ${clock(parts)}:${pad(parts.second)}`
 }

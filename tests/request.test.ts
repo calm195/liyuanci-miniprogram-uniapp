@@ -337,10 +337,15 @@ test('T013 / REQ-002、015、018：0.2.0扫描单次查询、首次省略及重�
 
 async function loadApi(name: string) {
   Object.assign(globalThis, { __auditedRequest: request })
-  const source = readFileSync(new URL(`../src/api/${name}.ts`, import.meta.url), 'utf8').replace(
-    "import { request } from '@/utils/request'",
-    'const request = globalThis.__auditedRequest',
-  )
+  const source = readFileSync(new URL(`../src/api/${name}.ts`, import.meta.url), 'utf8')
+    .replace(
+      "import { request } from '@/utils/request'",
+      'const request = globalThis.__auditedRequest',
+    )
+    .replace(
+      "'@/utils/task-box'",
+      JSON.stringify(new URL('../src/utils/task-box.ts', import.meta.url).href),
+    )
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
   }).outputText
@@ -359,6 +364,7 @@ test('REQ-003、018：真实列表适配透传不透明签名游标与分页，�
     sent.url,
     `${config.apiBaseUrl}/wishes?category=help&cursor=${encodeURIComponent(cursor)}&limit=20`,
   )
+  assert.equal((sent.header as Record<string, string>)['X-Task-Box-Version'], '1')
   await api.listWishes(true, { cursor, limit: 50, state: 'draft', category: 'help' })
   assert.equal(
     sent.url,
@@ -715,5 +721,48 @@ test('评论核实按大小写无关的 Retry-After 读取正整数秒，非法�
     }
   } finally {
     Object.assign(uni, { request: previous })
+  }
+})
+
+test('任务盒 GET 回显忽略大小写，缺能力不采纳筛选。混排只保留旧读，写入不附读取头', async () => {
+  config.useMock = false
+  config.apiBaseUrl = 'https://synthetic.invalid/api/v1'
+  const old = uni.request
+  let header: Record<string, string> = {}
+  const sentHeaders: Record<string, string>[] = []
+  try {
+    Object.assign(uni, {
+      request: (o: { header: Record<string, string>; success: (x: unknown) => void }) => {
+        sentHeaders.push(o.header)
+        o.success({
+          statusCode: 200,
+          header,
+          data: {
+            code: 0,
+            request_id: 'fake',
+            data: {
+              items: [{ id: 'one', task_count: 1, card_kinds: ['运动'] }],
+              quota: { remaining: 1 },
+            },
+          },
+        })
+      },
+    })
+    const strict = { url: '/wishes?category=task_box', boxRead: 'required' }
+    await assert.rejects(request(strict), { error_code: 'BOX_VERSION_UNCONFIRMED' })
+    assert.equal(sentHeaders[0]?.['X-Task-Box-Version'], '1')
+    assert.equal(sentHeaders[0]?.['X-Task-Box-Read-Version'], '2')
+    assert.deepEqual(await request({ url: '/wishes', boxRead: 'compatible' }), {
+      items: [{ id: 'one' }],
+    })
+    assert.equal(sentHeaders.length, 2)
+    header = { 'x-task-box-read-version': '2' }
+    assert.equal((await request(strict)).items[0].task_count, 1)
+    header = { 'x-task-box-read-version': '2', 'X-Task-Box-Read-Version': '2' }
+    await assert.rejects(request(strict), { error_code: 'BOX_VERSION_UNCONFIRMED' })
+    await request({ url: '/wishes', method: 'POST', boxRead: 'required' })
+    assert.equal(sentHeaders.at(-1)?.['X-Task-Box-Read-Version'], undefined)
+  } finally {
+    uni.request = old
   }
 })

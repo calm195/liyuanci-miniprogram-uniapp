@@ -94,6 +94,8 @@ async function setup({
     onUploadProgress: (percent: number) => progress.push(percent),
   }
   return {
+    uploadMediaFile: runtime.uploadMediaFile,
+    session: { getEpoch: () => epoch },
     upload: () => runtime.uploadMediaFile(options, { recovery, active: () => visible }),
     requestCalls,
     uploads,
@@ -305,5 +307,80 @@ test('换号和离页都停止当前确认和自动回退', async () => {
     })
     await assert.rejects(scenario.upload(), /会话或页面已变化/)
     assert.equal(scenario.requestCalls.length, 1)
+  }
+})
+
+async function feedbackService(fixture: Awaited<ReturnType<typeof setup>>) {
+  const source = readFileSync(new URL('../src/api/task-box.ts', import.meta.url), 'utf8')
+  const api = await loadRuntime(source, {
+    RequestError,
+    createImageDownloadQueue: () => ({}),
+    session: fixture.session,
+    uploadMediaFile: fixture.uploadMediaFile,
+  })
+  return {
+    upload: (taskId = 'task-a', version = 3, key = 'same-key', path = 'temporary-photo') =>
+      api.uploadFeedback(path, { id: taskId, version }, key, {
+        active: () => true,
+        recovery: fixture.recovery,
+      }),
+    failure: api.boxFailure,
+  }
+}
+const reviewing = new RequestError('待审', 409, 'MEDIA_REVIEW_PENDING', '', 409)
+const approved = { id: 'image-id', status: 'approved', version: 1 }
+
+test('任务反馈直传绑定任务与版本，检查中同票据核实，拒绝切换原图、键、任务或账号', async () => {
+  let n = 0
+  const fixture = await setup({
+    confirm: () => {
+      if (n++ === 0) throw reviewing
+      return approved
+    },
+  })
+  const api = await feedbackService(fixture)
+  await assert.rejects(api.upload(), /待审/)
+  assert.match(api.failure(reviewing), /原图重试/)
+  assert.equal((fixture.requestCalls[0]?.data as Request).value, 'task-a:3')
+  assert.deepEqual(fixture.requestCalls[0]?.header, original)
+  await assert.rejects(api.upload('task-b'), /已变化/)
+  await assert.rejects(api.upload('task-a', 4), /已变化/)
+  await assert.rejects(api.upload('task-a', 3, 'other'), /已变化/)
+  await assert.rejects(api.upload('task-a', 3, 'same-key', 'other-path'), /已变化/)
+  assert.deepEqual(await api.upload(), approved)
+  fixture.changeSession()
+  await assert.rejects(api.upload(), /已变化/)
+  assert.equal(fixture.uploads.length, 1)
+  assert.deepEqual(
+    fixture.requestCalls.slice(1).map((o) => o.header),
+    [confirmationHeaders, confirmationHeaders],
+  )
+  assert.equal(fixture.uploads[0]?.header, undefined)
+})
+test('反馈中转同键同图保留版本，收到 approved 后才接受图片', async () => {
+  let n = 0
+  const fixture = await setup({
+    intent: () => {
+      throw new RequestError('旧API', 404, '', '', 404)
+    },
+    fallback: () => {
+      n++
+      if (n === 1) throw reviewing
+      if (n === 2) return { ...approved, status: 'pending' }
+      return approved
+    },
+  })
+  const api = await feedbackService(fixture)
+  await assert.rejects(api.upload(), /待审/)
+  await assert.rejects(api.upload(), /接口返回格式错误/)
+  assert.deepEqual(await api.upload(), approved)
+  assert.equal(fixture.uploads.length, 0)
+  assert.equal(fixture.requestCalls.length, 4)
+  for (const req of fixture.requestCalls.slice(1)) {
+    assert.equal(req.url, '/task-box-feedback-images')
+    assert.equal(req.method, 'POST')
+    assert.equal(req.filePath, 'temporary-photo')
+    assert.deepEqual(req.header, original)
+    assert.deepEqual(req.uploadFormData, { task_id: 'task-a', expected_version: '3' })
   }
 })

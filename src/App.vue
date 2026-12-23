@@ -5,6 +5,7 @@ import { refreshDictionaries } from '@/features/dictionaries/load'
 import { onAppShow, onAppHide, onThemeChange } from '@dcloudio/uni-app'
 import { useUserStore } from '@/stores/user'
 import { config } from '@/config'
+import { RequestError } from '@/utils/request'
 import { session } from '@/utils/session'
 import { useEntryStore } from '@/stores/entry'
 import { useDeletionStore } from '@/stores/deletion'
@@ -15,7 +16,14 @@ import type { SharePageVisit } from '@/utils/weixin-page-share'
 const theme = useThemeStore()
 const unread = useUnreadStore()
 let foreground: 'background' | 'waiting' | 'preview' | 'normal' = 'background'
+let validationRun = 0
+let validationTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+function stopValidation() {
+  validationRun++
+  globalThis.clearTimeout(validationTimer)
+}
 onAppHide(() => {
+  stopValidation()
   foreground = 'background'
   unread.stop()
 })
@@ -31,20 +39,55 @@ const deletion = useDeletionStore()
 watch(
   () => deletion.submitting || deletion.uncertain,
   (paused) => {
-    if (paused) unread.stop()
-    else if (foreground === 'normal') unread.start()
+    if (paused) {
+      stopValidation()
+      unread.stop()
+    } else if (foreground === 'normal') unread.start()
   },
   { flush: 'sync' },
 )
 function resumeSession() {
   if (deletion.submitting || deletion.uncertain) return
   unread.start()
-  void useUserStore()
-    .refresh(false, true)
-    .then(() => useCommentIdentity().refresh())
-    .catch(() => {
-      /* 请求层已展示安全错误提示，资格校验失败保持关闭。 */
-    })
+  stopValidation()
+  const user = useUserStore()
+  const run = validationRun
+  const epoch = session.getEpoch()
+  const active = () =>
+    run === validationRun &&
+    foreground === 'normal' &&
+    epoch === session.getEpoch() &&
+    !deletion.submitting &&
+    !deletion.uncertain
+  // 启动时服务短暂不可用，只复核原会话，不触发登录或重放之前的业务操作。
+  async function validate(attempt: number) {
+    if (!active() || (attempt > 0 && (!session.getToken() || user.validated || user.busy))) return
+    try {
+      await user.refresh(false, true)
+    } catch (error) {
+      if (!active() || !session.getToken() || !(error instanceof RequestError)) return
+      const delay = [2000, 5000, 15000][attempt]
+      if (
+        !delay ||
+        (error.retryAfter ?? 0) > 2147483 ||
+        !(
+          error.statusCode >= 500 ||
+          ['REQUEST_TIMEOUT', 'REQUEST_TRANSPORT_FAILED'].includes(error.error_code)
+        )
+      )
+        return
+      validationTimer = globalThis.setTimeout(
+        () => void validate(attempt + 1),
+        Math.max(delay, (error.retryAfter ?? 0) * 1000),
+      )
+      return
+    }
+    if (active() && user.validated)
+      await useCommentIdentity()
+        .refresh()
+        .catch(() => {})
+  }
+  void validate(0)
 }
 onAppShow(() => {
   theme.updateSystemMode()
@@ -61,6 +104,7 @@ uni.$on('app:share-page-visible', ({ brandPreview, shareHome, firstShow }: Share
   if (foreground === 'background') return
   if (brandPreview || isShareBrowseOnly()) {
     if (foreground !== 'preview') {
+      stopValidation()
       unread.stop()
       if (!brandPreview) refreshPublicDictionaries()
     }

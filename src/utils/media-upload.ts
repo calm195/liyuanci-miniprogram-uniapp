@@ -15,6 +15,8 @@ type Options<T> = {
   header: Record<string, string>
   timeout: number
   uploadFormData?: Record<string, string>
+  // 直传票据按目标用途绑定授权所需字段。普通资料继续只使用版本。
+  reservationValue?: string
   onUploadProgress?: (percent: number) => void
   validReceipt: (receipt: T) => boolean
 }
@@ -177,7 +179,9 @@ export async function uploadMediaFile<T>(
         size,
         name: 'photo',
         media: 'application/octet-stream',
-        ...(options.uploadFormData ? { value: options.uploadFormData.expected_version } : {}),
+        ...(options.uploadFormData
+          ? { value: options.reservationValue ?? options.uploadFormData.expected_version }
+          : {}),
       },
     })
     guard()
