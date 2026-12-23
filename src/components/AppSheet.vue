@@ -35,7 +35,7 @@ const emit = defineEmits<{ close: [] }>()
 .app-sheet-backdrop {
   position: absolute;
   inset: 0;
-  background: rgb(9 29 61 / 50%);
+  background: var(--sheet-shade, rgb(9 29 61 / 50%));
 }
 .app-sheet {
   position: relative;
