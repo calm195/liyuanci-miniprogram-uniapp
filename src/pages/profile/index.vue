@@ -92,6 +92,7 @@ const groups = [
   ],
   [
     { label: '个人资料与隐私', icon: 'settings', url: '/pages/settings/index' },
+    { label: '分享鲤愿池', icon: 'send', url: '/pages/share/index' },
     { label: '反馈建议', icon: 'chat', url: '/pages/feedback/index' },
     { label: '黑名单', icon: 'ban', url: '/pages/blacklist/index' },
     { label: '警告与申诉', icon: 'shield', url: '/pages/safety/index' },

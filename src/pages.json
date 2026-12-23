@@ -9,52 +9,38 @@
       }
     },
     {
+      "path": "pages/share/index",
+      "style": {
+        "navigationBarTitleText": "鲤愿池"
+      }
+    },
+    {
       "path": "pages/task-box/index",
-      "style": { "navigationBarTitleText": "任务盒", "enablePullDownRefresh": true }
+      "style": {
+        "navigationBarTitleText": "任务盒",
+        "enablePullDownRefresh": true
+      }
     },
     {
       "path": "pages/task-box/history",
-      "style": { "navigationBarTitleText": "往期任务盒", "enablePullDownRefresh": true }
+      "style": {
+        "navigationBarTitleText": "往期任务盒",
+        "enablePullDownRefresh": true
+      }
     },
     {
       "path": "pages/task-box/mine",
-      "style": { "navigationBarTitleText": "我的任务盒", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/events/detail",
-      "style": { "navigationBarTitleText": "活动征集", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/events/mine",
-      "style": { "navigationBarTitleText": "我的资料投稿", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/events/receipt",
-      "style": { "navigationBarTitleText": "投稿回执", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/events/external",
-      "style": { "navigationBarTitleText": "外部征集" }
-    },
-    {
-      "path": "pages/guides/index",
-      "style": { "navigationBarTitleText": "校园攻略", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/guides/detail",
-      "style": { "navigationBarTitleText": "攻略详情", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/guides/mine",
-      "style": { "navigationBarTitleText": "我的攻略", "enablePullDownRefresh": true }
-    },
-    {
-      "path": "pages/guides/editor",
-      "style": { "navigationBarTitleText": "编辑攻略", "enablePullDownRefresh": true }
+      "style": {
+        "navigationBarTitleText": "我的任务盒",
+        "enablePullDownRefresh": true
+      }
     },
     {
       "path": "pages/hashtags/index",
-      "style": { "navigationBarTitleText": "话题", "enablePullDownRefresh": true }
+      "style": {
+        "navigationBarTitleText": "话题",
+        "enablePullDownRefresh": true
+      }
     },
     {
       "path": "pages/hot-content/index",
@@ -67,13 +53,6 @@
       "path": "pages/login/index",
       "style": {
         "navigationBarTitleText": "登录"
-      }
-    },
-    {
-      "path": "pages/verification/index",
-      "style": {
-        "navigationBarTitleText": "身份认证",
-        "enablePullDownRefresh": true
       }
     },
     {
@@ -99,13 +78,6 @@
       }
     },
     {
-      "path": "pages/applications/index",
-      "style": {
-        "navigationBarTitleText": "我的应愿",
-        "enablePullDownRefresh": true
-      }
-    },
-    {
       "path": "pages/public-profile/index",
       "style": {
         "navigationBarTitleText": "公开主页",
@@ -121,13 +93,8 @@
     },
     {
       "path": "pages/feedback/index",
-      "style": { "navigationBarTitleText": "反馈建议" }
-    },
-    {
-      "path": "pages/chat/index",
       "style": {
-        "navigationBarTitleText": "匿名聊天",
-        "enablePullDownRefresh": true
+        "navigationBarTitleText": "反馈建议"
       }
     },
     {
@@ -145,13 +112,6 @@
       }
     },
     {
-      "path": "pages/settings/index",
-      "style": {
-        "navigationBarTitleText": "个人资料与隐私",
-        "enablePullDownRefresh": true
-      }
-    },
-    {
       "path": "pages/blacklist/index",
       "style": {
         "navigationBarTitleText": "黑名单",
@@ -162,13 +122,6 @@
       "path": "pages/report/index",
       "style": {
         "navigationBarTitleText": "举报内容",
-        "enablePullDownRefresh": true
-      }
-    },
-    {
-      "path": "pages/safety/index",
-      "style": {
-        "navigationBarTitleText": "警告与申诉",
         "enablePullDownRefresh": true
       }
     },
@@ -358,7 +311,10 @@
     },
     {
       "path": "pages/comments/history",
-      "style": { "navigationBarTitleText": "我的评论", "enablePullDownRefresh": true }
+      "style": {
+        "navigationBarTitleText": "我的评论",
+        "enablePullDownRefresh": true
+      }
     },
     {
       "path": "pages/whispers/settings",
@@ -428,5 +384,132 @@
         "text": "我的"
       }
     ]
-  }
+  },
+  "subPackages": [
+    {
+      "root": "pages/guides",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "校园攻略",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "detail",
+          "style": {
+            "navigationBarTitleText": "攻略详情",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "mine",
+          "style": {
+            "navigationBarTitleText": "我的攻略",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "editor",
+          "style": {
+            "navigationBarTitleText": "编辑攻略",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/events",
+      "pages": [
+        {
+          "path": "detail",
+          "style": {
+            "navigationBarTitleText": "活动征集",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "mine",
+          "style": {
+            "navigationBarTitleText": "我的资料投稿",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "receipt",
+          "style": {
+            "navigationBarTitleText": "投稿回执",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "external",
+          "style": {
+            "navigationBarTitleText": "外部征集"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/settings",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "个人资料与隐私",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/verification",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "身份认证",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/applications",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "我的应愿",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/safety",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "警告与申诉",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/chat",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "匿名聊天",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    }
+  ]
 }
