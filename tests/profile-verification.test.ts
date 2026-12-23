@@ -82,7 +82,7 @@ test('我的页头根据会话与认证状态展示登录、校区和唯一认�
   assert.match(subtitle.value, /重新登录/)
   user.expired = false
   user.isLoggedIn = true
-  assert.equal(verificationCard.value.action, '核对')
+  assert.equal(verificationCard.value, null)
   assert.equal(subtitle.value, '个人资料与隐私')
   user.validated = true
   for (const [state, action] of Object.entries({

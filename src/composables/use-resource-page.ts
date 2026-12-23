@@ -16,7 +16,7 @@ export function resourceFailure(failure: unknown): string {
   if (failure.statusCode === 403)
     return '账号当前受限，暂时无法访问或操作资料，可前往警告与申诉查看。'
   if (failure.statusCode === 404) return '资料已下架或当前不可访问。'
-  if (failure.statusCode === 409) return '资料或反馈已变化，请核对刷新后的内容再操作。'
+  if (failure.statusCode === 409) return '资料或反馈已变化，请核对当前内容再操作。'
   if (failure.statusCode === 429) return '操作较频繁，请稍后重试。'
   if (failure.statusCode === 400 || failure.statusCode === 413 || failure.statusCode === 415)
     return '请求参数不符合要求，请重新操作。'

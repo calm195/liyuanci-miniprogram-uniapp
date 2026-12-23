@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, ref, watch } from 'vue'
 import AppNotice from '@/components/AppNotice.vue'
 import type { useLearningComments } from '@/composables/use-learning-comments'
@@ -24,7 +25,6 @@ const {
   loading,
   listError,
   transientRead,
-  retryAppend,
   notice,
   actionError,
   uncertain,
@@ -118,11 +118,14 @@ function chooseReport(event: { detail: { value: string | number } }) {
       当前仅可阅读授课体验。
     </text>
     <AppNotice :message="transientRead ? listError : ''" kind="error" floating-only />
+    <AutomaticRead
+      scope="comments"
+      :enabled="!!listError && transientRead"
+      :busy="loading || editing || !!pending || !!report"
+      @read="retry()"
+    />
     <view v-if="listError" class="experience-status">
       <text v-if="!transientRead">{{ listError }}</text>
-      <button :id="prefix + '-comments-retry'" class="experience-link" @click="retry()">
-        {{ retryAppend ? '重试加载更多' : '重新读取' + label }}
-      </button>
     </view>
     <text v-else-if="loading && total === null" role="status" class="experience-status">
       正在读取{{ label }}…
@@ -340,13 +343,12 @@ function chooseReport(event: { detail: { value: string | number } }) {
           <button class="ui-button" :disabled="currentReportWrite?.sending" @click="closeReport()">
             取消
           </button>
-          <button
-            v-if="!report.loading && !report.types.length && !currentReportWrite"
-            class="ui-button"
-            @click="showReport(report.id)"
-          >
-            重新读取类型
-          </button>
+          <AutomaticRead
+            scope="types"
+            :enabled="!!(!report.types.length && !currentReportWrite)"
+            :busy="!!report.loading"
+            @read="showReport(report.id)"
+          />
           <button
             v-if="report.types.length || currentReportWrite"
             :id="prefix + '-comment-report-submit'"

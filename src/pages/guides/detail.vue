@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppNotice from '@/components/AppNotice.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
@@ -40,6 +41,7 @@ const entry = ref<GuideDetail>()
 const comments = ref<InstanceType<typeof GuideComments>>()
 const favorite = ref<InstanceType<typeof FavoriteButton>>()
 const busy = ref(false)
+const retryable = ref(false)
 const visible = ref(false)
 const sharedEntry = ref(false)
 const browseOnly = ref(false)
@@ -105,7 +107,7 @@ async function readAfterImageFailure(image: string, status: number) {
       fresh.public_revision === previous
     ) {
       entry.value = undefined
-      error.value = '攻略暂时不可见，请重新读取。'
+      error.value = '攻略暂时不可见，请稍后查看。'
     }
   } finally {
     if (page === visibilityGeneration) checkingImage.value = false
@@ -119,6 +121,7 @@ async function load(renew = false, failedImage?: string, failedRevision?: number
     entry.value = undefined
   }
   busy.value = true
+  retryable.value = false
   error.value = ''
   try {
     const fresh = await getGuide(id.value, browseOnly.value)
@@ -140,7 +143,10 @@ async function load(renew = false, failedImage?: string, failedRevision?: number
     return entry.value
   } catch (failure) {
     if (run !== generation) return
-    if (failure instanceof RequestError && [401, 403, 404, 410].includes(failure.statusCode)) {
+    retryable.value = !(
+      failure instanceof RequestError && [401, 403, 404, 410].includes(failure.statusCode)
+    )
+    if (!retryable.value) {
       delete recovery.guides[id.value]
       discardCommentLocation('guide', id.value)
     }
@@ -368,14 +374,12 @@ onPullDownRefresh(async () => {
     </view>
     <text v-if="busy && !entry" class="ui-state">正在读取攻略…</text>
     <AppNotice :message="error" kind="error" />
-    <button
-      v-if="error && id"
-      class="ui-button"
-      :loading="isPageActionPending('guide-detail-retry')"
-      @click="runPageAction(() => load(true), 'guide-detail-retry')"
-    >
-      重新读取
-    </button>
+    <AutomaticRead
+      scope="guides/detail"
+      :enabled="!!(error && id && retryable)"
+      :busy="busy || checkingImage"
+      @read="load(true)"
+    />
   </AppPage>
 </template>
 

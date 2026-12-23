@@ -37,7 +37,7 @@ export async function getPublicMatchmaking(id: string) {
   const activity = parseMatchmakingActivity(
     await request({ url: `${publicActivities}/${id}`, auth: false, silent: true }),
   )
-  if (activity.id !== id) throw new Error('活动返回目标不匹配，请刷新。')
+  if (activity.id !== id) throw new Error('活动返回目标不匹配。')
   assertPublicActivity(activity)
   return activity
 }
@@ -68,7 +68,7 @@ export async function listMatchmaking(page = 1) {
 }
 export async function getMatchmaking(id: string) {
   const detail = parseMatchmakingDetail(await call(path(id)))
-  if (detail.activity.id !== id) throw new Error('活动返回目标不匹配，请刷新。')
+  if (detail.activity.id !== id) throw new Error('活动返回目标不匹配。')
   return detail
 }
 export async function getMatchmakingAccountProfile() {
@@ -79,7 +79,7 @@ export async function writeMatchmaking(command: MatchmakingCommand) {
   if (command.kind === 'profile') {
     const profile = parseMatchmakingPreferences(command.input.profile)
     if (!Number.isSafeInteger(command.input.expected_version) || command.input.expected_version < 0)
-      throw new Error('个人资料版本无效，请刷新。')
+      throw new Error('个人资料版本无效。')
     return parseMatchmakingReceipt(
       await call(
         '/matchmaking/profile',

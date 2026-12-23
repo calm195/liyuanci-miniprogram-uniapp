@@ -84,7 +84,7 @@ const page = useLearningScreen(
         model.compose(previous)
       else notice.value = '请核对本次发言资格和评论的最新状态。'
     } catch {
-      if (current()) notice.value = '暂时无法核对原短评，请返回我的评论刷新后重试。'
+      if (current()) notice.value = '暂时无法核对原短评，请在我的评论中核对。'
     }
   },
   () => {

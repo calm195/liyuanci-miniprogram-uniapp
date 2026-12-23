@@ -224,3 +224,51 @@ test('切换攻略图库图片使上一张的原图回执失效', async () => {
   assert.equal(body.original.value, second + '-original')
   assert.equal(body.detectionHint(second), '配图检测中')
 })
+
+test('攻略恢复只读取临时失败的配图，拒绝访问和已成功图片不会重发', async () => {
+  const ids = [asset(1), asset(2), asset(3)]
+  class GuideImageError extends Error {
+    statusCode: number
+    constructor(code: number) {
+      super()
+      this.statusCode = code
+    }
+  }
+  const calls: string[] = []
+  const denied: string[] = []
+  const body = await loadRuntime(
+    pageScript(new URL('../src/components/GuideBody.vue', import.meta.url)) +
+      '\nexport {recoverThumbnails, pendingThumbnails, thumbnails}',
+    {
+      ...markdown,
+      GuideImageError,
+      guideImageUrl: () => '/thumbnail',
+      defineProps: () =>
+        reactive({
+          blocks: [],
+          imageIds: ids,
+          images: ids.map((id) => ({ id, status: 'ready' })),
+          version: 1,
+          scope: { kind: 'owner' },
+        }),
+      defineEmits: () => (_event: string, id: string) => denied.push(id),
+      onUnmounted: () => {},
+      session: { getEpoch: () => 1 },
+      downloadGuideImage: async (image: { id: string }) => {
+        calls.push(image.id)
+        if (image.id === ids[1]) throw new GuideImageError(403)
+        if (image.id === ids[0] && calls.length === 1) throw new GuideImageError(503)
+        return image.id
+      },
+    },
+  )
+  await settle()
+  assert.deepEqual(denied, [ids[1]])
+  assert.deepEqual(body.pendingThumbnails.value, [ids[0]])
+  body.recoverThumbnails()
+  body.recoverThumbnails()
+  await settle()
+  assert.deepEqual(calls, [...ids, ids[0]])
+  assert.equal(body.pendingThumbnails.value.length, 0)
+  assert.equal(body.thumbnails.value[ids[1]!].path, '')
+})

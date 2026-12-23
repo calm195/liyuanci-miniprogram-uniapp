@@ -188,7 +188,7 @@ async function downloadFile() {
   try {
     const value = await getResourceDownload(resource.id, resource.version)
     if (!active()) return
-    if (value.file?.id !== resource.file.id) throw new Error('资料文件已变化，请刷新后重试。')
+    if (value.file?.id !== resource.file.id) throw new Error('资料文件已变化。')
     const transfer = downloadResourceFile(value, (percent) => {
       if (active()) downloadProgress.value = percent
     })

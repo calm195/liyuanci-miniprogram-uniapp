@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -276,7 +277,7 @@ async function load(more = false) {
       error.value =
         e instanceof RequestError && [401, 403].includes(e.statusCode)
           ? '当前账号暂无查看权限。'
-          : '读取失败，请刷新后重试。'
+          : '读取失败，请稍后查看。'
     }
   } finally {
     finish(current)
@@ -296,7 +297,7 @@ async function refreshWarning() {
       selected.value = null
       warnings.value = warnings.value.filter((item) => item.id !== warning.id)
       stopTimer()
-      notice.value = '警告状态已更新，请刷新列表。'
+      notice.value = '警告状态已更新，请稍后查看。'
       return
     }
     if (!validWarning(latest)) throw new Error('警告时间异常')
@@ -306,7 +307,7 @@ async function refreshWarning() {
     if (active()) {
       selected.value = null
       stopTimer()
-      error.value = '确认时间核验失败，请刷新警告后重试。'
+      error.value = '确认时间核验失败，请稍后查看。'
     }
   } finally {
     finish(current)
@@ -393,7 +394,7 @@ async function appeal() {
           body: input.body,
         })
       ) {
-        error.value = '请重新读取当前处罚，核对上次申诉状态。'
+        error.value = '请核对当前处罚与上次申诉状态。'
         return
       }
       pending = { input, key: commandKey }
@@ -543,6 +544,7 @@ useLoginRefresh(() => load())
             : '尚未阅读 · 打开后需阅读 30 秒'
         }}</text>
         <button
+          v-if="activeWarning?.id !== warning.id"
           class="ui-button"
           :disabled="busy || writing || !permitted('postMeWarningsIdDisplay')"
           :loading="isPageActionPending('pages-safety-index-button-4' + ':' + warning.id)"
@@ -553,7 +555,7 @@ useLoginRefresh(() => load())
             )
           "
         >
-          {{ warning.first_displayed_at ? '核对剩余时间' : '阅读警告' }}
+          {{ warning.first_displayed_at ? '继续阅读警告' : '阅读警告' }}
         </button>
         <template v-if="activeWarning?.id === warning.id">
           <text v-if="warning.confirmable_at" class="ui-copy"
@@ -568,19 +570,6 @@ useLoginRefresh(() => load())
                   : '正在核对时间'
             }}，确认阅读不会自动解除处罚。</text
           >
-          <button
-            class="ui-button"
-            :disabled="busy || writing"
-            :loading="isPageActionPending('pages-safety-index-button-5' + ':' + warning.id)"
-            @click="
-              runPageAction(
-                () => refreshWarning(),
-                'pages-safety-index-button-5' + ':' + warning.id,
-              )
-            "
-          >
-            核对服务端确认时间
-          </button>
           <button
             class="ui-button"
             :disabled="busy || writing || !mayAck"
@@ -655,14 +644,12 @@ useLoginRefresh(() => load())
     >
       加载下一页
     </button>
-    <button
-      v-if="error && !uncertain && user.isLoggedIn"
-      class="ui-link"
-      :disabled="busy || writing"
-      @click="load()"
-    >
-      重新读取
-    </button>
+    <AutomaticRead
+      scope="safety/index"
+      :enabled="!!(error && !body && !selected && !uncertain && user.isLoggedIn)"
+      :busy="!!(busy || writing)"
+      @read="load()"
+    />
     <AppNotice :message="notice" kind="info" />
     <AppNotice :message="error" kind="error" />
   </AppPage>

@@ -17,6 +17,7 @@ export function clearDeletionLocal(owner: string) {
     (kind) =>
       PREFIX + ['content-draft-v1', api, kind, owner].map(encodeURIComponent).join(':') + ':',
   )
+  drafts.push(PREFIX + ['task-box-submit', api, owner].map(encodeURIComponent).join(':') + ':')
   const keys = new Set([
     preferenceKey(owner),
     'liyuanci:hidden-wishes:' + api + ':' + owner,

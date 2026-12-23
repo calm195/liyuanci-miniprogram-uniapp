@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppNotice from '@/components/AppNotice.vue'
 import { ref } from 'vue'
 import AppPage from '@/components/AppPage.vue'
@@ -53,14 +54,19 @@ function select(value: GuideCategory | '') {
       {{ keyword ? '没有找到匹配的攻略。' : '这个分类暂无攻略。' }}
     </text>
     <AppNotice :message="error" kind="error" />
-    <button
-      v-if="cursor || error"
+    <AutomaticRead
+      scope="guides/index"
+      :enabled="!!(error && !cursor)"
+      :busy="!!busy"
+      @read="load(false)"
+    /><button
+      v-if="cursor"
       class="ui-button"
       :disabled="busy"
       :loading="busy && !!cursor"
       @click="load(!!cursor)"
     >
-      {{ cursor ? '加载下一页' : '重新读取' }}
+      加载下一页
     </button>
   </AppPage>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   onHide,
@@ -120,6 +121,7 @@ const mutating = ref(false)
 const error = ref('')
 const storageError = ref('')
 const recoveryDamaged = ref(false)
+const cleanupFailed = ref(false)
 const dirty = ref(false)
 const conflict = ref(false)
 const revisionRead = ref(false)
@@ -242,11 +244,12 @@ function note(
 function storageFailure(failure: unknown) {
   const kind = failure instanceof GuideRecoveryError ? failure.kind : 'write'
   recoveryDamaged.value = kind === 'damaged'
+  cleanupFailed.value = kind === 'clear'
   storageError.value =
     kind === 'damaged'
       ? '本机副本记录损坏，已保留原记录。请在我的攻略核对服务端状态。'
       : kind === 'read'
-        ? '本机副本暂时无法读取，请重试。'
+        ? '本机副本暂时无法读取。'
         : kind === 'clear'
           ? '本机副本暂未清理，可重试清理。'
           : '本机副本暂时无法写入，请停留本页并重试。'
@@ -420,6 +423,9 @@ async function restoreHistory(again = false) {
   schedulePoll()
 }
 
+// 临时下载错误可以重新读取；服务端明确撤权的图片须等待新版稿件。
+const failedThumbnails = ref(new Set<string>())
+const recoveringThumbnails = ref(false)
 async function imagePath(entry: ImageEntry, run: number, account: number) {
   if (
     !entry.media ||
@@ -435,18 +441,20 @@ async function imagePath(entry: ImageEntry, run: number, account: number) {
       { kind: 'owner' },
       imageIds.value,
     )
-    if (current(run, account) && entries.value.includes(entry)) entry.path = path
+    if (current(run, account) && entries.value.includes(entry)) {
+      entry.path = path
+      failedThumbnails.value.delete(entry.key)
+    }
   } catch (failure) {
+    if (!current(run, account) || !entries.value.includes(entry)) return
     if (
-      current(run, account) &&
-      entries.value.includes(entry) &&
       failure instanceof GuideImageError &&
       failure.statusCode &&
-      [401, 403, 404].includes(failure.statusCode) &&
-      id.value &&
-      !conflict.value
-    )
-      imageInvalidated('editor', entry.media.id)
+      [401, 403, 404, 410].includes(failure.statusCode)
+    ) {
+      failedThumbnails.value.delete(entry.key)
+      if (id.value && !conflict.value) imageInvalidated('editor', entry.media.id)
+    } else failedThumbnails.value.add(entry.key)
   }
 }
 function mergeImage(image: GuideImage) {
@@ -561,7 +569,7 @@ async function load(comparing = false, unavailableImage?: InvalidImage) {
       hiddenSnapshots.value = true
       preview.value = false
       error.value = '当前无法读取攻略，请重新核对登录或权限。'
-    } else error.value = '暂时无法读取攻略，请重试。'
+    } else error.value = '暂时无法读取攻略。'
   } finally {
     if (current(run, account)) reading.value = false
   }
@@ -1444,13 +1452,13 @@ async function openWindow() {
     try {
       await user.refresh(false, true)
     } catch {
-      error.value = '身份暂时无法核对，请重试。'
+      error.value = '身份暂时无法核对。'
     } finally {
       if (epoch.value === account) reading.value = false
     }
   }
   if (account !== epoch.value || !visible || !signedIn.value || !user.validated || !user.user?.id) {
-    if (account === epoch.value && !error.value) error.value = '正在核对登录身份，请重试。'
+    if (account === epoch.value && !error.value) error.value = '正在核对登录身份。'
     return
   }
   if (id.value && authorizedOwner && authorizedOwner !== user.user.id) {
@@ -1478,10 +1486,21 @@ async function reload() {
   else if (queuedImageRead) await drainImageRead()
   else if (id.value && (!pending.value || hiddenSnapshots.value)) await load(conflict.value)
 }
-function retryMissingImages() {
-  if (hiddenSnapshots.value || accessBlocked.value) return
-  missingSnapshots.value = {}
-  for (const entry of entries.value) void imagePath(entry, generation, epoch.value)
+const hasFailedThumbnails = computed(() =>
+  entries.value.some((entry) => !entry.path && failedThumbnails.value.has(entry.key)),
+)
+async function recoverThumbnails() {
+  if (!visible || hiddenSnapshots.value || accessBlocked.value || recoveringThumbnails.value) return
+  recoveringThumbnails.value = true
+  try {
+    await Promise.all(
+      entries.value
+        .filter((entry) => failedThumbnails.value.has(entry.key))
+        .map((entry) => imagePath(entry, generation, epoch.value)),
+    )
+  } finally {
+    recoveringThumbnails.value = false
+  }
 }
 function previewDraft(selection?: GuideEditorSelection) {
   if (!visible || hiddenSnapshots.value || !signedIn.value) return
@@ -1544,6 +1563,7 @@ watch(
     mutating.value = false
     titleActive = false
     recoveryChoices.value = []
+    failedThumbnails.value.clear()
     missingSnapshots.value = {}
     storageError.value = ''
     error.value = '请核对登录身份后恢复攻略。'
@@ -2015,36 +2035,40 @@ onPullDownRefresh(async () => {
     <text v-if="reading && !revisionRead" class="ui-state">正在读取攻略…</text>
     <AppNotice :message="storageError" kind="error" />
     <AppNotice :message="error" :kind="pending ? 'uncertain' : 'error'" />
-    <template v-if="storageError && recoveryDamaged && !windowReady && owner">
-      <button
-        v-if="id"
-        class="ui-button"
-        :disabled="reading"
-        :loading="isPageActionPending('guide-check-server')"
-        @click="runPageAction(() => load(), 'guide-check-server')"
-      >
-        核对服务端稿件
-      </button>
-      <navigator v-else class="ui-button" url="/pages/guides/mine">到我的攻略核对</navigator>
-    </template>
-    <button
-      v-if="
-        storageError || (error && (hiddenSnapshots || (!pending && (conflict || !revisionRead))))
-      "
+    <navigator
+      v-if="storageError && recoveryDamaged && !windowReady && owner"
       class="ui-button"
+      url="/pages/guides/mine"
+      >到我的攻略核对</navigator
+    >
+    <AutomaticRead
+      scope="guide-draft"
+      :enabled="!!(storageError && !windowReady && !recoveryDamaged && signedIn)"
+      :busy="reading || busy"
+      @read="openWindow()"
+    />
+    <AutomaticRead
+      scope="guide"
+      :enabled="
+        !!(!storageError && error && (hiddenSnapshots || (!pending && (conflict || !revisionRead))))
+      "
+      :busy="!!(reading || busy)"
+      @read="reload()"
+    /><button
+      v-if="storageError && windowReady"
+      class="ui-button"
+      :disabled="reading || busy"
       :loading="isPageActionPending('guide-reload')"
       @click="runPageAction(reload, 'guide-reload')"
     >
-      {{ storageError ? '重试本机存储' : '重新读取' }}
+      {{ cleanupFailed ? '重试清理本机副本' : '重试保存本机副本' }}
     </button>
-    <button
-      v-if="!hiddenSnapshots && Object.values(missingSnapshots).some((images) => images.length)"
-      class="ui-button"
-      :disabled="reading || busy"
-      @click="retryMissingImages"
-    >
-      重试缺失配图
-    </button>
+    <AutomaticRead
+      scope="guide-editor-thumbs"
+      :enabled="hasFailedThumbnails && !hiddenSnapshots && !accessBlocked"
+      :busy="reading || busy || recoveringThumbnails || choosing"
+      @read="recoverThumbnails()"
+    />
   </AppPage>
 </template>
 

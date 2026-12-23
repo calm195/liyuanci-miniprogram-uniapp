@@ -582,7 +582,7 @@ test('同一账号的资格变化立即撤下敏感展示，同时保留未知�
     assert.equal(p.runtime.expandedTask.value, '')
     assert.ok(p.runtime.page.pending.value)
     assert.deepEqual(s.calls.at(-1), command)
-    assert.match(p.runtime.page.error.value, /资格.*刷新/)
+    assert.match(p.runtime.page.error.value, /资格.*确认|资格.*变化/)
   }
 })
 

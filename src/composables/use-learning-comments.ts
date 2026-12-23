@@ -179,7 +179,7 @@ export function useLearningComments(
       if (!current()) return
       if (!append) seen.clear()
       if (data.next_cursor && seen.has(data.next_cursor)) {
-        listError.value = '列表位置已变化，请从第一页重新读取。'
+        listError.value = '列表位置已变化。'
         return
       }
       if (data.next_cursor) seen.add(data.next_cursor)
@@ -216,7 +216,7 @@ export function useLearningComments(
           : status === 401 || status === 403
             ? `当前账号无法查看${label()}，请重新登录或核对学生认证。`
             : status === 400
-              ? '列表位置已变化，请从第一页重新读取。'
+              ? '列表位置已变化。'
               : `${label()}暂时无法读取，请重试。`
     } finally {
       if (current()) loading.value = false

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppNotice from '@/components/AppNotice.vue'
 import { computed, ref, watch } from 'vue'
 import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
@@ -213,13 +214,7 @@ onPullDownRefresh(async () => {
     <text v-if="loading && !event" class="ui-state">正在读取活动…</text>
     <view v-if="error" class="ui-section">
       <AppNotice :message="error" kind="error" />
-      <button
-        class="ui-button"
-        :loading="isPageActionPending('event-refresh')"
-        @click="runPageAction(refresh, 'event-refresh')"
-      >
-        重新读取
-      </button>
+      <AutomaticRead scope="events/detail" :enabled="!!error" :busy="!!loading" @read="refresh()" />
     </view>
   </AppPage>
 </template>

@@ -17,8 +17,8 @@ export function matchmakingFailure(failure: unknown): string {
   if (failure.error_code === 'REVIEW_PENDING') return '资料暂未通过内容检查，请调整内容后提交。'
   if (failure.statusCode === 403)
     return '当前资格不允许此操作，可查看警告与申诉；已报名用户仍可退出。'
-  if (failure.statusCode === 404) return '活动或当前关系已不可访问，请返回列表刷新。'
-  if (failure.statusCode === 409) return '活动、报名或配对状态已变化，请刷新后核对再操作。'
+  if (failure.statusCode === 404) return '活动或当前关系已不可访问，请返回列表。'
+  if (failure.statusCode === 409) return '活动、报名或配对状态已变化，请核对后再操作。'
   if (failure.statusCode === 400) return '资料或操作不符合活动规则，请核对填写内容和活动时间。'
   if (failure.statusCode === 429) return '操作较频繁，请稍后再试。'
   return '暂时无法获取有效回复，请稍后再试。'
@@ -156,7 +156,7 @@ export function useMatchmakingPage(
     if (pending.value || busy.value || writing.value || !visible) return
     commands.save(command)
     if (!pending.value) {
-      error.value = '当前登录资格未能确认，请刷新后重试。'
+      error.value = '当前登录资格未能确认。'
       return
     }
     await retry(refresh)
@@ -191,7 +191,7 @@ export function useMatchmakingPage(
       ) {
         reset()
         if (visible && session.getToken() && user.user)
-          error.value = '当前登录资格未能确认或参与资格已变化，请刷新后重新核对。'
+          error.value = '当前登录资格未能确认或参与资格已变化，请核对账号状态。'
       }
     },
     { flush: 'sync' },

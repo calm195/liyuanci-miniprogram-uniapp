@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -186,19 +187,16 @@ useLoginRefresh(() => refresh())
     <text v-if="config.useMock" class="ui-copy">合成模式不提交注销。</text>
     <template v-if="!deletion.receipt && !deletion.uncertain">
       <LoginLink v-if="!user.isLoggedIn" class="ui-link">前往登录</LoginLink>
-      <button
-        v-if="user.isLoggedIn && (!checked || !user.validated)"
-        class="ui-button"
-        :disabled="busy || config.useMock"
-        :loading="isPageActionPending('pages-deletion-index-button-1')"
-        @click="runPageAction(() => refresh(), 'pages-deletion-index-button-1')"
-      >
-        重新读取账号资格
-      </button>
+      <AutomaticRead
+        scope="deletion/index"
+        :enabled="!!(user.isLoggedIn && (!checked || !user.validated))"
+        :busy="!!(busy || config.useMock)"
+        @read="refresh()"
+      />
       <template v-if="user.isLoggedIn && !config.useMock">
         <text v-if="preparing" class="ui-copy">正在校验注销资格…</text>
         <text v-else-if="!notice && (!checked || !user.validated)" class="ui-copy"
-          >注销资格尚未校验，请重新读取。</text
+          >注销资格尚未校验，请稍后查看。</text
         >
         <text v-else-if="checked && !eligible" class="ui-copy">当前服务未开放账号注销。</text>
       </template>

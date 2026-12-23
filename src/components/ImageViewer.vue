@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { nextTick, onUnmounted, ref } from 'vue'
 
 const props = defineProps<{
@@ -82,6 +83,13 @@ function changeSlide(event: { detail: { current: number } }) {
   >
     <!-- #endif -->
     <view class="image-viewer" @click.stop @touchmove.stop>
+      <AutomaticRead
+        :enabled="
+          shown && !originalPath && slides[current]?.state === 'failed' && !slides[current]?.path
+        "
+        :busy="slides[current]?.state === 'loading'"
+        @read="emit('retry', current)"
+      />
       <swiper v-show="!originalPath" class="viewer-stage" :current="current" @change="changeSlide">
         <swiper-item v-for="(item, index) in slides" :key="item.id" class="viewer-slide">
           <movable-area v-if="item.path" class="viewer-image">
@@ -101,13 +109,7 @@ function changeSlide(event: { detail: { current: number } }) {
               />
             </movable-view>
           </movable-area>
-          <button
-            v-else-if="item.state === 'failed'"
-            class="viewer-button"
-            @click.stop="emit('retry', index)"
-          >
-            图片加载失败，重试
-          </button>
+          <text v-else-if="item.state === 'failed'">图片暂不可用</text>
           <text v-else-if="item.state === 'loading'">正在加载大图…</text>
         </swiper-item>
       </swiper>

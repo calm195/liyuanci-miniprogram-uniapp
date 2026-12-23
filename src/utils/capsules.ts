@@ -30,6 +30,6 @@ export function capsuleStatus(item: Capsule | CapsuleSummary): string {
     ['scanning', 'review_pending', 'locked'].includes(item.status) &&
     Date.parse(item.server_now) >= Date.parse(item.unlock_at)
   )
-    return '已到时间，等待安全处理，请刷新当前状态'
+    return '已到时间，等待安全处理'
   return capsuleStates[item.status]
 }

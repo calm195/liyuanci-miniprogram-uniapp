@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -93,7 +94,7 @@ async function load(more = false) {
   } catch {
     if (!isCurrent()) return
     clear()
-    error.value = '关怀资料暂不可读取，请刷新重试或从当前本人通知重新进入。'
+    error.value = '关怀资料暂不可读取，请稍后查看或从当前本人通知重新进入。'
   } finally {
     if (visible && current === generation) {
       busy.value = false
@@ -166,15 +167,12 @@ useLoginRefresh(() => load())
       </view>
       <LoginLink v-if="!user.isLoggedIn" class="ui-link">登录后查看本人的关怀资料</LoginLink>
       <navigator v-if="id" class="ui-link" url="/pages/care/index">查看本人关怀通知</navigator>
-      <button
-        v-if="user.isLoggedIn"
-        class="ui-button"
-        :disabled="busy"
-        :loading="isPageActionPending('pages-care-index-button-1')"
-        @click="runPageAction(() => load(), 'pages-care-index-button-1')"
-      >
-        重新读取
-      </button>
+      <AutomaticRead
+        scope="care/index"
+        :enabled="!!(user.isLoggedIn && error)"
+        :busy="!!busy"
+        @read="load()"
+      />
       <text v-if="busy" class="ui-copy">读取中…</text>
       <view v-if="currentCard" class="ui-section ui-stack">
         <text class="ui-text-reset font-bold">援助资料</text>

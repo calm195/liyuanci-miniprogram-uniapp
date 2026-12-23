@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
@@ -28,7 +29,7 @@ async function load() {
     if (!session.getToken()) throw new Error('请登录后读取本人胶囊。')
     const result = await callWhisper('whisperCapsuleGet', { path: { capsule_id: id.value } })
     if (!active()) return
-    if (result.id !== id.value) throw new Error('胶囊目标不匹配，请刷新。')
+    if (result.id !== id.value) throw new Error('胶囊目标不匹配，请稍后查看。')
     record.value = result
   })
 }
@@ -45,7 +46,7 @@ async function command(operation: 'whisperCapsuleCancel' | 'whisperCapsuleDelete
     (result) => {
       // 命令返回元数据，立即丢弃此前已解锁正文。
       record.value = null
-      if (result.id !== id.value) throw new Error('胶囊回执目标不匹配，请刷新。')
+      if (result.id !== id.value) throw new Error('胶囊回执目标不匹配，请稍后查看。')
       record.value = result
       notice.value = '请求已受理，当前状态：' + capsuleStatus(result)
     },
@@ -64,6 +65,18 @@ useLoginRefresh(() => load())
 <template>
   <AppPage responsive-padding>
     <PageHeading title="你的来信" />
+    <AutomaticRead
+      scope="capsules/detail"
+      :enabled="
+        !!id &&
+        (!!error
+          ? !page.readStatus.value || page.readStatus.value >= 500
+          : record?.status === 'locked')
+      "
+      :busy="locked"
+      :interval="error ? 0 : 30000"
+      @read="load()"
+    />
     <template v-if="record">
       <view class="ui-section ce-group capsule-receipt">
         <image src="/static/illustrations/entry-whisper.png" class="capsule-art" mode="aspectFit" />
@@ -76,14 +89,6 @@ useLoginRefresh(() => load())
               : '写给自己的一封信'
         }}</text>
         <text class="ui-meta">预约时间 · {{ beijingTime(record.unlock_at) }}</text>
-        <button
-          class="ui-button"
-          :disabled="locked"
-          :loading="isPageActionPending('capsule-refresh')"
-          @click="runPageAction(load, 'capsule-refresh')"
-        >
-          刷新当前状态
-        </button>
       </view>
       <view
         v-if="record.status === 'unlocked' && record.body !== null"
@@ -92,7 +97,7 @@ useLoginRefresh(() => load())
         ><text class="ui-copy">{{ record.body }}</text></view
       >
       <text v-else-if="record.status === 'locked'" class="ui-state"
-        >到预约时间后，可刷新查看。</text
+        >到预约时间后将自动查看解锁状态。</text
       >
       <view v-if="record.review_result?.decision === 'rejected'" class="ui-section ce-group"
         ><text class="ui-section-title">审核意见</text

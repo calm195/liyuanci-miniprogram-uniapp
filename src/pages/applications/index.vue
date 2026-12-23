@@ -92,8 +92,7 @@ const mayApply = computed(
 function checkCursor(next: unknown) {
   // 游标仅在当前读取链内使用；重复或畸形值停止翻页，刷新后重新建立读取链。
   if (next === null) return
-  if (typeof next !== 'string' || !next || usedCursors.has(next))
-    throw new Error('分页游标异常，请刷新后重试')
+  if (typeof next !== 'string' || !next || usedCursors.has(next)) throw new Error('分页游标异常')
   usedCursors.add(next)
 }
 function clearProjection() {
@@ -177,7 +176,7 @@ async function load(more = false) {
     error.value =
       failure instanceof RequestError && failure.statusCode === 404
         ? '心愿不存在或当前不可查看。'
-        : '申请读取失败，请刷新当前资格后重试。'
+        : '申请读取失败，请核对当前资格后重试。'
   } finally {
     if (visible && current === generation) busy.value = false
   }
@@ -280,7 +279,7 @@ async function executeManage(active: () => boolean, writeId: number) {
         await load()
         if (visible && attempt.epoch === session.getEpoch() && writeId === writeGeneration)
           notice.value = '心愿或申请状态已变化，已重新读取，请确认后手动操作。'
-      } else error.value = '操作未完成，请刷新当前资格与申请后重试。'
+      } else error.value = '操作未完成，请核对当前资格与申请后重试。'
     } else error.value = '操作结果尚未确认，请使用原请求重试。'
   }
 }
@@ -444,7 +443,7 @@ watch(
       clearProjection()
       writing.value = false
       busy.value = false
-      error.value = '会话已变化，请重新读取申请。'
+      error.value = '会话已变化。'
     }
   },
   { flush: 'sync' },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
@@ -237,7 +238,7 @@ async function withdraw() {
 async function openTask(task: MatchmakingTask) {
   if (locked.value || !detail.value?.tasks.some((item) => item.id === task.id)) return
   if (!task.body) {
-    error.value = '任务尚未开放，请到时间后刷新。'
+    error.value = '任务尚未开放，到时将自动更新。'
     return
   }
   const active = page.actionTicket()
@@ -500,13 +501,13 @@ watch(
           核实本次操作
         </button></view
       >
-      <button
-        :disabled="busy || writing"
-        :loading="isPageActionPending('matchmaking-detail-refresh')"
-        @click="runPageAction(() => load(), 'matchmaking-detail-refresh')"
-      >
-        刷新活动状态
-      </button>
+      <AutomaticRead
+        scope="matchmaking/detail"
+        :enabled="!editing && !pending && !exitReason && !gate"
+        :busy="!!(busy || writing)"
+        :interval="error ? 0 : 30000"
+        @read="load()"
+      />
       <navigator url="/pages/matchmaking/index" class="small-link">返回包分配活动列表 ›</navigator>
       <AppNotice :message="error" :kind="pending ? 'uncertain' : 'error'" />
       <AppNotice :message="notice" kind="success" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { onUnmounted, ref, watch } from 'vue'
 import { getResourceSubmissionQr } from '@/api/resource-submission-qr'
 const props = defineProps<{ open: boolean; embedded?: boolean }>()
@@ -67,13 +68,7 @@ onUnmounted(() => {
       <text v-else-if="state === 'empty'" class="ui-copy">投稿二维码暂未配置</text>
       <template v-else-if="state === 'failed'">
         <AppNotice message="二维码加载失败，请重试。" kind="error" />
-        <button
-          class="ui-button"
-          :loading="isPageActionPending('components-ResourceContribution-button-1')"
-          @click="runPageAction(() => load(), 'components-ResourceContribution-button-1')"
-        >
-          重试加载
-        </button>
+        <AutomaticRead scope="ResourceContribution" :enabled="true" @read="load()" />
       </template>
       <template v-else>
         <text class="ui-copy">添加资料负责人微信，备注“资料投稿”</text>

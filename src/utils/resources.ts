@@ -16,7 +16,7 @@ export function resourceGate(
 ): string {
   if (mock) return '资料广场需连接真实服务，合成模式不可读取资料。'
   if (!token || !user) return '登录后完成学生认证，即可查看资料。'
-  if (!validated) return '当前资格尚未校验，请刷新重试。'
+  if (!validated) return '当前资格尚未校验。'
   return {
     unverified: '请先完成学生认证。',
     pending: '学生认证审核中，通过后即可查看资料。',

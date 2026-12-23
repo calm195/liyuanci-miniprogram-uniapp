@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, nextTick, reactive, ref, toRaw, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -539,7 +540,7 @@ watch(
       const aid = d && typeof d === 'object' && 'application_id' in d ? d.application_id : null
       if (resourceId(aid)) pendingId.value = aid
       else if (kind.value === 'offering' || kind.value === 'course_credit') stale.value = true
-      fieldError.value = '提交依据已变化，请核对待审申请或刷新后重新确认。'
+      fieldError.value = '提交依据已变化，请核对待审申请后重新确认。'
     } else fieldError.value = resourceFailure(e)
   },
   { flush: 'sync' },
@@ -627,7 +628,7 @@ watch(
             :loading="isPageActionPending('credit-refresh')"
             @click="runPageAction(refreshCredit, 'credit-refresh')"
           >
-            课程已变化，刷新并重新核对
+            确认采用最新课程信息
           </button>
         </view>
         <view
@@ -804,14 +805,19 @@ watch(
           >
           <text v-if="contextBusy" class="ui-state">正在核对任课关系…</text>
           <AppNotice :message="contextError" kind="error" />
-          <button
-            v-if="contextError || stale"
+          <AutomaticRead
+            scope="context"
+            :enabled="!!(contextError && !stale)"
+            :busy="!!(contextBusy || !!pending)"
+            @read="loadContext(page.ticket())"
+          /><button
+            v-if="stale"
             id="refresh-context"
             class="ui-button"
             :loading="isPageActionPending('refresh-offering-context')"
             @click="runPageAction(refreshContext, 'refresh-offering-context')"
           >
-            刷新并重新核对
+            确认变更并重新选择投票
           </button>
           <text v-if="stale" class="ui-state"
             >任课信息或本人的票已变化，请重新核对。重新确认时可再次选择是否投票。</text

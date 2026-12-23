@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useCommentIdentity } from '@/stores/comment-identity'
 import AppNotice from '@/components/AppNotice.vue'
 import { computed, ref, watch, onUnmounted } from 'vue'
@@ -37,6 +38,7 @@ const rows = ref<GuideComment[]>([])
 const cursor = ref<string>()
 const replyPages = ref<Record<string, ReplyPage>>({})
 const expanded = ref<Record<string, boolean>>({})
+const failedPage = ref<'first' | 'more'>()
 const failedRoot = ref('')
 const composer = ref(false)
 const target = ref<GuideComment>()
@@ -84,6 +86,7 @@ async function load(more = false) {
   busy.value = true
   error.value = ''
   try {
+    failedPage.value = undefined
     const result = await listGuideComments(props.guideId, more ? cursor.value : undefined)
     if (!active()) return
     if (more && result.next_cursor === cursor.value) throw new Error('分页位置未更新。')
@@ -140,8 +143,8 @@ async function load(more = false) {
       rows.value = []
       replyPages.value = {}
       location.clear()
-    }
-    error.value = '评论暂时无法读取，请重试。'
+    } else failedPage.value = more ? 'more' : 'first'
+    error.value = '评论暂时无法读取。'
   } finally {
     if (active()) busy.value = false
   }
@@ -185,7 +188,7 @@ async function loadReplies(root: string) {
     if (cause instanceof RequestError && [401, 403, 404, 409].includes(cause.statusCode))
       delete replyPages.value[root]
     failedRoot.value = root
-    error.value = '楼内回复暂时无法读取，请重试。'
+    error.value = '楼内回复暂时无法读取。'
   } finally {
     if (active()) busy.value = false
   }
@@ -274,7 +277,7 @@ async function execute() {
       error.value =
         failure instanceof RequestError && failure.error_code === 'VERIFICATION_REQUIRED'
           ? '完成学生认证后可评论。'
-          : '评论无法提交，请核对内容或刷新后再试。'
+          : '评论无法提交，请核对内容后再试。'
     } else
       command.feedback = pendingOperationMessage(
         failure,
@@ -339,6 +342,7 @@ watch(
     rows.value = []
     replyPages.value = {}
     expanded.value = {}
+    failedPage.value = undefined
     failedRoot.value = ''
     cursor.value = undefined
     if (id !== oldId || epoch !== oldEpoch) {
@@ -505,14 +509,19 @@ defineExpose({ load, compose })
     </CommentThread>
     <text v-if="!busy && !rows.length && !error" class="ce-empty">还没有公开评论</text>
     <AppNotice :message="error" kind="error" />
+    <AutomaticRead
+      :enabled="active && !!failedPage"
+      :busy="busy || writing || composer || !!pending"
+      @read="load(failedPage === 'more')"
+    />
     <button
-      v-if="cursor || error"
+      v-if="cursor && !failedPage"
       class="ce-link"
       :disabled="busy"
       :loading="isPageActionPending('guide-comments-more')"
       @click="runPageAction(() => load(!!cursor), 'guide-comments-more')"
     >
-      {{ cursor ? '加载更多评论' : '重读评论' }}
+      加载更多评论
     </button>
   </view>
 </template>

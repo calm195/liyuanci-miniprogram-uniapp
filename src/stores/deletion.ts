@@ -127,7 +127,7 @@ export const useDeletionStore = defineStore('deletion', () => {
         error.value =
           failure.statusCode === 409
             ? '账号信息已变化，请重新核对并确认。'
-            : '本次未获受理，请重新读取账号资格并核对后再操作。'
+            : '本次未获受理，请核对账号资格后再操作。'
       } else {
         uncertain.value = true
         if (user.user?.id === request.owner) user.validated = false

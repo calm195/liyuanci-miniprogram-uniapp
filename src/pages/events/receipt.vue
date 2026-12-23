@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { ref, watch } from 'vue'
 import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import { getMyEventSubmission, type EventSubmission } from '@/api/events'
@@ -12,6 +13,8 @@ import { displayTime } from '@/utils/time'
 const id = ref('')
 const receipt = ref<EventSubmission>()
 const error = ref('')
+const reading = ref(false)
+const retryable = ref(false)
 let visible = false
 let generation = 0
 
@@ -19,6 +22,8 @@ async function load() {
   if (!visible) return
   const run = ++generation
   receipt.value = undefined
+  retryable.value = false
+  reading.value = false
   error.value = ''
   if (!session.getToken()) {
     error.value = '登录后可查看本人的投稿回执。'
@@ -28,15 +33,18 @@ async function load() {
     error.value = '回执链接不完整。'
     return
   }
+  reading.value = true
   try {
     const result = await getMyEventSubmission(id.value)
     if (run === generation) receipt.value = result
   } catch (failure) {
     if (run !== generation) return
-    error.value =
-      failure instanceof RequestError && [403, 404].includes(failure.statusCode)
-        ? '投稿回执暂时不可见。'
-        : '暂时无法读取回执，请重试。'
+    retryable.value = !(
+      failure instanceof RequestError && [400, 401, 403, 404, 410].includes(failure.statusCode)
+    )
+    error.value = retryable.value ? '暂时无法读取回执，请稍后查看。' : '投稿回执暂时不可见。'
+  } finally {
+    if (run === generation) reading.value = false
   }
 }
 
@@ -82,14 +90,7 @@ onPullDownRefresh(async () => {
     </view>
     <view v-else class="ui-section">
       <text class="ui-copy">{{ error || '正在读取回执…' }}</text>
-      <button
-        v-if="error"
-        class="ui-button"
-        :loading="isPageActionPending('event-receipt-retry')"
-        @click="runPageAction(load, 'event-receipt-retry')"
-      >
-        重新读取
-      </button>
+      <AutomaticRead scope="events/receipt" :enabled="retryable" :busy="reading" @read="load()" />
     </view>
   </AppPage>
 </template>

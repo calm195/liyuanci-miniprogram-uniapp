@@ -467,7 +467,7 @@ async function load() {
   } catch {
     if (active()) {
       clear()
-      error.value = '个人资料暂不可读取，请重新登录或刷新。'
+      error.value = '个人资料暂不可读取，请核对登录状态。'
     }
   } finally {
     if (current === generation) busy.value = false
@@ -593,8 +593,7 @@ async function changeAvatar(remove = false, confirmed = false) {
     avatarDraft.value = ''
     restoreAvatar.value = false
     if (updated.version > expectedReceiptVersion) notice.value = '已同步当前头像。'
-    else if (path && !updated.avatar_url)
-      notice.value = '头像已更新，图片暂不可读取，可下拉重试加载。'
+    else if (path && !updated.avatar_url) notice.value = '头像已更新，图片暂不可读取。'
     else notice.value = path ? '头像已更新。' : '已恢复默认头像。'
   } catch (failure) {
     if (!active()) return
@@ -627,7 +626,7 @@ async function changeAvatar(remove = false, confirmed = false) {
       avatarError.value = '等待头像保存结果超时，请使用原请求重试确认。'
     } else if (failure instanceof RequestError && failure.error_code === 'VERSION_CONFLICT') {
       avatarPending.value = null
-      avatarError.value = '个人资料已变化，刷新后可以重新提交头像。'
+      avatarError.value = '个人资料已变化，请核对后再提交头像。'
       reload = true
     } else if (failure instanceof RequestError && failure.error_code === 'STATE_CONFLICT') {
       avatarError.value = '头像操作仍在处理，请稍后使用原请求重试。'
@@ -788,7 +787,7 @@ async function saveProfile(snapshot: UserInfo, active: () => boolean, epoch: num
     }
     if (failure.statusCode === 409 && failure.error_code === 'VERSION_CONFLICT') {
       profilePending.value = null
-      error.value = '个人资料版本已变化，请下拉刷新后核对，再点保存。'
+      error.value = '个人资料版本已变化，请核对后再保存。'
     } else if (failure.statusCode !== 409) {
       profilePending.value = null
       error.value = '个人资料保存失败，请检查填写内容和账号权限后重试。'

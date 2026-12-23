@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { callWhisper } from '@/api/whispers'
 import type { HelpDirectory } from '@/types/whispers'
@@ -40,9 +41,7 @@ onUnmounted(() => {
   <view class="ui-section ui-stack">
     <view class="directory-heading">
       <text class="ui-text-reset font-bold">公共援助</text>
-      <button class="ui-link" :disabled="busy" @click="load">
-        {{ message ? '重新读取' : '刷新目录' }}
-      </button>
+      <AutomaticRead scope="HelpDirectoryPanel" :enabled="!!message" :busy="!!busy" @read="load" />
     </view>
     <text v-if="busy" class="ui-copy">正在读取援助目录…</text>
     <text v-else-if="message" class="ui-copy">{{ message }}</text>

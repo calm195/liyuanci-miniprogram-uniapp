@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -219,14 +220,12 @@ useLoginRefresh(() => load())
   <AppPage responsive-padding>
     <PageHeading title="举报与反馈" description="请选择举报类型，可补充具体情况。" />
     <LoginLink v-if="!user.isLoggedIn" class="ui-link">前往登录</LoginLink>
-    <button
-      class="ui-button"
-      :disabled="busy || writing || uncertain"
-      :loading="isPageActionPending('pages-report-index-button-1')"
-      @click="runPageAction(() => load(), 'pages-report-index-button-1')"
-    >
-      重新核验
-    </button>
+    <AutomaticRead
+      scope="report/index"
+      :enabled="!!(error && !ready && user.isLoggedIn)"
+      :busy="!!(busy || writing || uncertain)"
+      @read="load()"
+    />
     <view v-if="ready && scoped" class="ui-section ui-stack">
       <button
         v-for="item in types"

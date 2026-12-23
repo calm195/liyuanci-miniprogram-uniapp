@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { onPullDownRefresh } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
 import PageHeading from '@/components/PageHeading.vue'
@@ -148,6 +149,7 @@ function startScanPolling() {
   scanPoller.start()
 }
 function showScanProblem(title: string, content: string) {
+  if (scanNotice.value === content) return
   scanNotice.value = content
   uni.$emit?.('app:notice', { message: title, description: content, kind: 'warning' })
 }
@@ -236,8 +238,7 @@ async function refreshReview(background = false) {
       } else throw failure
     }
   } catch {
-    if (isCurrent() && !background)
-      error.value = '无法确认当前审核记录，请重新读取；不能据此作为首次申请。'
+    if (isCurrent() && !background) error.value = '无法确认当前审核记录，暂时无法作为首次申请提交。'
   } finally {
     if (current === generation) {
       readingReview = false
@@ -334,7 +335,7 @@ async function chooseCard() {
     return
   }
   if (!canUpload.value) {
-    error.value = '请先登录并刷新账号状态。'
+    error.value = '请先登录。'
     return
   }
   const current = generation
@@ -357,7 +358,7 @@ async function chooseCard() {
     if (!store.validated) await store.refresh(false)
     if (!isCurrent()) return
     if (!canUpload.value) {
-      error.value = '当前账号暂不能上传学生卡，请刷新账号状态后重试。'
+      error.value = '当前账号暂不能上传学生卡，请核对账号状态。'
       return
     }
     const path =
@@ -530,7 +531,7 @@ async function queryAsset() {
       const draft = await refreshDraft(false)
       if (!active()) return
       if (!draft) {
-        showScanProblem('暂时无法确认可用照片', '请重新读取照片。')
+        showScanProblem('暂时无法确认可用照片', '将自动核对照片。')
       } else if (
         result.scan_status !== target.scan_status &&
         (result.scan_status === 'approved'
@@ -541,13 +542,13 @@ async function queryAsset() {
       }
     } else if (scanDeadline && Date.now() >= scanDeadline) {
       stopScanPolling()
-      showScanProblem('扫描时间较长', '可以稍后回来查看，或手动刷新。')
+      showScanProblem('扫描时间较长', '稍后会自动核对，也可稍后回来查看。')
     }
   } catch {
     if (!active()) return
     stopScanPolling()
     await refreshDraft(false)
-    if (active()) showScanProblem('暂时无法查询扫描结果', '请稍后刷新。')
+    if (active()) showScanProblem('暂时无法查询扫描结果', '将稍后自动核对。')
   } finally {
     if (current === generation) querying.value = false
   }
@@ -621,9 +622,9 @@ async function sendSubmission(command: VerificationSubmission) {
       if (isCurrent()) error.value = '审核记录已变化。请核对当前记录，如需再次申请，请手动提交。'
     } else if (failure instanceof RequestError && failure.error_code === 'ASSET_NOT_READY') {
       await refreshDraft(false)
-      if (isCurrent()) error.value = '图片扫描尚未就绪，请刷新扫描结果。'
+      if (isCurrent()) error.value = '图片扫描尚未就绪，请等待扫描结果。'
     } else if (status === 409) {
-      error.value = '申请与当前账号或学号状态冲突，请核对学号并重新读取审核记录。'
+      error.value = '申请与当前账号或学号状态冲突，请核对学号与审核记录。'
     } else {
       error.value = pendingSubmission.value
         ? '申请结果待确认，可在当前页面确认上次申请。'
@@ -753,15 +754,12 @@ onPullDownRefresh(async () => {
           <text v-if="currentReview?.revision_suggestion" class="verification-caption">
             修改建议：{{ currentReview.revision_suggestion }}
           </text>
-          <button
-            v-if="!config.useMock && reviewStatus !== 'approved'"
-            class="ui-button"
-            :disabled="refreshing || busy || querying"
-            :loading="refreshing && !submitting"
-            @click="runPageAction(() => refreshReview(), 'verification-review-refresh')"
-          >
-            刷新审核进度
-          </button>
+          <AutomaticRead
+            scope="review"
+            :enabled="!!(!config.useMock && error && !currentReview)"
+            :busy="!!(refreshing || busy || querying)"
+            @read="refreshReview()"
+          />
         </view>
         <template v-if="canFillApplication">
           <StudentCardDraftPanel

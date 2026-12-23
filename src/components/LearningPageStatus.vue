@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useUserStore } from '@/stores/user'
 defineProps<{ gate: string; busy: boolean; error: string; notice?: string }>()
 const emit = defineEmits<{ retry: [] }>()
@@ -25,12 +26,11 @@ const user = useUserStore()
     >
   </view>
   <AppNotice :message="error" kind="error" /><AppNotice :message="notice || ''" kind="info" />
-  <button
-    v-if="error && !busy"
-    class="ui-button"
-    :loading="isPageActionPending('learning-retry')"
-    @click="runPageAction(() => emit('retry'), 'learning-retry')"
-  >
-    重新加载</button
-  ><text v-if="busy" class="ui-state">正在加载…</text>
+  <AutomaticRead
+    scope="LearningPageStatus"
+    :enabled="!!(error && !gate)"
+    :busy="!!busy"
+    @read="emit('retry')"
+  />
+  <text v-if="busy" class="ui-state">正在加载…</text>
 </template>

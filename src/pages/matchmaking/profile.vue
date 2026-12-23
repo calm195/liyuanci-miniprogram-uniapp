@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { computed, ref } from 'vue'
 import { onLoad, onShow, onHide, onUnload, onPullDownRefresh } from '@dcloudio/uni-app'
@@ -46,7 +47,7 @@ async function reload() {
     await user.refresh(false, true)
     await load()
   } catch {
-    if (active()) error.value = '登录资料暂不可读取，请刷新后重试。'
+    if (active()) error.value = '登录资料暂不可读取，请稍后查看。'
   }
 }
 async function saveForm(manual = true) {
@@ -171,13 +172,12 @@ useLoginRefresh(() => reload())
           </button></view
         >
       </template>
-      <button
-        v-if="!form && !busy && user.isLoggedIn"
-        :loading="isPageActionPending('matchmaking-profile-reload')"
-        @click="runPageAction(reload, 'matchmaking-profile-reload')"
-      >
-        重新读取资料
-      </button>
+      <AutomaticRead
+        scope="matchmaking/profile"
+        :enabled="!!(!form && user.isLoggedIn)"
+        :busy="!!(busy || writing)"
+        @read="reload()"
+      />
       <button
         v-if="activity"
         :disabled="busy || writing"

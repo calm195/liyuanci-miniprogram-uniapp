@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import type { StudentCardAsset } from '@/types/api'
 defineProps<{
@@ -95,14 +96,12 @@ const emit = defineEmits<{ 'show-record': []; 'preview-current': []; 'preview-ca
       >
         {{ photo ? '取消替换，继续使用原照片' : '取消这次上传' }}
       </button>
-      <button
-        class="ui-button"
-        :disabled="disabled || querying"
-        :loading="isPageActionPending('student-card-refresh')"
-        @click="runPageAction(queryAsset, 'student-card-refresh')"
-      >
-        {{ scanMessage ? '重新读取照片' : '刷新扫描状态' }}
-      </button>
+      <AutomaticRead
+        scope="StudentCardDraftPanel"
+        :enabled="!!scanMessage"
+        :busy="!!(disabled || querying)"
+        @read="queryAsset()"
+      />
     </view>
   </view>
 </template>

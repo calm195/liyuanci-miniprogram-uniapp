@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, ref, watch } from 'vue'
 import GuideBody from '@/components/GuideBody.vue'
 import { guideCategoryLabel, type GuideVersionSnapshot } from '@/api/guides'
@@ -70,7 +71,7 @@ watch(
       <text v-else-if="active === 'published' && submitted">首次送审，暂无公开版本。</text>
       <template v-else>
         <text>暂时无法读取攻略版本。</text>
-        <button class="ui-button" @click="emit('reload')">重新读取</button>
+        <AutomaticRead scope="GuideReviewVersions" :enabled="true" @read="emit('reload')" />
       </template>
     </view>
   </view>

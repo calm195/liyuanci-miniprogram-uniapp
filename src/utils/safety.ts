@@ -16,7 +16,7 @@ export async function findSafetyItem<T>(
     const item = page.items.find(match)
     if (item) return item
     if (!page.next_cursor) return null
-    if (seen.has(page.next_cursor)) throw new Error('列表游标异常，请重新读取')
+    if (seen.has(page.next_cursor)) throw new Error('列表游标异常')
     seen.add(page.next_cursor)
     cursor = page.next_cursor
   } while (cursor)
@@ -31,7 +31,7 @@ export function checkSafetyPage<T>(page: SafetyPage<T>) {
       (typeof page.next_cursor === 'string' && page.next_cursor.length > 0)
     )
   )
-    throw new Error('列表数据异常，请重新读取')
+    throw new Error('列表数据异常')
 }
 export function validWarning(w: Warning): boolean {
   return (

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import ImageViewer from '@/components/ImageViewer.vue'
 import type { GuideImage } from '@/api/guides'
@@ -24,7 +25,7 @@ const props = defineProps<{
   missing?: string[]
 }>()
 const emit = defineEmits<{ invalidated: [id: string, status: number] }>()
-type ImageState = { path: string; state: 'loading' | 'ready' | 'failed' }
+type ImageState = { blocked?: boolean; path: string; state: 'loading' | 'ready' | 'failed' }
 const thumbnails = ref<Record<string, ImageState>>({})
 const previews = ref<Record<string, ImageState>>({})
 const original = ref('')
@@ -72,7 +73,7 @@ async function picture(id: string, variant: GuideImageVariant, force = false) {
   const isOriginal = variant === 'original'
   if (isOriginal && (id !== currentId.value || openingOriginal.value)) return
   const records = variant === 'thumbnail' ? thumbnails : previews
-  if (variant !== 'original' && records.value[id] && !force) return
+  if (variant !== 'original' && records.value[id] && (!force || records.value[id]?.blocked)) return
   const run = generation
   const preview = previewGeneration
   const originalRun = isOriginal ? ++originalGeneration : originalGeneration
@@ -93,13 +94,14 @@ async function picture(id: string, variant: GuideImageVariant, force = false) {
     else records.value[id] = { path, state: 'ready' }
   } catch (failure) {
     if (!active()) return
-    if (variant !== 'original') records.value[id] = { path: '', state: 'failed' }
-    if (
+    const denied =
       failure instanceof GuideImageError &&
       failure.statusCode &&
-      [401, 403, 404].includes(failure.statusCode)
-    )
-      emit('invalidated', id, failure.statusCode)
+      [401, 403, 404, 410].includes(failure.statusCode)
+        ? failure.statusCode
+        : 0
+    if (variant !== 'original') records.value[id] = { path: '', state: 'failed', blocked: !!denied }
+    if (denied) emit('invalidated', id, denied)
     else if (variant === 'original')
       uni.$emit('app:notice', { message: '原图暂不可查看。', kind: 'error' })
   } finally {
@@ -147,6 +149,21 @@ function detectionHint(id: string) {
   if (status === 'rejected') return '配图未通过检查，请替换或移除'
   return ''
 }
+const pendingThumbnails = computed(() =>
+  props.imageIds.filter(
+    (id) =>
+      thumbnails.value[id]?.state === 'failed' &&
+      !thumbnails.value[id]?.blocked &&
+      !props.missing?.includes(id) &&
+      guideImageUrl(media.value.get(id), 'thumbnail', props.scope, props.imageIds),
+  ),
+)
+const loadingThumbnails = computed(() =>
+  Object.values(thumbnails.value).some((item) => item.state === 'loading'),
+)
+function recoverThumbnails() {
+  for (const id of pendingThumbnails.value) void picture(id, 'thumbnail', true)
+}
 function imageHint(id: string) {
   const detection = detectionHint(id)
   if (detection) return detection
@@ -157,6 +174,11 @@ function imageHint(id: string) {
 
 <template>
   <view v-if="valid" class="guide-document">
+    <AutomaticRead
+      :enabled="!!pendingThumbnails.length"
+      :busy="loadingThumbnails"
+      @read="recoverThumbnails()"
+    />
     <view v-for="(block, index) in blocks" :key="index">
       <view v-if="block.type === 'blank'" class="guide-blank" aria-hidden="true" />
       <view v-else-if="block.type === 'image'" class="guide-figure">
@@ -171,17 +193,6 @@ function imageHint(id: string) {
         />
         <view v-else class="guide-image-state">
           <text>{{ imageHint(block.image_id) }}</text>
-          <button
-            v-if="
-              thumbnails[block.image_id]?.state === 'failed' &&
-              !missing?.includes(block.image_id) &&
-              guideImageUrl(media.get(block.image_id), 'thumbnail', scope, imageIds)
-            "
-            class="ui-button"
-            @click="picture(block.image_id, 'thumbnail', true)"
-          >
-            重试
-          </button>
         </view>
         <text
           v-if="identify && thumbnails[block.image_id]?.path && detectionHint(block.image_id)"
@@ -226,17 +237,6 @@ function imageHint(id: string) {
         />
         <view v-else class="guide-image-state">
           <text>{{ imageHint(id) }}</text>
-          <button
-            v-if="
-              thumbnails[id]?.state === 'failed' &&
-              !missing?.includes(id) &&
-              guideImageUrl(media.get(id), 'thumbnail', scope, imageIds)
-            "
-            class="ui-button"
-            @click="picture(id, 'thumbnail', true)"
-          >
-            重试
-          </button>
         </view>
         <text
           v-if="identify && thumbnails[id]?.path && detectionHint(id)"
@@ -262,7 +262,7 @@ function imageHint(id: string) {
       @original-error="resetOriginal"
     />
   </view>
-  <text v-else class="ui-state">暂时无法展示攻略正文，请重新读取。</text>
+  <text v-else class="ui-state">暂时无法展示攻略正文。</text>
 </template>
 
 <style scoped>

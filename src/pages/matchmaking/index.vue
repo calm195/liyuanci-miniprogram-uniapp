@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { useLoginRefresh } from '@/composables/use-login'
 import { ref, computed, watch } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
@@ -31,12 +32,11 @@ async function load(append = false) {
     const result = await (guest ? listPublicMatchmaking(next) : listMatchmaking(next))
     if (!active()) return
     if (append && result.items.some((item) => activities.value.some((old) => old.id === item.id)))
-      throw new Error('活动列表已变化，请下拉刷新后继续。')
+      throw new Error('活动列表已变化。')
     activities.value = append ? [...activities.value, ...result.items] : result.items
     total.value = result.total
     currentPage.value = next
-    if (append && !result.items.length && more.value)
-      throw new Error('活动列表已变化，请重新刷新。')
+    if (append && !result.items.length && more.value) throw new Error('活动列表已变化。')
   })
 }
 onShow(() => {
@@ -113,15 +113,7 @@ watch(
     >
       查看更多活动
     </button>
-    <button
-      v-if="error"
-      class="ui-button"
-      :disabled="busy"
-      :loading="isPageActionPending('matchmaking-list-refresh')"
-      @click="runPageAction(() => load(), 'matchmaking-list-refresh')"
-    >
-      重新读取活动
-    </button>
+    <AutomaticRead scope="matchmaking/index" :enabled="!!error" :busy="!!busy" @read="load()" />
     <text class="ui-meta">匹配分数仅供参考，相处从尊重彼此开始。</text>
     <AppNotice :message="error" kind="error" /><AppNotice :message="notice" kind="info" />
   </AppPage>

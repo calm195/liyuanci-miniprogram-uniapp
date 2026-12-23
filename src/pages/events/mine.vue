@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import {
   onLoad,
@@ -274,14 +275,19 @@ onPullDownRefresh(async () => {
       >
       <text v-if="busy && !ready" class="ui-state">正在读取活动投稿…</text>
       <AppNotice :message="error" kind="error" />
-      <button
-        v-if="cursor || error"
+      <AutomaticRead
+        scope="events/mine"
+        :enabled="!!(error && !cursor)"
+        :busy="!!busy"
+        @read="load(false)"
+      /><button
+        v-if="cursor"
         class="ui-button"
         :disabled="busy"
         :loading="isPageActionPending('mine-submissions-more')"
         @click="runPageAction(() => load(!!cursor), 'mine-submissions-more')"
       >
-        {{ cursor ? '加载下一页' : '重新读取' }}
+        加载下一页
       </button>
     </template>
   </AppPage>

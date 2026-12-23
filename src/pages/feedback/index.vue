@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import { computed, getCurrentInstance, ref, watch } from 'vue'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import AppPage from '@/components/AppPage.vue'
@@ -142,7 +143,7 @@ watch([() => session.getEpoch(), () => user.user?.id], clear, { flush: 'sync' })
         <text class="ui-copy feedback-text">{{ detail.body }}</text>
       </template>
       <text v-else-if="working" class="ui-copy">正在读取回复…</text>
-      <button v-else-if="target" class="ui-button" @click="loadReply">重试读取</button>
+      <AutomaticRead v-else-if="target" scope="reply" :enabled="true" @read="loadReply()" />
     </view>
     <view v-else-if="submitted" class="ui-section feedback-panel">
       <text class="ui-section-title">反馈已提交</text>

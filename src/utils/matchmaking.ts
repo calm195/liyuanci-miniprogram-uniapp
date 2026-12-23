@@ -87,7 +87,7 @@ const phases: ActivityPhase[] = [
 const campusCodes = ['wushan', 'university_town', 'international']
 
 function invalid(): never {
-  throw new Error('活动资料格式异常，请刷新后重试。')
+  throw new Error('活动资料格式异常。')
 }
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()

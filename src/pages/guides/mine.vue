@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AutomaticRead from '@/components/AutomaticRead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppNotice from '@/components/AppNotice.vue'
 import { computed } from 'vue'
@@ -72,14 +73,19 @@ const { items, error, busy, cursor, load } = useGuideList(listMyGuides, () => si
         <text class="ui-meta">{{ busy ? '正在读取我的攻略…' : '还没有攻略' }}</text>
       </view>
       <AppNotice :message="error" kind="error" />
-      <button
-        v-if="cursor || error"
+      <AutomaticRead
+        scope="guides/mine"
+        :enabled="!!(error && !cursor)"
+        :busy="!!busy"
+        @read="load(false)"
+      /><button
+        v-if="cursor"
         class="ui-button guide-mine-more"
         :disabled="busy"
         :loading="isPageActionPending('guide-mine-page')"
         @click="runPageAction(() => load(!!cursor), 'guide-mine-page')"
       >
-        {{ cursor ? '加载下一页' : '重新读取' }}
+        加载下一页
       </button>
     </view>
   </AppPage>

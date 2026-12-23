@@ -136,7 +136,7 @@ async function load(more = false) {
         error.value =
           failure instanceof RequestError && failure.error_code === 'CLIENT_UPGRADE_REQUIRED'
             ? '当前客户端需要更新，请升级后管理黑名单。'
-            : '黑名单暂不可读取，请刷新后重试。'
+            : '黑名单暂不可读取。'
       }
     }
     if (!more && (targetId.value || sourceId.value) && targetId.value !== owner && blockAllowed()) {
@@ -171,7 +171,7 @@ async function load(more = false) {
   } catch {
     if (active()) {
       clear()
-      error.value = '黑名单暂不可读取，请重新登录或刷新。'
+      error.value = '黑名单暂不可读取，请核对登录状态。'
     }
   } finally {
     if (current === generation) busy.value = false
@@ -277,7 +277,7 @@ async function retryWrite() {
           ? '当前客户端需要更新，请升级后管理黑名单。'
           : retryReady.value
             ? '操作结果仍未确认，可继续原请求重试。'
-            : '状态已变化，请刷新核对后重新操作。'
+            : '状态已变化，请核对后重新操作。'
     }
   } finally {
     if (visible && current === generation && epoch === session.getEpoch()) {

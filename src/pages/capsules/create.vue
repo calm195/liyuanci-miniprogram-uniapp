@@ -44,7 +44,7 @@ async function load() {
     if (!session.getToken()) throw new Error('请登录后写给未来的自己。')
     await module.refresh()
     if (!active()) return
-    if (!module.config?.enabled) throw new Error('胶囊暂不可新建，请稍后刷新。')
+    if (!module.config?.enabled) throw new Error('胶囊暂不可新建。')
     clock.value = Date.parse(module.config.server_now)
     receivedAt = Date.now()
     const local = beijingTime(new Date(clock.value + 86400000).toISOString())
@@ -170,7 +170,7 @@ useLoginRefresh(() => load())
       ><navigator
         class="ui-button ui-button-primary"
         :url="`/pages/capsules/detail?id=${encodeURIComponent(receipt.id)}`"
-        >重新读取详情</navigator
+        >查看来信详情</navigator
       ></view
     >
     <button
