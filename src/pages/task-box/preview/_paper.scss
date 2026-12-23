@@ -1,0 +1,50 @@
+@mixin action {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+@mixin row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@mixin surface {
+  background: #fff;
+  border: 2rpx solid #eee9e1;
+  border-radius: 36rpx;
+  box-shadow: 0 8rpx 34rpx #633e180d;
+}
+@mixin cream {
+  border: 2rpx solid #ebdac6;
+  background:
+    radial-gradient(ellipse 205rpx 135rpx at right bottom, #f3dfc7, transparent),
+    linear-gradient(145deg, #fdfaf4, #fbefdf);
+  color: #985537;
+}
+@mixin main($offset: 0) {
+  @include action;
+  margin-top: $offset;
+  background: #cc5e43;
+  font-weight: 650;
+  font-size: 28rpx;
+  line-height: 1.45;
+  border-radius: 24rpx;
+  width: 100%;
+  min-height: 84rpx;
+  padding: 14rpx;
+  color: white;
+  &[disabled] {
+    color: #b0a59d;
+    background: #eee7e1;
+    opacity: 1;
+  }
+}
